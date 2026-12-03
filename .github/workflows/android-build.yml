@@ -13,6 +13,23 @@ on:
       - "gradle.properties"
       - ".github/workflows/android-build.yml"
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: "App versionName override (e.g. 1.0.0 or 1.0.0-dev; defaults to env.APP_VERSION_NAME)"
+        required: false
+        default: ""
+        type: string
+      version_code:
+        description: "Optional integer versionCode override (leave blank to auto-derive from version_name)"
+        required: false
+        default: ""
+        type: string
+
+env:
+  # Edit APP_VERSION_NAME here to set the default app version for automated builds.
+  # Leave APP_VERSION_CODE blank to auto-derive it as major*10000 + minor*100 + patch (e.g. 1.0.0 -> 10000).
+  APP_VERSION_NAME: "1.0.0-dev"
+  APP_VERSION_CODE: ""
 
 permissions:
   contents: write
@@ -24,6 +41,23 @@ jobs:
     steps:
       - name: Check out Project Scarlet
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve app version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          set -euo pipefail
+          RAW_NAME="${INPUT_VERSION_NAME:-$APP_VERSION_NAME}"
+          RAW_CODE="${INPUT_VERSION_CODE:-$APP_VERSION_CODE}"
+          python3 tools/generate_release_notes.py resolve-version \
+            --version "$RAW_NAME" \
+            --version-code "$RAW_CODE" \
+            --github-output "$GITHUB_OUTPUT"
 
       - name: Run Python signature and contract tests
         run: >-
@@ -31,6 +65,7 @@ jobs:
           tests/test_netflix_993_playgraph_signatures.py
           tests/test_netflix_993_adblock_contracts.py
           tests/test_update_netflix_mappings.py
+          tests/test_generate_release_notes.py
           -v
 
       - name: Set up Java
@@ -50,7 +85,14 @@ jobs:
           gradle-version: "9.5.1"
 
       - name: Run unit tests and build debug APK
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+        env:
+          SCARLET_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          SCARLET_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: >-
+          gradle :app:testDebugUnitTest :app:assembleDebug
+          -PscarletVersionName="${SCARLET_VERSION_NAME}"
+          -PscarletVersionCode="${SCARLET_VERSION_CODE}"
+          --no-daemon
 
       - name: Publish prerelease APK
         shell: bash
@@ -60,6 +102,8 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
           set -euo pipefail
 
@@ -70,23 +114,33 @@ jobs:
           fi
 
           SHORT_SHA="${COMMIT_SHA:0:8}"
-          APK_NAME="project-scarlet-debug-${SHORT_SHA}.apk"
+          APK_NAME="project-scarlet-v${VERSION_NAME}-debug-${SHORT_SHA}.apk"
           APK_OUT="${RUNNER_TEMP}/${APK_NAME}"
           cp "$APK_SRC" "$APK_OUT"
 
           APK_SHA256="$(sha256sum "$APK_OUT" | awk '{print $1}')"
           TAG="dev-build-${RUN_NUMBER}-${SHORT_SHA}"
-          TITLE="Project Scarlet dev build #${RUN_NUMBER} (${SHORT_SHA})"
+          TITLE="Project Scarlet v${VERSION_NAME} (dev build #${RUN_NUMBER}, ${SHORT_SHA})"
           if [ "${RUN_ATTEMPT}" -gt 1 ]; then
             TAG="${TAG}-attempt-${RUN_ATTEMPT}"
             TITLE="${TITLE} [attempt ${RUN_ATTEMPT}]"
           fi
 
-          NOTES="$(printf 'Automated debug build from GitHub Actions.\n\n- Commit: `%s`\n- APK: `%s`\n- SHA-256: `%s`\n' "$COMMIT_SHA" "$APK_NAME" "$APK_SHA256")"
+          NOTES_FILE="${RUNNER_TEMP}/dev-release-notes.md"
+          python3 tools/generate_release_notes.py generate \
+            --version "$VERSION_NAME" \
+            --version-code "$VERSION_CODE" \
+            --tag "$TAG" \
+            --repo "$REPO" \
+            --commit "$COMMIT_SHA" \
+            --apk-name "$APK_NAME" \
+            --apk-sha256 "$APK_SHA256" \
+            --prerelease \
+            --output "$NOTES_FILE"
 
           gh release create "$TAG" "$APK_OUT" \
             --repo "$REPO" \
             --target "$COMMIT_SHA" \
             --prerelease \
             --title "$TITLE" \
-            --notes "$NOTES"
+            --notes-file "$NOTES_FILE"

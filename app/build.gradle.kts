@@ -2,6 +2,35 @@ plugins {
     id("com.android.application")
 }
 
+fun resolveScarletVersionName(): String {
+    val fromProp = providers.gradleProperty("scarletVersionName").orNull?.trim()
+    if (!fromProp.isNullOrEmpty()) return fromProp.removePrefix("v")
+    val fromEnv = System.getenv("SCARLET_VERSION_NAME")?.trim()
+    if (!fromEnv.isNullOrEmpty()) return fromEnv.removePrefix("v")
+    return "1.0.0"
+}
+
+fun deriveScarletVersionCode(versionName: String): Int? {
+    val match = Regex("""^(\d+)\.(\d+)\.(\d+)""").find(versionName.trim().removePrefix("v"))
+        ?: return null
+    val major = match.groupValues[1].toIntOrNull() ?: return null
+    val minor = match.groupValues[2].toIntOrNull() ?: return null
+    val patch = match.groupValues[3].toIntOrNull() ?: return null
+    val computed = major * 10000 + minor * 100 + patch
+    return if (computed > 0) computed else null
+}
+
+fun resolveScarletVersionCode(resolvedName: String): Int {
+    val fromProp = providers.gradleProperty("scarletVersionCode").orNull?.trim()?.toIntOrNull()
+    if (fromProp != null && fromProp > 0) return fromProp
+    val fromEnv = System.getenv("SCARLET_VERSION_CODE")?.trim()?.toIntOrNull()
+    if (fromEnv != null && fromEnv > 0) return fromEnv
+    return deriveScarletVersionCode(resolvedName) ?: 10000
+}
+
+val scarletVersionName = resolveScarletVersionName()
+val scarletVersionCode = resolveScarletVersionCode(scarletVersionName)
+
 android {
     namespace = "dev.projectscarlet"
     compileSdk = 37
@@ -10,8 +39,8 @@ android {
         applicationId = "dev.projectscarlet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0-dev"
+        versionCode = scarletVersionCode
+        versionName = scarletVersionName
     }
 
     compileOptions {

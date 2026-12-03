@@ -5,7 +5,7 @@
 
     <!-- Header -->
     <string name="header_subtitle">Netflix Adblock, Themes &amp; Declutter</string>
-    <string name="version_fallback">v0.2.0-dev</string>
+    <string name="version_fallback">v1.0.0</string>
     <string name="version_format">v%1$s</string>
     <string name="cd_scarlet_logo">Project Scarlet emblem</string>
     <string name="cd_status_icon">Module status indicator</string>

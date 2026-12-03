@@ -1,0 +1,183 @@
+name: Release Project Scarlet
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.0.0 or v1.0.0)"
+        required: true
+        type: string
+      version_code:
+        description: "Optional integer versionCode override (leave blank to auto-derive from version)"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Mark as GitHub Pre-release"
+        required: false
+        default: false
+        type: boolean
+      summary:
+        description: "Optional short highlight blurb shown at the top of the release notes"
+        required: false
+        default: ""
+        type: string
+      previous_tag:
+        description: "Optional previous tag to diff changelog against (auto-detects previous v* tag if blank)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out Project Scarlet (full history for changelog)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            RAW_VERSION="$REF_NAME"
+            RAW_CODE=""
+          else
+            RAW_VERSION="$INPUT_VERSION"
+            RAW_CODE="$INPUT_VERSION_CODE"
+          fi
+
+          python3 tools/generate_release_notes.py resolve-version \
+            --version "$RAW_VERSION" \
+            --version-code "$RAW_CODE" \
+            --github-output "$GITHUB_OUTPUT"
+
+          RESOLVED_NAME="$(python3 tools/generate_release_notes.py resolve-version --version "$RAW_VERSION" --version-code "$RAW_CODE" | awk -F= '$1=="version_name"{print $2}')"
+          if [ "$EVENT_NAME" = "push" ]; then
+            if [[ "$RESOLVED_NAME" == *-* ]]; then
+              echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "is_prerelease=${INPUT_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Python signature, contract, and release-notes tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: "platforms;android-37.0 build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.5.1"
+
+      - name: Run unit tests and build release-versioned APK
+        env:
+          SCARLET_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          SCARLET_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: >-
+          gradle :app:testDebugUnitTest :app:assembleDebug
+          -PscarletVersionName="${SCARLET_VERSION_NAME}"
+          -PscarletVersionCode="${SCARLET_VERSION_CODE}"
+          --no-daemon
+
+      - name: Generate categorized release notes and publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          TAG: ${{ steps.version.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
+          SUMMARY: ${{ inputs.summary }}
+          PREVIOUS_TAG: ${{ inputs.previous_tag }}
+        run: |
+          set -euo pipefail
+
+          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "APK not found at $APK_SRC" >&2
+            exit 1
+          fi
+
+          APK_NAME="project-scarlet-v${VERSION_NAME}.apk"
+          APK_OUT="${RUNNER_TEMP}/${APK_NAME}"
+          SHA_OUT="${RUNNER_TEMP}/${APK_NAME}.sha256"
+          cp "$APK_SRC" "$APK_OUT"
+
+          APK_SHA256="$(sha256sum "$APK_OUT" | awk '{print $1}')"
+          printf '%s  %s\n' "$APK_SHA256" "$APK_NAME" > "$SHA_OUT"
+
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          GEN_ARGS=(
+            tools/generate_release_notes.py generate
+            --version "$VERSION_NAME"
+            --version-code "$VERSION_CODE"
+            --tag "$TAG"
+            --repo "$REPO"
+            --commit "$COMMIT_SHA"
+            --apk-name "$APK_NAME"
+            --apk-sha256 "$APK_SHA256"
+            --output "$NOTES_FILE"
+          )
+          if [ -n "${PREVIOUS_TAG:-}" ]; then
+            GEN_ARGS+=(--previous-tag "$PREVIOUS_TAG")
+          fi
+          if [ -n "${SUMMARY:-}" ]; then
+            GEN_ARGS+=(--summary "$SUMMARY")
+          fi
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            GEN_ARGS+=(--prerelease)
+          fi
+
+          python3 "${GEN_ARGS[@]}"
+
+          TITLE="Project Scarlet v${VERSION_NAME}"
+          RELEASE_FLAGS=(
+            --repo "$REPO"
+            --title "$TITLE"
+            --notes-file "$NOTES_FILE"
+          )
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            RELEASE_FLAGS+=(--prerelease)
+          else
+            RELEASE_FLAGS+=(--latest)
+          fi
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_OUT" "$SHA_OUT" --repo "$REPO" --clobber
+            gh release edit "$TAG" "${RELEASE_FLAGS[@]}"
+          else
+            gh release create "$TAG" "$APK_OUT" "$SHA_OUT" \
+              --target "$COMMIT_SHA" \
+              "${RELEASE_FLAGS[@]}"
+          fi
