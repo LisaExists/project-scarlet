@@ -2,7 +2,7 @@
 
 **Make the Android Netflix app cleaner, ad-free, and genuinely yours.**
 
-[![Android Module Build](https://github.com/LisaExists/scarlet/actions/workflows/android-build.yml/badge.svg)](https://github.com/LisaExists/scarlet/actions/workflows/android-build.yml)
+[![Android Module Build](https://github.com/LisaExists/project-scarlet/actions/workflows/android-build.yml/badge.svg)](https://github.com/LisaExists/scarlet/actions/workflows/android-build.yml)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![libxposed API 102](https://img.shields.io/badge/libxposed-API%20102-B3261E)
 ![Netflix 9.93.0 / 9.94.0](https://img.shields.io/badge/Netflix-9.93.0%20%7C%209.94.0-E50914?logo=netflix&logoColor=white)
@@ -62,7 +62,7 @@ Turn off any combination of clutter without leaving awkward blank spaces behind:
   - `9.93.0` (build `74889`)
 
 ### Setup
-1. Grab the latest APK from [GitHub Releases](https://github.com/LisaExists/scarlet/releases) and install it.
+1. Grab the latest APK from [GitHub Releases](https://github.com/LisaExists/project-scarlet/releases) and install it.
 2. Open **LSPosed / Vector Manager**, enable **Project Scarlet**, select **only Netflix (`com.netflix.mediaclient`)** in its scope, and tap **Apply**.
    > **Vector tip:** Project Scarlet locks its allowed scope to Netflix only (`staticScope=true`), but Vector still asks you to manually check Netflix and tap **Apply** once.
 3. Open **Project Scarlet** and confirm the status card shows **Module Active** with a matched Netflix build.
