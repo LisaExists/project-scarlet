@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Rounded obsidian-crimson badge backdrop -->
+    <path android:pathData="M14,2 L34,2 C40.63,2 46,7.37 46,14 L46,34 C46,40.63 40.63,46 34,46 L14,46 C7.37,46 2,40.63 2,34 L2,14 C2,7.37 7.37,2 14,2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="44"
+                android:endY="44"
+                android:startX="4"
+                android:startY="4"
+                android:type="linear">
+                <item
+                    android:color="#3B0915"
+                    android:offset="0.0" />
+                <item
+                    android:color="#19040A"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crimson faceted shield -->
+    <path android:pathData="M24,8 L36.5,12.8 L36.5,24 C36.5,32.2 30.6,37.6 24,40.4 C17.4,37.6 11.5,32.2 11.5,24 L11.5,12.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="36"
+                android:endY="39"
+                android:startX="12"
+                android:startY="9"
+                android:type="linear">
+                <item
+                    android:color="#FF4769"
+                    android:offset="0.0" />
+                <item
+                    android:color="#DC143C"
+                    android:offset="0.52" />
+                <item
+                    android:color="#8F0B27"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Right facet shading -->
+    <path
+        android:fillAlpha="0.20"
+        android:fillColor="#2B030B"
+        android:pathData="M24,8 L36.5,12.8 L36.5,24 C36.5,32.2 30.6,37.6 24,40.4 Z" />
+
+    <!-- Bold geometric Scarlet S -->
+    <path
+        android:fillColor="#FFF5F7"
+        android:pathData="M30.2,15.7 L29.1,18.7 L21.6,18.7 C20.1,18.7 19.4,19.2 19.4,20.1 C19.4,21 20.1,21.5 21.8,21.9 L26.7,22.9 C30.2,23.6 31.8,25.3 31.8,27.9 C31.8,30.5 29.9,32.5 26.4,32.5 L17.8,32.5 L18.9,29.5 L26.4,29.5 C27.9,29.5 28.6,29 28.6,28.1 C28.6,27.2 27.9,26.7 26.2,26.3 L21.3,25.3 C17.8,24.6 16.2,22.9 16.2,20.3 C16.2,17.7 18.1,15.7 21.6,15.7 Z" />
+</vector>

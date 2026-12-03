@@ -1,0 +1,358 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Project Scarlet</string>
+    <string name="module_description">Build-pinned Netflix adblocking, custom themes, UI declutter, and diagnostics (API 102).</string>
+
+    <!-- Header -->
+    <string name="header_subtitle">Netflix Adblock, Themes &amp; Declutter</string>
+    <string name="version_fallback">v0.2.0-dev</string>
+    <string name="version_format">v%1$s</string>
+    <string name="cd_scarlet_logo">Project Scarlet emblem</string>
+    <string name="cd_status_icon">Module status indicator</string>
+
+    <!-- Status Hero Card -->
+    <string name="status_active_title">Module Active</string>
+    <string name="status_attention_title">Scope Attention Required</string>
+    <string name="status_checking_title">Checking Netflix Build…</string>
+    <string name="status_checking_detail">Verifying installed Netflix classes4.dex compatibility…</string>
+    <string name="status_netflix_missing_title">Netflix Not Installed</string>
+    <string name="status_netflix_missing_detail">Install Netflix (com.netflix.mediaclient) to activate Scarlet hooks.</string>
+    <string name="status_mapping_needed_title">Mapping Update Needed</string>
+    <string name="status_mapping_needed_detail">Netflix %1$s detected — import an updated mapping profile below.</string>
+    <string name="status_mapping_unreadable_detail">Netflix %1$s detected, but classes4.dex could not be verified.</string>
+    <string name="status_verified_builtin_detail">Netflix %1$s verified via built-in mapping (%2$d hooks)</string>
+    <string name="status_verified_custom_detail">Netflix %1$s verified via custom mapping (%2$d hooks)</string>
+    <string name="status_disconnected_title">Framework Not Connected</string>
+    <string name="status_disconnected_body">Install and enable Project Scarlet in an LSPosed API 102-compatible framework. Controls remain disabled until connected.</string>
+    <string name="status_service_error_body">LSPosed service error: %1$s. Controls remain disabled until the framework reconnects.</string>
+    <string name="status_framework_line">Framework: %1$s  •  Xposed API %2$d</string>
+    <string name="status_scope_fixed">Scope: Netflix (com.netflix.mediaclient) active (staticScope allowlist)</string>
+    <string name="status_scope_missing">Scope: Select Netflix (com.netflix.mediaclient) and tap Apply in Vector / LSPosed Manager</string>
+    <string name="status_scope_extra">Scope: Extra apps detected (older Vector builds may allow apps outside staticScope; Scarlet ignores non-Netflix processes)</string>
+    <string name="status_api_unsupported">Requires Xposed API 102 or newer (detected API %1$d)</string>
+    <string name="status_chip_adblock">AdBlock: %1$d/2</string>
+    <string name="status_chip_theme_on">Theme: On</string>
+    <string name="status_chip_theme_off">Theme: Off</string>
+    <string name="status_chip_declutter">Declutter: %1$d/6</string>
+
+    <!-- Quick Actions -->
+    <string name="quick_action_open_netflix">Open Netflix</string>
+    <string name="quick_action_theme_studio">Theme Studio</string>
+    <string name="quick_action_app_info">App Info</string>
+    <string name="snackbar_app_info_unavailable">Could not open Netflix App Info</string>
+
+    <!-- Section Headings -->
+    <string name="section_ad_blocking">Ad Blocking</string>
+    <string name="section_appearance">Appearance &amp; Themes</string>
+    <string name="section_ui_declutter">UI Declutter</string>
+    <string name="section_netflix_mapping">Netflix Version &amp; Mapping</string>
+    <string name="section_module_info">Module &amp; Compatibility</string>
+    <string name="section_debug">Debug &amp; Diagnostics</string>
+
+    <!-- Ad Blocking Toggles -->
+    <string name="toggle_video_ads_title">In-stream video ads</string>
+    <string name="toggle_video_ads_subtitle">Block VOD pre-roll, mid-roll, post-roll &amp; multi-ad pods</string>
+    <string name="toggle_pause_ads_title">On-pause display ads</string>
+    <string name="toggle_pause_ads_subtitle">Suppress pause-screen overlays while keeping normal pause</string>
+
+    <!-- Appearance & Themes -->
+    <string name="toggle_custom_theme_title">Custom Netflix theme</string>
+    <string name="toggle_custom_theme_subtitle">Apply custom Hawkins &amp; resource palette to Netflix UI</string>
+    <string name="theme_summary_active_label">Active theme</string>
+    <string name="theme_status_active">Active</string>
+    <string name="theme_status_off">Off</string>
+    <string name="theme_summary_custom_css">Custom CSS</string>
+    <string name="theme_summary_default_hint">Tap below to customize colors, appearance, CSS &amp; live Netflix preview</string>
+    <string name="theme_summary_offline_hint">Edit tokens &amp; CSS offline; connect LSPosed to live-preview in Netflix or apply</string>
+    <string name="action_open_theme_studio">Open Theme Studio</string>
+    <string name="preview_active_pill_title">Live preview active in Netflix</string>
+    <string name="preview_active_banner_body">Netflix is currently showing your temporary preview draft. Saved theme settings are untouched.</string>
+    <string name="action_discard_preview">Discard Preview</string>
+
+    <!-- UI Declutter Toggles -->
+    <string name="declutter_hidden_count_format">%1$d hidden</string>
+    <string name="action_reset_declutter">Reset</string>
+    <string name="snackbar_declutter_reset">All UI declutter options reset</string>
+    <string name="toggle_hide_games_title">Hide Games</string>
+    <string name="toggle_hide_games_subtitle">Removes the Games tab, Games filter chip, and all Game rows on Home &amp; My Netflix.</string>
+    <string name="toggle_hide_clips_title">Hide Clips &amp; Moments</string>
+    <string name="toggle_hide_clips_subtitle">Removes the Clips tab, Moments shelves, and the player Clip button.</string>
+    <string name="toggle_hide_billboard_title">Hide Home Billboard</string>
+    <string name="toggle_hide_billboard_subtitle">Removes the giant top hero featured banner and its backdrop gradient on Home.</string>
+    <string name="toggle_hide_new_hot_title">Hide New &amp; Hot Tab</string>
+    <string name="toggle_hide_new_hot_subtitle">Removes the New &amp; Hot tab from bottom navigation and the top filter chip.</string>
+    <string name="toggle_hide_promo_rows_title">Hide Promo &amp; Banner Rows</string>
+    <string name="toggle_hide_promo_rows_subtitle">Hides in-feed promo banners, trailer rows, Tudum promos, and upsell shelves.</string>
+    <string name="toggle_hide_top_ten_title">Hide Top 10 Rows</string>
+    <string name="toggle_hide_top_ten_subtitle">Hides ranked Top 10 carousels across Home and Browse.</string>
+
+    <!-- Debug & Diagnostics Toggles (Hidden by default) -->
+    <string name="toggle_debug_logging_title">Verbose debug logging</string>
+    <string name="toggle_debug_logging_subtitle">Emit hook install and suppression diagnostics to logcat</string>
+    <string name="toggle_callback_observer_title">Ad-break callback observer</string>
+    <string name="toggle_callback_observer_subtitle">Passive read-only logging of hydration callback dispatch</string>
+    <string name="toggle_playgraph_observer_title">Ad playgraph observer</string>
+    <string name="toggle_playgraph_observer_subtitle">Passive read-only logging of AdsPlaygraphBroker events</string>
+    <string name="action_hide_debug">Hide debug settings</string>
+    <string name="debug_unlock_countdown_one">1 tap away from debug settings</string>
+    <string name="debug_unlock_countdown_many">%1$d taps away from debug settings</string>
+    <string name="debug_unlocked_snackbar">Debug settings unlocked</string>
+    <string name="debug_hidden_snackbar">Debug settings hidden</string>
+
+    <!-- Netflix Version & Mapping Profile Card -->
+    <string name="mapping_card_title">Build Compatibility</string>
+    <string name="mapping_badge_builtin">Verified Built-in</string>
+    <string name="mapping_badge_custom">Custom Profile</string>
+    <string name="mapping_badge_update_needed">Update Needed</string>
+    <string name="mapping_badge_not_installed">Not Installed</string>
+    <string name="mapping_badge_checking">Checking…</string>
+    <string name="mapping_installed_label">Installed Netflix</string>
+    <string name="mapping_installed_value_format">Netflix %1$s (%2$d)</string>
+    <string name="mapping_installed_not_found">Not installed (com.netflix.mediaclient)</string>
+    <string name="mapping_hash_checking">Computing classes4.dex SHA-256…</string>
+    <string name="mapping_hash_format">classes4.dex  %1$s…</string>
+    <string name="mapping_hash_unavailable">classes4.dex SHA-256 unavailable</string>
+    <string name="mapping_active_label">Active mapping</string>
+    <string name="mapping_active_builtin_format">Built-in • Netflix %1$s (%2$d) • %3$d hooks</string>
+    <string name="mapping_active_custom_format">Custom JSON • Netflix %1$s (%2$d) • %3$d hooks</string>
+    <string name="mapping_active_none">None (fails closed for safety)</string>
+    <string name="mapping_active_checking">Checking compatibility…</string>
+    <string name="mapping_action_import">Import Mapping</string>
+    <string name="mapping_action_copy_info">Copy Build Info</string>
+    <string name="mapping_action_reset">Reset to Built-in Mapping</string>
+    <string name="mapping_footer_note">Package: dev.projectscarlet • Force stop Netflix after changing hooks or importing a mapping.</string>
+
+    <!-- Mapping Import Dialogs & Feedback -->
+    <string name="mapping_import_dialog_title">Import Mapping Profile</string>
+    <string name="mapping_import_option_file">Import .json File</string>
+    <string name="mapping_import_option_paste">Paste Mapping JSON</string>
+    <string name="mapping_paste_dialog_title">Paste Mapping JSON</string>
+    <string name="mapping_paste_hint">Schema v1 mapping JSON</string>
+    <string name="mapping_paste_apply">Import</string>
+    <string name="mapping_invalid_dialog_title">Invalid Mapping Profile</string>
+    <string name="mapping_dialog_ok">OK</string>
+    <string name="mapping_import_requires_lsposed">Connect LSPosed to import a custom mapping profile</string>
+    <string name="mapping_file_too_large">Mapping file exceeds the 512 KB limit.</string>
+    <string name="mapping_file_read_error">Could not read mapping file (%1$s).</string>
+    <string name="mapping_imported_matched_snackbar">Imported mapping for Netflix %1$s (%2$d hooks) — force stop Netflix to apply</string>
+    <string name="mapping_imported_mismatch_snackbar">Imported mapping for Netflix %1$s (%2$d hooks), but installed build hash differs</string>
+    <string name="mapping_reset_snackbar">Reset to built-in Netflix mapping profile</string>
+    <string name="mapping_copy_success_snackbar">Netflix build info copied to clipboard</string>
+    <string name="mapping_copy_checking_snackbar">Still computing classes4.dex SHA-256 — try again in a moment</string>
+    <string name="mapping_copy_payload_format">Netflix %1$s (%2$d) | classes4.dex SHA-256: %3$s</string>
+    <string name="mapping_copy_hash_unavailable">unavailable</string>
+
+    <!-- Target & Module Info Card -->
+    <string name="info_target_package_label">Target package</string>
+    <string name="info_target_package_value">com.netflix.mediaclient (Netflix-only scope)</string>
+    <string name="info_verified_build_label">Verified Netflix build</string>
+    <string name="info_verified_build_value">Netflix 9.93.0 (build 74889)</string>
+    <string name="info_module_package_label">Module package</string>
+    <string name="info_module_package_value">dev.projectscarlet</string>
+    <string name="info_compat_gate_label">Fail-closed safety gate</string>
+    <string name="info_compat_gate_value">Exact classes4.dex SHA-256 verification (fails closed on unknown builds)</string>
+    <string name="info_sync_note">Changes sync via LSPosed Remote Preferences; open a new title/episode or restart Netflix to apply.</string>
+
+    <!-- Theme Studio -->
+    <string name="theme_studio_title">Theme Studio</string>
+    <string name="theme_studio_subtitle">Live Netflix preview, presets &amp; CSS customizer</string>
+    <string name="theme_live_preview_hero_title">Live Preview Inside Real Netflix</string>
+    <string name="theme_live_preview_hero_subtitle">Launches the actual Netflix app with a collapsible Live Preview Panel so you can inspect Home, Bottom Navigation, Details, Search, and #000000 video letterboxing—and tweak presets &amp; sliders live on-screen.</string>
+    <string name="theme_action_launch_live_preview">Launch Live Preview in Netflix</string>
+    <string name="preview_active_badge">Live</string>
+    <string name="theme_specimen_heading">Theme Tokens &amp; Material Style Specimen</string>
+    <string name="theme_specimen_caption">Token specimen only — use Launch Live Preview in Netflix above to inspect the real Netflix UI.</string>
+    <string name="specimen_swatch_background">Background</string>
+    <string name="specimen_swatch_surface">Surface</string>
+    <string name="specimen_swatch_elevated">Elevated</string>
+    <string name="specimen_swatch_primary">Primary</string>
+    <string name="specimen_swatch_accent">Accent</string>
+    <string name="specimen_swatch_border">Border</string>
+    <string name="specimen_swatch_text">Text</string>
+    <string name="specimen_swatch_muted">Muted</string>
+    <string name="theme_specimen_type_title">Material Style &amp; Typography Sample</string>
+    <string name="theme_specimen_metrics_format">Radius %1$.2fx • Border %2$.2fx • Opacity %3$d%% • Space %4$.2fx</string>
+    <string name="theme_specimen_accent_button">Accent Button</string>
+    <string name="theme_specimen_surface_chip_format">Surface %1$d%%</string>
+    <string name="theme_presets_heading">Built-in Presets</string>
+    <string name="theme_saved_heading">Saved Themes</string>
+    <string name="theme_saved_empty">No saved custom themes yet. Customize any preset and tap Save Custom.</string>
+    <string name="theme_action_save_custom">Save Custom</string>
+
+    <!-- Editor Tabs -->
+    <string name="theme_mode_colours">Colours</string>
+    <string name="theme_mode_appearance">Appearance</string>
+    <string name="theme_mode_css">CSS</string>
+
+    <!-- Colour Groups -->
+    <string name="colour_group_brand_player">Brand &amp; Player</string>
+    <string name="colour_group_surfaces_borders">Surfaces &amp; Borders</string>
+    <string name="colour_group_typography_icons">Typography &amp; Icons</string>
+
+    <!-- Visual Editor Color Token Labels -->
+    <string name="token_accent">Accent</string>
+    <string name="token_accent_pressed">Accent Pressed</string>
+    <string name="token_on_accent">On Accent</string>
+    <string name="token_scrubber">Player Scrubber</string>
+    <string name="token_background">Background</string>
+    <string name="token_surface_low">Surface Low</string>
+    <string name="token_surface">Surface</string>
+    <string name="token_surface_high">Surface High</string>
+    <string name="token_nav_bar">Nav Bar</string>
+    <string name="token_border">Border &amp; Divider</string>
+    <string name="token_text_primary">Primary Text</string>
+    <string name="token_text_secondary">Secondary Text</string>
+    <string name="cd_reset_property">Reset property to base preset</string>
+
+    <!-- Appearance Tab Sections & Controls -->
+    <string name="appearance_section_shapes">Shapes &amp; Components</string>
+    <string name="appearance_section_layout">Layout &amp; Spacing</string>
+    <string name="appearance_section_typography">Typography</string>
+    <string name="appearance_corner_radius">Corner Radius Scale</string>
+    <string name="appearance_border_width">Border Width Scale</string>
+    <string name="appearance_surface_opacity">Surface Opacity</string>
+    <string name="appearance_spacing_density">UI Spacing Density</string>
+    <string name="appearance_density_compact">Compact</string>
+    <string name="appearance_density_default">Default</string>
+    <string name="appearance_density_comfortable">Comfortable</string>
+    <string name="appearance_font_family">Font Family</string>
+    <string name="appearance_font_default">Default</string>
+    <string name="appearance_font_sans">Sans-Serif</string>
+    <string name="appearance_font_serif">Serif</string>
+    <string name="appearance_font_mono">Monospace</string>
+    <string name="appearance_font_cursive">Cursive</string>
+    <string name="appearance_font_scale">Font Scale</string>
+    <string name="appearance_font_weight_offset">Font Weight Offset</string>
+    <string name="appearance_letter_spacing">Letter Spacing</string>
+
+    <!-- CSS Editor -->
+    <string name="theme_css_hint">Custom theme CSS (:root variables)</string>
+    <string name="theme_css_valid">Valid CSS — %1$d tokens matched</string>
+    <string name="theme_css_valid_with_warnings">Valid CSS (%1$d tokens) — %2$s</string>
+    <string name="theme_css_invalid">CSS error: %1$s</string>
+    <string name="theme_action_format_css">Format CSS</string>
+    <string name="theme_action_copy_css">Copy CSS</string>
+
+    <!-- Bottom Action Bar & Feedback -->
+    <string name="theme_action_restore_preset">Restore Preset</string>
+    <string name="theme_action_preview_netflix">Preview in Netflix</string>
+    <string name="theme_action_apply">Apply Theme</string>
+    <string name="theme_offline_apply_hint">Token &amp; CSS editing work offline. Connect LSPosed with Netflix scoped to launch Live Preview in Netflix or apply.</string>
+    <string name="theme_applied_snackbar">Theme applied and enabled — restart Netflix to refresh all screens</string>
+    <string name="theme_preview_started_snackbar">Launching Netflix in Live Preview mode</string>
+    <string name="theme_preview_discarded_snackbar">Live preview discarded</string>
+    <string name="theme_preview_edit_snackbar">Synced live preview draft from Netflix — edit colours or CSS below</string>
+    <string name="theme_preview_invalid_token_snackbar">Ignored unauthorized preview action</string>
+    <string name="theme_preview_netflix_missing_snackbar">Netflix (com.netflix.mediaclient) is not installed</string>
+    <string name="theme_reset_snackbar">Restored %1$s preset defaults</string>
+    <string name="theme_css_formatted_snackbar">CSS formatted</string>
+    <string name="theme_css_copied_snackbar">Theme CSS copied to clipboard</string>
+    <string name="theme_css_fix_errors_snackbar">Fix CSS syntax errors before continuing</string>
+    <string name="theme_apply_requires_lsposed">Connect LSPosed with Netflix scoped to apply or live-preview theme</string>
+
+    <!-- Save / Delete Custom Theme Dialogs -->
+    <string name="dialog_save_theme_title">Save Custom Theme</string>
+    <string name="dialog_save_theme_hint">Theme name</string>
+    <string name="dialog_save_theme_new">Save as New</string>
+    <string name="dialog_save_theme_overwrite">Overwrite \"%1$s\"</string>
+    <string name="dialog_save_theme_error_empty">Enter a theme name</string>
+    <string name="dialog_delete_theme_title">Delete Saved Theme</string>
+    <string name="dialog_delete_theme_message">Delete \"%1$s\" from saved custom themes? Built-in presets are never modified.</string>
+    <string name="dialog_delete_theme_confirm">Delete</string>
+    <string name="theme_saved_snackbar">Saved custom theme \"%1$s\"</string>
+    <string name="theme_deleted_snackbar">Deleted saved theme \"%1$s\"</string>
+
+    <!-- Color Picker Dialog -->
+    <string name="color_picker_hex_hint">Hex color (#RRGGBB)</string>
+    <string name="color_picker_hex_error">Use 6-digit #RRGGBB hex</string>
+    <string name="color_picker_red">R</string>
+    <string name="color_picker_green">G</string>
+    <string name="color_picker_blue">B</string>
+    <string name="color_picker_apply">Apply</string>
+    <string name="color_picker_cancel">Cancel</string>
+
+    <!-- Snackbar feedback -->
+    <string name="snackbar_feature_enabled">%1$s enabled</string>
+    <string name="snackbar_feature_disabled">%1$s disabled</string>
+    <string name="snackbar_pref_error">Could not update LSPosed Remote Preferences (%1$s)</string>
+    <string name="snackbar_service_unavailable">LSPosed service is not connected</string>
+
+    <!-- Status Hero QoL chip -->
+    <string name="status_chip_qol">QoL: %1$d</string>
+
+    <!-- Phase 1: Playback Automation -->
+    <string name="section_playback_automation">Playback Automation</string>
+    <string name="toggle_auto_skip_intro_title">Auto-Skip Intro</string>
+    <string name="toggle_auto_skip_intro_subtitle">Automatically triggers Netflix\'s native Skip Intro button when it appears</string>
+    <string name="toggle_auto_skip_recap_title">Auto-Skip Recap</string>
+    <string name="toggle_auto_skip_recap_subtitle">Automatically triggers Skip Recap at episode start</string>
+    <string name="toggle_auto_continue_title">Auto-Dismiss \"Still Watching?\"</string>
+    <string name="toggle_auto_continue_subtitle">Automatically continues playback when Netflix\'s idle prompt appears</string>
+    <string name="post_play_mode_title">Post-Play Behavior</string>
+    <string name="post_play_mode_default">Default (Netflix countdown)</string>
+    <string name="post_play_mode_auto_next">Auto-Next Episode (skip countdown)</string>
+    <string name="post_play_mode_watch_credits">Watch Credits Full-Screen</string>
+    <string name="post_play_mode_dialog_title">Post-Play Behavior</string>
+
+    <!-- Phase 2: Player Comfort & Subtitles -->
+    <string name="section_player_comfort">Player Comfort &amp; Subtitles</string>
+    <string name="toggle_remember_brightness_title">Remember Player Brightness</string>
+    <string name="toggle_remember_brightness_subtitle">Saves your manual player brightness slider level and restores it across episodes</string>
+    <string name="toggle_hide_advisory_title">Hide Maturity Rating Banner</string>
+    <string name="toggle_hide_advisory_subtitle">Hides the top-left content advisory overlay at the start of episodes</string>
+    <string name="toggle_hide_player_thumbs_title">Hide Player Thumbs &amp; Rating</string>
+    <string name="toggle_hide_player_thumbs_subtitle">Removes the Thumbs rating buttons next to the episode title so titles stay on one line</string>
+    <string name="toggle_subtitle_override_title">Custom Subtitle Styling</string>
+    <string name="toggle_subtitle_override_subtitle">Override subtitle font scale, vertical offset, and contrast inside Netflix</string>
+    <string name="subtitle_scale_label">Subtitle Font Scale: %1$d%%</string>
+    <string name="subtitle_offset_label">Subtitle Bottom Offset: %1$d dp</string>
+    <string name="toggle_subtitle_contrast_title">High-Contrast Subtitles</string>
+    <string name="toggle_subtitle_contrast_subtitle">Crisp white text with black outline and semi-opaque dark backdrop</string>
+
+    <!-- Phase 3: Browsing, Startup & Backup -->
+    <string name="section_browsing_backup">Browsing, Startup &amp; Backup</string>
+    <string name="toggle_disable_previews_title">Disable Autoplay Previews</string>
+    <string name="toggle_disable_previews_subtitle">Hides and mutes inline preview trailers on Home &amp; Details (fullscreen &amp; PiP untouched)</string>
+    <string name="default_launch_tab_title">Default Launch Tab</string>
+    <string name="default_launch_tab_dialog_title">Default Cold-Start Launch Tab</string>
+    <string name="launch_tab_default">Default (Netflix standard)</string>
+    <string name="launch_tab_home">Home</string>
+    <string name="launch_tab_search">Search</string>
+    <string name="launch_tab_my_netflix">My Netflix</string>
+    <string name="backup_section_title">Config &amp; Theme Backup</string>
+    <string name="backup_section_subtitle">Export or restore all toggles, QoL settings, custom themes, and mapping profiles as .scarlet.json</string>
+    <string name="backup_action_export">Export Backup</string>
+    <string name="backup_action_import">Import Backup</string>
+    <string name="backup_exported_snackbar">Exported Scarlet backup (%1$d custom themes)</string>
+    <string name="backup_imported_snackbar">Restored Scarlet backup (%1$d custom themes)</string>
+    <string name="backup_error_snackbar">Backup error: %1$s</string>
+
+    <!-- Mapping Update Checker -->
+    <string name="mapping_action_check_updates">Check Updates</string>
+    <string name="mapping_checking_updates_snackbar">Checking GitHub for Netflix mapping profiles…</string>
+    <string name="mapping_update_dialog_title">Matching Mapping Available</string>
+    <string name="mapping_update_dialog_message">Found a verified mapping profile for Netflix %1$s (%2$d) with %3$d symbols and %4$d colors. Install it now?</string>
+    <string name="mapping_update_install_action">Install Profile</string>
+    <string name="mapping_update_up_to_date_snackbar">Mappings are up to date (latest on GitHub: %1$s)</string>
+    <string name="mapping_update_no_match_snackbar">No remote mapping yet for your installed Netflix build (latest on GitHub: %1$s)</string>
+    <string name="mapping_update_error_snackbar">Update check failed: %1$s</string>
+
+    <!-- WaEnhancer-style Tabbed Navigation, Search & Reset All -->
+    <string name="nav_tab_home">Home</string>
+    <string name="nav_tab_adblock">AdBlock</string>
+    <string name="nav_tab_playback">Playback</string>
+    <string name="nav_tab_declutter">Declutter</string>
+    <string name="nav_tab_themes">Themes</string>
+    <string name="toolbar_action_search">Search settings</string>
+    <string name="search_dialog_title">Jump to Setting</string>
+    <string name="search_dialog_hint">Filter features (e.g. intro, games, mocha…)</string>
+    <string name="adblock_tab_footer">Both ad blockers use Netflix\'s native ad-free code paths and leave Live/DAI streams, DRM, and normal playback untouched.</string>
+    <string name="themes_quick_presets_title">Quick Presets</string>
+    <string name="themes_quick_presets_subtitle">Tap any built-in flavour to apply immediately, or open Theme Studio for full customization and Live Preview.</string>
+    <string name="themes_quick_preset_applied_snackbar">Applied preset %1$s</string>
+    <string name="backup_action_reset_all">Reset All Settings</string>
+    <string name="reset_all_dialog_title">Reset All Scarlet Settings?</string>
+    <string name="reset_all_dialog_message">Turns off all AdBlock, Declutter, Playback QoL, and Theme toggles and restores default values. Saved custom themes are kept.</string>
+    <string name="reset_all_confirm">Reset All</string>
+    <string name="reset_all_done_snackbar">All Scarlet settings reset to defaults</string>
+</resources>

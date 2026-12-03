@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer crimson shield centered strictly inside 66dp safe zone (radius <= 31.2dp from 54,54) -->
+    <path android:pathData="M54,24 L77,33 L77,54 C77,69 66,79 54,84 C42,79 31,69 31,54 L31,33 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="76"
+                android:endY="82"
+                android:startX="32"
+                android:startY="26"
+                android:type="linear">
+                <item
+                    android:color="#FF4769"
+                    android:offset="0.0" />
+                <item
+                    android:color="#DC143C"
+                    android:offset="0.52" />
+                <item
+                    android:color="#8F0B27"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle right-facet depth plane -->
+    <path
+        android:fillAlpha="0.20"
+        android:fillColor="#2B030B"
+        android:pathData="M54,24 L77,33 L77,54 C77,69 66,79 54,84 Z" />
+
+    <!-- Subtle upper specular bevel -->
+    <path
+        android:fillAlpha="0.22"
+        android:fillColor="#FFC2CE"
+        android:pathData="M54,25.6 L32.6,34 L32.6,54 C32.6,68.1 42.9,77.6 54,82.3 L54,84 C42,79 31,69 31,54 L31,33 Z" />
+
+    <!-- Crisp geometric Scarlet S ribbon centered at (54, 54) -->
+    <path
+        android:fillColor="#FFF5F7"
+        android:pathData="M65.5,38.5 L63.5,44 L49.5,44 C46.8,44 45.5,45 45.5,46.6 C45.5,48.2 46.8,49.2 50,49.9 L59,51.8 C65.5,53.2 68.5,56.2 68.5,61.1 C68.5,65.9 65,69.5 58.5,69.5 L42.5,69.5 L44.5,64 L58.5,64 C61.2,64 62.5,63 62.5,61.4 C62.5,59.8 61.2,58.8 58,58.1 L49,56.2 C42.5,54.8 39.5,51.8 39.5,46.9 C39.5,42.1 43,38.5 49.5,38.5 Z" />
+</vector>

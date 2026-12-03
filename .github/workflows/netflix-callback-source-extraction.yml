@@ -1,0 +1,135 @@
+name: Netflix callback source extraction
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/netflix-callback-source-extraction.yml"
+      - "scripts/extract_player_sources.py"
+      - "scripts/extract_player_flow.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  callback-source:
+    name: Extract callback and request-builder source
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      APK_VARIANT_URL: "https://www.apkmirror.com/apk/netflix-inc/netflix/netflix-9-93-0-build-8-74889-release/netflix-9-93-0-build-8-74889-android-apk-download/"
+      EXPECTED_SHA256: "42f0c3f7c30d815b4070b3dfc1a548051353da9a40140d72b195330e2bd4a014"
+      JADX_VERSION: "1.5.7"
+      JAVA_TOOL_OPTIONS: "-Xmx6g"
+    steps:
+      - name: Check out Project Scarlet
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install APKMirror downloader
+        run: python -m pip install --disable-pip-version-check 'git+https://github.com/chukfinley/apkmirror-dl.git@5189e2e15ac92474720500512c8dda9271d6cfe7'
+
+      - name: Download and verify exact APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p downloads
+          downloaded=false
+          for profile in chrome safari firefox; do
+            echo "Trying APKMirror download with TLS impersonation profile: $profile"
+            if apkmirror-dl --timeout 90 --impersonate "$profile" download "$APK_VARIANT_URL" --output downloads/ --json 2>&1 | tee download-result.log; then
+              downloaded=true
+              break
+            fi
+            echo "Profile $profile was rejected; trying the next profile."
+            sleep 5
+          done
+          if [[ "$downloaded" != true ]]; then
+            echo "::error::APKMirror blocked all configured download profiles."
+            exit 1
+          fi
+          APK_PATH="$(python -c 'import json; lines=[line.strip() for line in open("download-result.log", encoding="utf-8") if line.strip()]; payload=next((line for line in reversed(lines) if line.startswith("{")), None); print(json.loads(payload)["path"] if payload else (_ for _ in ()).throw(SystemExit("No JSON result")))')"
+          test -s "$APK_PATH"
+          ACTUAL_SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          echo "APK SHA-256: $ACTUAL_SHA256"
+          if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "::error::APK SHA-256 does not match Netflix 9.93.0 build 74889."
+            exit 1
+          fi
+          echo "APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
+
+      - name: Download and verify JADX
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            "https://github.com/skylot/jadx/releases/download/v$JADX_VERSION/jadx-$JADX_VERSION.zip" \
+            --output /tmp/jadx.zip
+          echo "1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3  /tmp/jadx.zip" | sha256sum --check -
+          mkdir -p /tmp/jadx
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+          JADX_BIN="$(find /tmp/jadx -type f -path '*/bin/jadx' -print -quit)"
+          test -n "$JADX_BIN"
+          chmod +x "$JADX_BIN"
+          echo "JADX_BIN=$JADX_BIN" >> "$GITHUB_ENV"
+          "$JADX_BIN" --version
+
+      - name: Extract and decompile player DEX
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p analysis-dex
+          unzip -p "$APK_PATH" classes4.dex > analysis-dex/classes4.dex
+          test -s analysis-dex/classes4.dex
+          sha256sum analysis-dex/classes4.dex | tee analysis-dex/classes4.sha256
+          "$JADX_BIN" --show-bad-code --threads-count 2 \
+            --output-dir targeted-jadx analysis-dex/classes4.dex \
+            2>&1 | tee targeted-jadx.log
+          mkdir -p targeted-jadx/resources
+
+      - name: Build focused source evidence bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p analysis-report
+          python scripts/extract_player_flow.py \
+            --sources targeted-jadx/sources \
+            --out analysis-report
+          python scripts/extract_player_sources.py \
+            --sources targeted-jadx/sources \
+            --out analysis-report/source-evidence
+          cp analysis-dex/classes4.sha256 analysis-report/
+          if grep -q "ERROR - finished with errors" targeted-jadx.log; then
+            grep "ERROR - finished with errors" targeted-jadx.log > analysis-report/jadx-errors.txt
+          else
+            echo "JADX reported no decompilation errors." > analysis-report/jadx-errors.txt
+          fi
+          {
+            echo "# Project Scarlet — focused callback source evidence"
+            echo ""
+            echo "- APK SHA-256: $EXPECTED_SHA256"
+            echo "- DEX scope: classes4.dex only"
+            echo "- JADX: $("$JADX_BIN" --version)"
+            echo ""
+            cat analysis-report/source-evidence/README.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload focused source evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: scarlet-netflix-callback-source-evidence
+          path: analysis-report/
+          if-no-files-found: error
+          retention-days: 3

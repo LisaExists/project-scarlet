@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_search_features"
+        android:icon="@drawable/ic_search"
+        android:title="@string/toolbar_action_search"
+        app:showAsAction="always" />
+    <item
+        android:id="@+id/action_open_netflix"
+        android:icon="@drawable/ic_open_in_new"
+        android:title="@string/quick_action_open_netflix"
+        app:showAsAction="ifRoom" />
+</menu>

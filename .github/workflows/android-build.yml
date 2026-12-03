@@ -1,0 +1,92 @@
+name: Android module build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "mappings/**"
+      - "tools/**"
+      - "tests/**"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/android-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out Project Scarlet
+        uses: actions/checkout@v4
+
+      - name: Run Python signature and contract tests
+        run: >-
+          python3 -m unittest
+          tests/test_netflix_993_playgraph_signatures.py
+          tests/test_netflix_993_adblock_contracts.py
+          tests/test_update_netflix_mappings.py
+          -v
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: "platforms;android-37.0 build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.5.1"
+
+      - name: Run unit tests and build debug APK
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Publish prerelease APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+
+          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "Debug APK not found at $APK_SRC" >&2
+            exit 1
+          fi
+
+          SHORT_SHA="${COMMIT_SHA:0:8}"
+          APK_NAME="project-scarlet-debug-${SHORT_SHA}.apk"
+          APK_OUT="${RUNNER_TEMP}/${APK_NAME}"
+          cp "$APK_SRC" "$APK_OUT"
+
+          APK_SHA256="$(sha256sum "$APK_OUT" | awk '{print $1}')"
+          TAG="dev-build-${RUN_NUMBER}-${SHORT_SHA}"
+          TITLE="Project Scarlet dev build #${RUN_NUMBER} (${SHORT_SHA})"
+          if [ "${RUN_ATTEMPT}" -gt 1 ]; then
+            TAG="${TAG}-attempt-${RUN_ATTEMPT}"
+            TITLE="${TITLE} [attempt ${RUN_ATTEMPT}]"
+          fi
+
+          NOTES="$(printf 'Automated debug build from GitHub Actions.\n\n- Commit: `%s`\n- APK: `%s`\n- SHA-256: `%s`\n' "$COMMIT_SHA" "$APK_NAME" "$APK_SHA256")"
+
+          gh release create "$TAG" "$APK_OUT" \
+            --repo "$REPO" \
+            --target "$COMMIT_SHA" \
+            --prerelease \
+            --title "$TITLE" \
+            --notes "$NOTES"

@@ -1,0 +1,135 @@
+name: Netflix APK static analysis
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/netflix-apk-analysis.yml"
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  decompile-and-index:
+    name: Download and decompile Netflix APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RELEASE_URL: "https://www.apkmirror.com/apk/netflix-inc/netflix/netflix-9-93-0-build-8-74889-release/"
+      APK_VARIANT_URL: "https://www.apkmirror.com/apk/netflix-inc/netflix/netflix-9-93-0-build-8-74889-release/netflix-9-93-0-build-8-74889-android-apk-download/"
+      EXPECTED_SHA256: "42f0c3f7c30d815b4070b3dfc1a548051353da9a40140d72b195330e2bd4a014"
+      JADX_VERSION: "1.5.7"
+      JAVA_TOOL_OPTIONS: "-Xmx6g"
+    steps:
+      - name: Check out Project Scarlet
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install APKMirror downloader
+        run: python -m pip install --disable-pip-version-check 'git+https://github.com/chukfinley/apkmirror-dl.git@5189e2e15ac92474720500512c8dda9271d6cfe7'
+
+      - name: Record the previously resolved universal APK variant
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Pinned universal APK variant: $APK_VARIANT_URL"
+
+      - name: Download and fingerprint APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p downloads
+          for attempt in 1 2 3; do
+            if apkmirror-dl --timeout 90 download "$APK_VARIANT_URL" --output downloads/ --json 2>&1 | tee download-result.log; then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "::error::APKMirror download failed after 3 attempts."
+              exit 1
+            fi
+            echo "APKMirror download attempt $attempt failed; retrying in 10 seconds."
+            sleep 10
+          done
+          APK_PATH="$(python -c 'import json; lines=[line.strip() for line in open("download-result.log", encoding="utf-8") if line.strip()]; payload=next((line for line in reversed(lines) if line.startswith("{")), None); print(json.loads(payload)["path"] if payload else (_ for _ in ()).throw(SystemExit("No JSON download result found")) )')"
+          test -s "$APK_PATH"
+          ACTUAL_SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          APK_BYTES="$(stat -c '%s' "$APK_PATH")"
+          echo "Downloaded file: $APK_PATH"
+          echo "Size: $APK_BYTES bytes"
+          echo "SHA-256: $ACTUAL_SHA256"
+          if [[ -n "$EXPECTED_SHA256" && "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "::error::APK SHA-256 does not match the expected artifact fingerprint."
+            exit 1
+          fi
+          {
+            echo "APK_PATH=$APK_PATH"
+            echo "APK_SHA256=$ACTUAL_SHA256"
+          } >> "$GITHUB_ENV"
+
+      - name: Download and verify JADX
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            "https://github.com/skylot/jadx/releases/download/v$JADX_VERSION/jadx-$JADX_VERSION.zip" \
+            --output /tmp/jadx.zip
+          echo "1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3  /tmp/jadx.zip" | sha256sum --check -
+          mkdir -p /tmp/jadx
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+          JADX_BIN="$(find /tmp/jadx -type f -path '*/bin/jadx' -print -quit)"
+          test -n "$JADX_BIN"
+          chmod +x "$JADX_BIN"
+          echo "JADX_BIN=$JADX_BIN" >> "$GITHUB_ENV"
+          "$JADX_BIN" --version
+
+      - name: Decompile DEX and resources with JADX
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$JADX_BIN" --show-bad-code --threads-count 2 \
+            --output-dir jadx-output "$APK_PATH" \
+            2>&1 | tee jadx-run.log
+
+      - name: Build compact structural evidence report
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p analysis-report
+          python scripts/extract_ad_evidence.py \
+            --apk "$APK_PATH" \
+            --sources jadx-output/sources \
+            --resources jadx-output/resources \
+            --jadx-version "$("$JADX_BIN" --version)" \
+            --release-url "$RELEASE_URL" \
+            --out analysis-report
+          {
+            echo "# Project Scarlet — GitHub JADX run"
+            echo ""
+            echo "- Release: $RELEASE_URL"
+            echo "- APK SHA-256: $APK_SHA256"
+            echo "- JADX: $("$JADX_BIN" --version)"
+            echo ""
+            cat analysis-report/report.md
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat analysis-report/report.md
+
+      - name: Upload compact evidence artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: scarlet-netflix-static-analysis
+          path: analysis-report/
+          if-no-files-found: error
+          retention-days: 3

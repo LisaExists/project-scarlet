@@ -1,0 +1,439 @@
+name: Update Netflix mappings
+
+on:
+  schedule:
+    # Weekly Monday 06:00 UTC check for new stable Netflix builds
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      apk_source:
+        description: "Source for fetching com.netflix.mediaclient base APK"
+        type: choice
+        default: "auto"
+        options:
+          - auto
+          - google-play
+          - aurora
+          - direct-url
+      apk_url:
+        description: "Direct APK/XAPK/APKS URL (used only when apk_source is direct-url)"
+        type: string
+        required: false
+        default: ""
+      force_update:
+        description: "Re-decompile and regenerate mapping even if classes4.dex SHA-256 is already mapped"
+        type: boolean
+        default: false
+      open_pr:
+        description: "Open or update a Pull Request when mappings/ or NetflixBuildRegistry.java change"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-netflix-mappings
+  cancel-in-progress: false
+
+jobs:
+  update-mappings:
+    name: Fetch, discover, verify, and sync Netflix mappings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      JADX_VERSION: "1.5.7"
+      JADX_SHA256: "1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3"
+      APK_SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.apk_source || 'auto' }}
+      APK_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.apk_url || '' }}
+      FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_update }}
+      OPEN_PR: ${{ github.event_name != 'workflow_dispatch' || inputs.open_pr }}
+    steps:
+      - name: Check out Project Scarlet
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21 (for JADX)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install EFF apkeep
+        if: env.APK_SOURCE != 'direct-url'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN_DIR="${RUNNER_TEMP}/bin"
+          mkdir -p "$BIN_DIR"
+          APKEEP_URL="https://github.com/EFForg/apkeep/releases/latest/download/apkeep-x86_64-unknown-linux-gnu"
+          if curl --fail --location --retry 3 --output "${BIN_DIR}/apkeep" "$APKEEP_URL"; then
+            chmod +x "${BIN_DIR}/apkeep"
+          else
+            echo "::warning::Prebuilt apkeep binary download failed; falling back to cargo install apkeep"
+            cargo install --locked apkeep
+            cp "$(command -v apkeep)" "${BIN_DIR}/apkeep"
+          fi
+          echo "$BIN_DIR" >> "$GITHUB_PATH"
+          "${BIN_DIR}/apkeep" --version
+
+      - name: Fetch and normalize Netflix base APK
+        id: fetch_apk
+        shell: bash
+        env:
+          AURORA_DISPENSER_URL: ${{ secrets.AURORA_DISPENSER_URL || vars.AURORA_DISPENSER_URL }}
+          GOOGLE_PLAY_EMAIL: ${{ secrets.GOOGLE_PLAY_EMAIL }}
+          GOOGLE_PLAY_AAS_TOKEN: ${{ secrets.GOOGLE_PLAY_AAS_TOKEN }}
+        run: |
+          set -euo pipefail
+          APK_DIR="${RUNNER_TEMP}/netflix-apk"
+          META_JSON="${APK_DIR}/metadata.json"
+          mkdir -p "$APK_DIR"
+
+          ARGS=(
+            --source "$APK_SOURCE"
+            --out-dir "$APK_DIR"
+            --index "mappings/index.json"
+            --metadata-out "$META_JSON"
+          )
+          if [[ "$APK_SOURCE" == "direct-url" ]]; then
+            if [[ -z "$APK_URL" ]]; then
+              echo "::error::apk_url input is required when apk_source is direct-url."
+              exit 1
+            fi
+            ARGS+=(--url "$APK_URL")
+          fi
+
+          python3 tools/fetch_netflix_apk.py "${ARGS[@]}"
+
+          BASE_APK="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["baseApk"])' "$META_JSON")"
+          CLASSES4_SHA256="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["classes4Sha256"])' "$META_JSON")"
+          APK_SHA256="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["apkSha256"])' "$META_JSON")"
+          APK_SIZE="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sizeBytes"])' "$META_JSON")"
+          ALREADY_MAPPED="$(python3 -c 'import json, sys; print("true" if json.load(open(sys.argv[1])).get("alreadyMapped") else "false")' "$META_JSON")"
+          RESOLVED_APK_SOURCE="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("source") or "")' "$META_JSON")"
+          RESOLVED_APK_SOURCE="${RESOLVED_APK_SOURCE:-$APK_SOURCE}"
+
+          {
+            echo "BASE_APK=${BASE_APK}"
+            echo "CLASSES4_SHA256=${CLASSES4_SHA256}"
+            echo "APK_SHA256=${APK_SHA256}"
+            echo "APK_SIZE=${APK_SIZE}"
+            echo "RESOLVED_APK_SOURCE=${RESOLVED_APK_SOURCE}"
+          } >> "$GITHUB_ENV"
+
+          {
+            echo "base_apk=${BASE_APK}"
+            echo "classes4_sha256=${CLASSES4_SHA256}"
+            echo "already_mapped=${ALREADY_MAPPED}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check if classes4.dex SHA-256 is already mapped
+        id: check_mapped
+        shell: bash
+        run: |
+          set -euo pipefail
+          ALREADY_MAPPED="${{ steps.fetch_apk.outputs.already_mapped }}"
+          if [[ "$ALREADY_MAPPED" == "true" && "$FORCE_UPDATE" != "true" ]]; then
+            echo "should_continue=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Netflix Mapping Updater — Up to Date"
+              echo ""
+              echo "- **Source**: \`${RESOLVED_APK_SOURCE}\`"
+              echo "- **classes4.dex SHA-256**: \`${CLASSES4_SHA256}\`"
+              echo "- **Status**: Already present in \`mappings/index.json\`; skipped JADX decompilation."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "Build ${CLASSES4_SHA256} is already mapped. Skipping decompilation."
+          else
+            echo "should_continue=true" >> "$GITHUB_OUTPUT"
+            echo "Proceeding with decompilation and mapping discovery for ${CLASSES4_SHA256}."
+          fi
+
+      - name: Download and SHA-256-verify JADX 1.5.7
+        if: steps.check_mapped.outputs.should_continue == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          JADX_DIR="${RUNNER_TEMP}/jadx"
+          JADX_ZIP="${RUNNER_TEMP}/jadx-${JADX_VERSION}.zip"
+          curl --fail --location --retry 3 \
+            "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip" \
+            --output "$JADX_ZIP"
+          echo "${JADX_SHA256}  ${JADX_ZIP}" | sha256sum --check -
+          rm -rf "$JADX_DIR"
+          mkdir -p "$JADX_DIR"
+          unzip -q "$JADX_ZIP" -d "$JADX_DIR"
+          rm -f "$JADX_ZIP"
+          JADX_BIN="$(find "$JADX_DIR" -type f -path '*/bin/jadx' -print -quit)"
+          test -n "$JADX_BIN"
+          chmod +x "$JADX_BIN"
+          echo "JADX_BIN=${JADX_BIN}" >> "$GITHUB_ENV"
+          "$JADX_BIN" --version
+
+      - name: Decompile Netflix base APK temporarily with JADX
+        if: steps.check_mapped.outputs.should_continue == 'true'
+        shell: bash
+        env:
+          JAVA_TOOL_OPTIONS: "-Xmx6g"
+        run: |
+          set -euo pipefail
+          DECOMPILED_DIR="${RUNNER_TEMP}/decompiled"
+          rm -rf "$DECOMPILED_DIR"
+
+          if "$JADX_BIN" --show-bad-code --threads-count 2 \
+            --output-dir "$DECOMPILED_DIR" "$BASE_APK"; then
+            :
+          else
+            jadx_status=$?
+            if [[ "$jadx_status" -eq 3 ]]; then
+              echo "::warning::JADX reported decompilation errors (exit 3); continuing with generated output."
+            else
+              exit "$jadx_status"
+            fi
+          fi
+
+          ls -la "${DECOMPILED_DIR}" || true
+          ls -la "${DECOMPILED_DIR}/sources" || true
+          test -d "${DECOMPILED_DIR}/sources"
+          test -f "${DECOMPILED_DIR}/resources/AndroidManifest.xml"
+          echo "DECOMPILED_DIR=${DECOMPILED_DIR}" >> "$GITHUB_ENV"
+
+      - name: Discover mapping and sync NetflixBuildRegistry
+        if: steps.check_mapped.outputs.should_continue == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/update_netflix_mappings.py \
+            "$DECOMPILED_DIR" \
+            --apk "$BASE_APK" \
+            --output-dir mappings \
+            --sync-registry
+
+          python3 - "$CLASSES4_SHA256" <<'PY' >> "$GITHUB_ENV"
+          import json, sys
+          target = sys.argv[1].lower()
+          idx = json.load(open("mappings/index.json", encoding="utf-8"))
+          entry = next(
+              (p for p in idx["profiles"] if p["classes4Sha256"].lower() == target),
+              idx["profiles"][0],
+          )
+          print(f"MAPPED_VERSION_NAME={entry['versionName']}")
+          print(f"MAPPED_VERSION_CODE={entry['versionCode']}")
+          print(f"MAPPED_FILE=mappings/{entry['file']}")
+          print(f"MAPPED_SYMBOL_COUNT={entry['symbolCount']}")
+          print(f"MAPPED_COLOR_COUNT={entry['colorCount']}")
+          PY
+
+      - name: Verify generated mapping, registry sync, and Python tests
+        if: steps.check_mapped.outputs.should_continue == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/update_netflix_mappings.py \
+            "$DECOMPILED_DIR" \
+            --apk "$BASE_APK" \
+            --verify "$MAPPED_FILE" \
+            --dry-run
+          python3 tools/sync_netflix_registry.py --check
+          python3 -m unittest discover -s tests -v
+
+      - name: Diagnose unresolved anchors on discovery failure
+        if: failure() && steps.check_mapped.outputs.should_continue == 'true'
+        shell: bash
+        run: |
+          if [ -d "${DECOMPILED_DIR:-}/sources" ]; then
+            echo "=== Searching all sources/ for key anchor strings ==="
+            for needle in \
+              "AdsPlaygraphBroker" \
+              "HydrationRequestObservation" \
+              "Could not find base color values" \
+              "Could not find base dimension values" \
+              "PaddingValues(start=" \
+              "PlaylistVideoView" \
+              "BottomTab.Name.Games" \
+              "contentMenu" \
+              "PlayerFeatureFlags(brightnessControlsSupported="; do
+              echo "--- needle: $needle ---"
+              grep -rn --include="*.java" -F "$needle" "${DECOMPILED_DIR}/sources" | head -n 5 || true
+            done
+
+            echo "=== BottomTab.java & all 'implements BottomTab' files (first 40 lines each) ==="
+            BT_IFACE="${DECOMPILED_DIR}/sources/com/netflix/android/widgetry/widget/tabs/BottomTab.java"
+            if [ -f "$BT_IFACE" ]; then
+              echo "--- $BT_IFACE ---"
+              head -n 80 "$BT_IFACE" || true
+            fi
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              echo "--- $f ---"
+              head -n 40 "$f" || true
+            done < <(grep -rl --include="*.java" -F "implements BottomTab" "${DECOMPILED_DIR}/sources" | head -n 12 || true)
+
+            echo "=== PlayerActivity player_fragment & onCreateView diagnostic ==="
+            PA="${DECOMPILED_DIR}/sources/com/netflix/mediaclient/ui/player/PlayerActivity.java"
+            if [ -f "$PA" ]; then
+              grep -n "player_fragment" "$PA" | head -n 5 || true
+              FRAG_CLS="$(python3 - "$PA" <<'PY' || true
+          import re, sys
+          txt = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+          m = re.search(r'this\.([A-Za-z0-9_$]+)\s*,\s*"player_fragment"', txt)
+          if m:
+              tm = re.search(rf'\b(?:public|private|protected)\s+(?:final\s+)?([A-Za-z0-9_$]+)\s+{re.escape(m.group(1))}\s*;', txt)
+              if tm:
+                  print(tm.group(1))
+          PY
+              )"
+              if [ -n "${FRAG_CLS:-}" ]; then
+                FRAG_FILE="$(find "${DECOMPILED_DIR}/sources" -name "${FRAG_CLS}.java" -print -quit || true)"
+                echo "--- player fragment: ${FRAG_FILE:-not found} ---"
+                if [ -n "${FRAG_FILE:-}" ] && [ -f "$FRAG_FILE" ]; then
+                  grep -n -A 40 "onCreateView(" "$FRAG_FILE" | head -n 45 || true
+                fi
+              fi
+            fi
+
+            echo "=== PlayerFeatureFlags toString() & builder diagnostic ==="
+            PFF_FILE="$(grep -rl --include="*.java" -F "PlayerFeatureFlags(brightnessControlsSupported=" "${DECOMPILED_DIR}/sources" | head -n 1 || true)"
+            if [ -n "${PFF_FILE:-}" ] && [ -f "$PFF_FILE" ]; then
+              echo "--- $PFF_FILE (toString) ---"
+              grep -n -A 45 "String toString(" "$PFF_FILE" | head -n 50 || true
+              PFF_STEM="$(basename "$PFF_FILE" .java)"
+              echo "--- files calling new ${PFF_STEM}( ---"
+              grep -rn --include="*.java" -F "new ${PFF_STEM}(" "${DECOMPILED_DIR}/sources" | head -n 10 || true
+            fi
+          fi
+
+      - name: Clean up temporary decompiled sources and APK immediately
+        if: steps.check_mapped.outputs.should_continue == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "${RUNNER_TEMP}/decompiled" "${RUNNER_TEMP}/netflix-apk" "${RUNNER_TEMP}/jadx"
+
+      - name: Set up Java 17 (for Android Gradle build)
+        if: steps.check_mapped.outputs.should_continue == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        if: steps.check_mapped.outputs.should_continue == 'true'
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: "platforms;android-37.0 build-tools;37.0.0"
+
+      - name: Set up Gradle
+        if: steps.check_mapped.outputs.should_continue == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.5.1"
+
+      - name: Run JVM unit tests and assemble debug APK
+        if: steps.check_mapped.outputs.should_continue == 'true'
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Open or update Pull Request
+        if: steps.check_mapped.outputs.should_continue == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          CHANGED="$(git status --porcelain -- mappings/ app/src/main/java/dev/projectscarlet/hooks/NetflixBuildRegistry.java)"
+          if [[ -z "$CHANGED" ]]; then
+            {
+              echo "## Netflix Mapping Updater — No Registry Diff"
+              echo ""
+              echo "- **Version**: \`${MAPPED_VERSION_NAME}\` (\`${MAPPED_VERSION_CODE}\`)"
+              echo "- **classes4.dex SHA-256**: \`${CLASSES4_SHA256}\`"
+              echo "- **Symbols / Colors**: ${MAPPED_SYMBOL_COUNT} symbols, ${MAPPED_COLOR_COUNT} color IDs"
+              echo "- **Result**: Verified cleanly; no changes to \`mappings/\` or \`NetflixBuildRegistry.java\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [[ "$OPEN_PR" != "true" ]]; then
+            {
+              echo "## Netflix Mapping Updater — Verified (PR skipped)"
+              echo ""
+              echo "- **Version**: \`${MAPPED_VERSION_NAME}\` (\`${MAPPED_VERSION_CODE}\`)"
+              echo "- **classes4.dex SHA-256**: \`${CLASSES4_SHA256}\`"
+              echo "- **Symbols / Colors**: ${MAPPED_SYMBOL_COUNT} symbols, ${MAPPED_COLOR_COUNT} color IDs"
+              echo "- **Result**: \`open_pr=false\`; skipped branch push and PR creation."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          BRANCH="chore/netflix-mapping-${MAPPED_VERSION_NAME}-${MAPPED_VERSION_CODE}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$BRANCH"
+          git add -- mappings/ app/src/main/java/dev/projectscarlet/hooks/NetflixBuildRegistry.java
+          git commit -m "chore(mappings): add Netflix ${MAPPED_VERSION_NAME} (${MAPPED_VERSION_CODE})"
+          git fetch origin "$BRANCH" 2>/dev/null || true
+          git push --force-with-lease origin "$BRANCH"
+
+          PR_TITLE="chore(mappings): add Netflix ${MAPPED_VERSION_NAME} (${MAPPED_VERSION_CODE})"
+          PR_BODY="$(cat <<EOF
+          ## Automated Netflix Mapping Update
+
+          - **Netflix Version**: \`${MAPPED_VERSION_NAME}\` (versionCode \`${MAPPED_VERSION_CODE}\`)
+          - **\`classes4.dex\` SHA-256**: \`${CLASSES4_SHA256}\`
+          - **Mapping File**: \`${MAPPED_FILE}\`
+          - **Discovered Symbols**: ${MAPPED_SYMBOL_COUNT}
+          - **Discovered Color Resource IDs**: ${MAPPED_COLOR_COUNT}
+          - **APK Source**: \`${RESOLVED_APK_SOURCE}\`
+
+          ### Automated Verification
+          - \`tools/update_netflix_mappings.py --verify ${MAPPED_FILE} --dry-run\` passed (100% match)
+          - \`tools/sync_netflix_registry.py --check\` passed
+          - \`python3 -m unittest discover -s tests -v\` passed
+          - \`gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon\` passed
+
+          > Temporary decompiled sources and downloaded APKs were wiped prior to committing. Only \`mappings/\` and \`NetflixBuildRegistry.java\` are included in this PR.
+          EOF
+          )"
+
+          EXISTING_PR="$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number // empty' || true)"
+          PR_URL=""
+          if [[ -n "$EXISTING_PR" ]]; then
+            gh pr edit "$EXISTING_PR" --repo "$REPO" --title "$PR_TITLE" --body "$PR_BODY"
+            PR_URL="$(gh pr view "$EXISTING_PR" --repo "$REPO" --json url --jq '.url')"
+          else
+            set +e
+            PR_OUT="$(gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "$PR_TITLE" --body "$PR_BODY" 2>&1)"
+            PR_RC=$?
+            set -e
+            if [[ "$PR_RC" -eq 0 ]]; then
+              PR_URL="$PR_OUT"
+            elif echo "$PR_OUT" | grep -qi "not permitted to create or approve pull requests"; then
+              echo "::warning::Branch ${BRANCH} pushed, but GitHub Actions is not permitted to create PRs. Enable 'Allow GitHub Actions to create and approve pull requests' in Settings -> Actions -> General, or open the PR manually."
+              PR_URL="https://github.com/${REPO}/pull/new/${BRANCH}"
+            else
+              echo "$PR_OUT" >&2
+              exit "$PR_RC"
+            fi
+          fi
+
+          {
+            echo "## Netflix Mapping Updater — PR Ready"
+            echo ""
+            echo "- **Version**: \`${MAPPED_VERSION_NAME}\` (\`${MAPPED_VERSION_CODE}\`)"
+            echo "- **classes4.dex SHA-256**: \`${CLASSES4_SHA256}\`"
+            echo "- **Symbols / Colors**: ${MAPPED_SYMBOL_COUNT} symbols, ${MAPPED_COLOR_COUNT} color IDs"
+            echo "- **Pull Request**: ${PR_URL}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Ensure temporary APK and decompiled files are always cleaned up
+        if: always()
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/decompiled" "${RUNNER_TEMP}/netflix-apk" "${RUNNER_TEMP}/jadx"

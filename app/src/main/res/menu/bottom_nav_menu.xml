@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/nav_home"
+        android:icon="@drawable/ic_nav_home"
+        android:title="@string/nav_tab_home" />
+    <item
+        android:id="@+id/nav_adblock"
+        android:icon="@drawable/ic_shield_adblock"
+        android:title="@string/nav_tab_adblock" />
+    <item
+        android:id="@+id/nav_playback"
+        android:icon="@drawable/ic_nav_playback"
+        android:title="@string/nav_tab_playback" />
+    <item
+        android:id="@+id/nav_declutter"
+        android:icon="@drawable/ic_nav_declutter"
+        android:title="@string/nav_tab_declutter" />
+    <item
+        android:id="@+id/nav_themes"
+        android:icon="@drawable/ic_palette"
+        android:title="@string/nav_tab_themes" />
+</menu>

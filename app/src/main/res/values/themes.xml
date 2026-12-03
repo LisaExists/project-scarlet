@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ProjectScarlet" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/scarlet_light_primary</item>
+        <item name="colorOnPrimary">@color/scarlet_light_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/scarlet_light_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/scarlet_light_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/scarlet_light_secondary</item>
+        <item name="colorOnSecondary">@color/scarlet_light_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/scarlet_light_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/scarlet_light_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/scarlet_light_tertiary</item>
+        <item name="colorOnTertiary">@color/scarlet_light_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/scarlet_light_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/scarlet_light_onTertiaryContainer</item>
+        <item name="colorError">@color/scarlet_light_error</item>
+        <item name="colorOnError">@color/scarlet_light_onError</item>
+        <item name="colorErrorContainer">@color/scarlet_light_errorContainer</item>
+        <item name="colorOnErrorContainer">@color/scarlet_light_onErrorContainer</item>
+        <item name="android:colorBackground">@color/scarlet_light_surface</item>
+        <item name="colorSurface">@color/scarlet_light_surface</item>
+        <item name="colorOnSurface">@color/scarlet_light_onSurface</item>
+        <item name="colorSurfaceVariant">@color/scarlet_light_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/scarlet_light_onSurfaceVariant</item>
+        <item name="colorOutline">@color/scarlet_light_outline</item>
+        <item name="colorOutlineVariant">@color/scarlet_light_outlineVariant</item>
+        <item name="colorSurfaceContainerLowest">@color/scarlet_light_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/scarlet_light_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/scarlet_light_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/scarlet_light_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/scarlet_light_surfaceContainerHighest</item>
+
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

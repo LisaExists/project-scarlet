@@ -1,0 +1,1454 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import unittest
+from pathlib import Path
+
+SOURCES = Path(os.environ.get(
+    "SCARLET_DECOMPILED_SOURCES",
+    "decompiled/netflix-9.93.0/sources/p000o",
+))
+DECOMPILED_SOURCES_ROOT = SOURCES.parent
+HAWKINS_TOKENS_DIR = DECOMPILED_SOURCES_ROOT / "com/netflix/hawkins/consumer/tokens"
+PLAYER_ACTIVITY_SRC = (
+    DECOMPILED_SOURCES_ROOT / "com/netflix/mediaclient/ui/player/PlayerActivity.java"
+)
+MANIFEST = Path(os.environ.get(
+    "SCARLET_DECOMPILED_MANIFEST",
+    "decompiled/netflix-9.93.0/resources/AndroidManifest.xml",
+))
+PLAYER_ROOT_LAYOUT = MANIFEST.parent / "res/layout/_2131624562_res_0x7f0e0272.xml"
+
+APP_MAIN_JAVA = Path("app/src/main/java")
+HOOKS_DIR = APP_MAIN_JAVA / "dev/projectscarlet/hooks"
+VOD_BLOCKER = HOOKS_DIR / "VodAdBreakBlocker.java"
+PAUSE_BLOCKER = HOOKS_DIR / "PauseAdBlocker.java"
+THEME_ENGINE = HOOKS_DIR / "NetflixThemeEngine.java"
+UI_DECLUTTER = HOOKS_DIR / "NetflixUiDeclutter.java"
+SCARLET_MODULE = HOOKS_DIR / "ScarletModule.java"
+NETFLIX_BUILD = HOOKS_DIR / "Netflix993Build.java"
+NETFLIX_MAPPING_PROFILE = HOOKS_DIR / "NetflixMappingProfile.java"
+NETFLIX_BUILD_REGISTRY = HOOKS_DIR / "NetflixBuildRegistry.java"
+UPDATE_MAPPINGS_TOOL = Path("tools/update_netflix_mappings.py")
+SYNC_REGISTRY_TOOL = Path("tools/sync_netflix_registry.py")
+FETCH_APK_TOOL = Path("tools/fetch_netflix_apk.py")
+NETFLIX_993_MAPPING_JSON = Path("mappings/netflix-9.93.0-74889.json")
+MAPPINGS_INDEX_JSON = Path("mappings/index.json")
+GITIGNORE = Path(".gitignore")
+DECOMPILED_DIR = Path("decompiled")
+ANDROID_BUILD_WORKFLOW = Path(".github/workflows/android-build.yml")
+UPDATE_MAPPINGS_WORKFLOW = Path(".github/workflows/update-netflix-mappings.yml")
+SCARLET_CONFIG = APP_MAIN_JAVA / "dev/projectscarlet/ScarletConfig.java"
+MAIN_ACTIVITY = APP_MAIN_JAVA / "dev/projectscarlet/MainActivity.java"
+THEME_EDITOR_ACTIVITY = APP_MAIN_JAVA / "dev/projectscarlet/ThemeEditorActivity.java"
+APP_MAIN_RES = Path("app/src/main/res")
+THEMES_XML = APP_MAIN_RES / "values/themes.xml"
+THEMES_NIGHT_XML = APP_MAIN_RES / "values-night/themes.xml"
+SCARLET_THEME_JAVA = APP_MAIN_JAVA / "dev/projectscarlet/theme/ScarletTheme.java"
+NETFLIX_PREVIEW_VIEW = APP_MAIN_JAVA / "dev/projectscarlet/NetflixPreviewView.java"
+THEME_TOKEN_SPECIMEN_VIEW = APP_MAIN_JAVA / "dev/projectscarlet/ThemeTokenSpecimenView.java"
+APP_MANIFEST = Path("app/src/main/AndroidManifest.xml")
+ACTIVITY_MAIN_LAYOUT = Path("app/src/main/res/layout/activity_main.xml")
+APP_BUILD_GRADLE = Path("app/build.gradle.kts")
+XPOSED_META_DIR = Path("app/src/main/resources/META-INF/xposed")
+README_MD = Path("README.md")
+THEMING_DOC = Path("docs/theming.md")
+UPDATING_NETFLIX_DOC = Path("docs/updating-netflix.md")
+
+EXPECTED_CLASSES4_SHA256 = (
+    "46240b89fcc0924457f4776784edc176b4c9f092d371e52f370734e573601d76"
+)
+
+
+def _read_required(paths: dict[str, Path]) -> dict[str, str]:
+    loaded: dict[str, str] = {}
+    for key, path in paths.items():
+        if not path.is_file():
+            raise unittest.SkipTest(
+                f"missing {path}; set SCARLET_DECOMPILED_SOURCES / SCARLET_DECOMPILED_MANIFEST"
+            )
+        loaded[key] = path.read_text(encoding="utf-8")
+    return loaded
+
+
+def _extract_method_body(source: str, signature_pattern: str) -> str:
+    match = re.search(signature_pattern, source)
+    if not match:
+        raise AssertionError(f"Could not locate method matching {signature_pattern!r}")
+    brace_start = source.find("{", match.end() - 1)
+    if brace_start == -1:
+        raise AssertionError(f"Method has no body: {signature_pattern!r}")
+    depth = 0
+    for idx in range(brace_start, len(source)):
+        ch = source[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return source[brace_start : idx + 1]
+    raise AssertionError(f"Unclosed brace for method matching {signature_pattern!r}")
+
+
+class VodAdBreakBlockerContractTests(unittest.TestCase):
+    """Static contract between VodAdBreakBlocker and decompiled Netflix 9.93.0 sources.
+
+    These tests verify exact class/method/field/null-handling invariants in the
+    decompiled build; they do not claim runtime on-device execution.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.files = _read_required({
+            "jHW": SOURCES / "jHW.java",
+            "jCh": SOURCES / "C21566jCh.java",
+            "jCc": SOURCES / "C21561jCc.java",
+            "jIt": SOURCES / "C21740jIt.java",
+            "jOV": SOURCES / "jOV.java",
+            "jPp": SOURCES / "C21865jPp.java",
+            "jRG": SOURCES / "jRG.java",
+            "jQT": SOURCES / "jQT.java",
+            "jQr": SOURCES / "C21894jQr.java",
+            "jMO": SOURCES / "jMO.java",
+            "jMW": SOURCES / "jMW.java",
+            "vod_blocker": VOD_BLOCKER,
+        })
+
+    def test_vod_blocker_class_and_method_constants_match_classes4_sources(self) -> None:
+        blocker = self.files["vod_blocker"]
+        self.assertIn('REPOSITORY_CLASS = "o.jHW"', blocker)
+        self.assertIn('ADVERTS_CLASS = "o.jCh"', blocker)
+        self.assertIn('AD_BREAK_CLASS = "o.jCc"', blocker)
+        self.assertIn('STEERING_CLASS = "o.jOV"', blocker)
+        self.assertIn('VOD_PROVIDER_CLASS = "o.jIt"', blocker)
+        self.assertIn('INGEST_METHOD = "a"', blocker)
+
+        for key in ("jHW", "jCh", "jCc", "jIt", "jOV"):
+            with self.subTest(source=key):
+                self.assertIn("/* JADX INFO: loaded from: classes4.dex */", self.files[key])
+
+        self.assertIn("/* JADX INFO: renamed from: o.jCh", self.files["jCh"])
+        self.assertIn("com.netflix.mediaclient.service.player.manifest.Adverts", self.files["jCh"])
+        self.assertIn("/* JADX INFO: renamed from: o.jCc", self.files["jCc"])
+        self.assertIn("com.netflix.mediaclient.service.player.manifest.AdBreak", self.files["jCc"])
+        self.assertIn("/* JADX INFO: renamed from: o.jIt", self.files["jIt"])
+        self.assertIn("public final class C21740jIt implements jHU", self.files["jIt"])
+        self.assertIn("public final class jOV", self.files["jOV"])
+
+    def test_jhw_a_exact_signature_and_native_null_return_contract(self) -> None:
+        jhw = self.files["jHW"]
+        blocker = self.files["vod_blocker"]
+
+        self.assertRegex(
+            jhw,
+            r"public final C21740jIt a\(long j, C21566jCh c21566jCh, String str, String str2, jOV jov, List list\)",
+        )
+        body = _extract_method_body(
+            jhw,
+            r"public final C21740jIt a\(long j, C21566jCh c21566jCh, String str, String str2, jOV jov, List list\)",
+        )
+        # Native ad-free path returns null before inserting into this.e.
+        self.assertIn("c21566jCh == null", body)
+        self.assertIn("c21566jCh.adBreaks", body)
+        self.assertIn("return null;", body)
+        self.assertIn("this.e.put(Long.valueOf(j), c21740jIt);", body)
+        self.assertLess(body.index("return null;"), body.index("this.e.put("))
+
+        # Blocker resolves the ingest method via profile + structural 6-arg signature verification.
+        self.assertIn(
+            "Method ingestMethod = findIngestMethod(repository, ingestMethodName);",
+            blocker,
+        )
+        find_body = _extract_method_body(
+            blocker,
+            r"private static Method findIngestMethod\(Class<\?> repository, String methodName\)",
+        )
+        self.assertIn("method.getReturnType() == void.class", find_body)
+        self.assertIn("params.length != 6", find_body)
+        self.assertIn("params[0] != long.class", find_body)
+        self.assertIn("params[2] != String.class", find_body)
+        self.assertIn("params[3] != String.class", find_body)
+        self.assertIn("params[5] != List.class", find_body)
+        self.assertIn('requireField(params[1], "adBreaks", List.class)', find_body)
+        self.assertIn("Object adverts = chain.getArgs().get(1);", blocker)
+        self.assertIn("return null;", blocker)
+
+    def test_adverts_and_adbreak_fields_match_blocker_reflection(self) -> None:
+        jch = self.files["jCh"]
+        jcc = self.files["jCc"]
+        blocker = self.files["vod_blocker"]
+
+        self.assertIn("public final List adBreaks;", jch)
+        self.assertIn("public final long locationMs;", jcc)
+        self.assertIn("public final boolean isPreroll;", jcc)
+        self.assertIn("public final List ads;", jcc)
+
+        self.assertIn('requireField(advertsClass, "adBreaks", List.class)', blocker)
+        self.assertIn('requireField(candidate, "locationMs", long.class)', blocker)
+        self.assertIn('requireField(candidate, "isPreroll", boolean.class)', blocker)
+        self.assertIn('requireField(candidate, "ads", List.class)', blocker)
+
+    def test_preroll_midroll_postroll_and_multi_ad_pods_all_ingest_from_adbreaks(self) -> None:
+        jit = self.files["jIt"]
+        blocker = self.files["vod_blocker"]
+
+        ctor = _extract_method_body(
+            jit,
+            r"public C21740jIt\(long j, C21566jCh c21566jCh, String str, String str2, jOV jov, List list\)",
+        )
+        # Single unified loop over c21566jCh.adBreaks covers pre-roll, mid-roll, post-roll,
+        # and multi-ad pods (each C21561jCc.ads list hydrated via jHJ.b.b).
+        self.assertIn("List<C21561jCc> list2 = c21566jCh.adBreaks;", ctor)
+        self.assertIn("for (C21561jCc c21561jCc : list2)", ctor)
+        self.assertIn("c21561jCc.locationMs", ctor)
+        self.assertIn("jHJ.b.b(c21561jCc, this.i, null, list)", ctor)
+        self.assertIn("linkedHashMap.put(Long.valueOf(j2), new jHA(", ctor)
+
+        # Blocker classifies locationMs == 0 || isPreroll as pre-roll and suppresses
+        # any non-empty break list (pre-roll, mid-roll, post-roll, multi-ad pods).
+        self.assertIn("if (locationMs == 0L || isPreroll)", blocker)
+        self.assertIn("prehydratedAds += ((List<?>) ads).size();", blocker)
+        self.assertIn("return totalBreaks > 0;", blocker)
+
+    def test_legacy_player_jpp_calls_jhw_a_and_handles_null_cleanly(self) -> None:
+        jpp = self.files["jPp"]
+        self.assertIn("public final jHW ac;", jpp)
+        self.assertIn(
+            "C21740jIt c21740jItA = c21865jPp2.ac.a(j, interfaceC21587jDb.d(), "
+            "interfaceC21587jDb.D(), interfaceC21587jDb.h(), c21865jPp2.a(j), null);",
+            jpp,
+        )
+        self.assertIn("listB = c21740jItA != null ? c21740jItA.b() : null;", jpp)
+        self.assertIn("byte b3 = listB != null ? b : (byte) 0;", jpp)
+        self.assertIn("if (c21576jCrC == null && b3 == 0)", jpp)
+        # Subsequent lookups on jHW.b(j) in jPp null-check jHU.
+        self.assertRegex(jpp, r"jHU jhuB = this\.ac\.b\(j\);\s*if \(jhuB == null")
+
+    def test_playgraph_engine_jrg_and_jqr_call_jhw_a_and_skip_jqx_on_null(self) -> None:
+        jrg = self.files["jRG"]
+        jqt = self.files["jQT"]
+        jqr = self.files["jQr"]
+
+        self.assertIn("public final jHW e;", jqt)
+        self.assertIn(
+            "jhuA = jqt.e.a(interfaceC21587jDb.v().longValue(), interfaceC21587jDb.d(), "
+            "interfaceC21587jDb.D(), interfaceC21587jDb.h(), jov, "
+            "interfaceC21587jDb.A().auxiliaryUiResponses);",
+            jrg,
+        )
+        # Returning null from jHW.a skips jQX construction and leaves this.h = null.
+        self.assertRegex(
+            jrg,
+            r"if \(jhu == null\) \{\s*jqxC = null;\s*j = 0;\s*\} else \{\s*j = 0;\s*jqxC = jqt\.b\.c\(",
+        )
+        self.assertRegex(jrg, r"jQX jqx = \(jQX\) obj3;\s*this\.h = jqx;\s*if \(jqx != null\)")
+
+        # PlaygraphPlaybackSession (o.jQr) null-checks jHU and jQX everywhere.
+        self.assertRegex(jqr, r"jHU jhu = \(jHU\) jhw\.e\.get\(Long\.valueOf\(jB\)\);\s*if \(jhu != null\)")
+        self.assertRegex(jqr, r"jHU jhuB = jhw\.b\(jB\);\s*if \(jhuB == null")
+        self.assertRegex(jqr, r"jQX jqx = \(jQX\) c21902jQz\.d\.a\.get\(Long\.valueOf\(jB\)\);\s*if \(jqx != null\)")
+
+    def test_pds_analytics_jmo_and_jmw_null_check_jhu(self) -> None:
+        jmo = self.files["jMO"]
+        jmw = self.files["jMW"]
+
+        self.assertIn("public final jHU a;", jmw)
+        self.assertIn("private jHU r;", jmo)
+        self.assertIn("this.F = new jMW(jhu);", jmo)
+        self.assertIn("if (this.i.e && (jhu = this.r) != null", jmo)
+        self.assertIn("setC = jhu2 != null ? jhu2.c(jLongValue) : null;", jmo)
+        self.assertIn("if (jhu3 == null || !jhu3.a())", jmo)
+        self.assertIn("if (jhu != null && (strT = jhu.t()) != null)", jmo)
+        self.assertIn("if (jhu != null) {", jmo)
+
+    def test_live_dai_jhw_b_exists_and_is_not_hooked(self) -> None:
+        jhw = self.files["jHW"]
+        blocker = self.files["vod_blocker"]
+
+        self.assertRegex(
+            jhw,
+            r"public final jHU b\(long j, jCU jcu, jOV jov, List list, boolean z, boolean z2\)",
+        )
+        # VodAdBreakBlocker installs exactly one hook on o.jHW.a and never hooks o.jHW.b or jCU.
+        self.assertEqual(1, blocker.count(".intercept("))
+        self.assertNotIn("o.jCU", blocker)
+        self.assertNotIn("jCU", blocker)
+        self.assertNotRegex(blocker, r'getDeclaredMethod\(\s*"b"')
+
+
+class PauseAdBlockerContractTests(unittest.TestCase):
+    """Static contract between PauseAdBlocker and decompiled Netflix 9.93.0 pause-event sources."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.files = _read_required({
+            "nkh": SOURCES / "AbstractC31051nkh.java",
+            "njn": SOURCES / "C30978njn.java",
+            "nkC": SOURCES / "C30994nkC.java",
+            "nkY": SOURCES / "C31016nkY.java",
+            "nhk": SOURCES / "C30869nhk.java",
+            "pause_blocker": PAUSE_BLOCKER,
+        })
+
+    def test_pause_blocker_targets_exact_nkh_v_constructor_and_field(self) -> None:
+        nkh = self.files["nkh"]
+        blocker = self.files["pause_blocker"]
+
+        self.assertIn('PLAYER_EVENT_BASE_CLASS = "o.nkh"', blocker)
+        self.assertIn('PLAYER_PAUSED_EVENT_CLASS = "o.nkh$V"', blocker)
+        self.assertIn(
+            'PAUSE_ADS_DATA_CLASS =\n            "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData"',
+            blocker,
+        )
+        self.assertIn('PAUSE_ADS_DATA_FIELD = "e"', blocker)
+
+        self.assertIn("/* JADX INFO: renamed from: o.nkh, reason: case insensitive filesystem */", nkh)
+        self.assertIn("/* JADX INFO: loaded from: classes4.dex */", nkh)
+        self.assertIn(
+            "import com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData;",
+            nkh,
+        )
+        self.assertIn("/* JADX INFO: renamed from: o.nkh$V */", nkh)
+        self.assertIn("public static final class V extends AbstractC31051nkh {", nkh)
+
+        v_body = _extract_method_body(
+            nkh,
+            r"public static final class V extends AbstractC31051nkh",
+        )
+        self.assertIn("public final PauseAdsPlayerData e;", v_body)
+        self.assertIn("public V(PauseAdsPlayerData pauseAdsPlayerData)", v_body)
+        # Null-safe equals/hashCode/toString when e == null.
+        self.assertIn("if (pauseAdsPlayerData == null)", v_body)
+        self.assertIn('new StringBuilder("PlayerPaused(pauseAdsPlayerData=")', v_body)
+
+        # Blocker hooks exactly the 1-arg constructor and passes null on suppression.
+        self.assertEqual(1, blocker.count(".intercept("))
+        self.assertIn("pausedEventClass.getDeclaredConstructor(pauseAdsDataClass)", blocker)
+        self.assertIn("return chain.proceed(new Object[]{null});", blocker)
+
+    def test_player_fragment_nhk_natively_emits_null_pause_ads_data_for_ad_free_tiers(self) -> None:
+        nhk = self.files["nhk"]
+        self.assertRegex(
+            nhk,
+            r"FeatureExperience\.AD_SUPPORTED\)\s*\{\s*pauseAdsPlayerData = null;",
+        )
+        self.assertIn("new AbstractC31051nkh.V(pauseAdsPlayerData)", nhk)
+
+    def test_normal_pause_subscribers_nkc_and_nky_ignore_v_payload(self) -> None:
+        nkc = self.files["nkC"]
+        nky = self.files["nkY"]
+
+        # C30994nkC checks instanceof V and calls e() without touching V.e or PauseAdsPlayerData.
+        self.assertRegex(
+            nkc,
+            r"if \(abstractC31051nkh instanceof AbstractC31051nkh\.V\) \{\s*e\(\);\s*return;\s*\}",
+        )
+        self.assertNotIn("(AbstractC31051nkh.V)", nkc)
+        self.assertNotIn("PauseAdsPlayerData", nkc)
+
+        # C31016nkY checks instanceof V and emits UI state update without touching V.e or PauseAdsPlayerData.
+        self.assertRegex(
+            nky,
+            r"if \(abstractC31051nkh instanceof AbstractC31051nkh\.V\) \{\s*C31170nmT\.e\(",
+        )
+        self.assertNotIn("(AbstractC31051nkh.V)", nky)
+        self.assertNotIn("PauseAdsPlayerData", nky)
+
+    def test_pause_ads_adapter_njn_gates_emission_on_non_null_v_e(self) -> None:
+        njn = self.files["njn"]
+        self.assertIn("if (abstractC31051nkh instanceof AbstractC31051nkh.V)", njn)
+        self.assertIn(
+            "PauseAdsPlayerData pauseAdsPlayerData = ((AbstractC31051nkh.V) abstractC31051nkh).e;",
+            njn,
+        )
+        self.assertRegex(
+            njn,
+            r"if \(pauseAdsPlayerData != null\) \{\s*eVar = new InterfaceC30666nds\.e\(pauseAdsPlayerData\);",
+        )
+        self.assertIn("if (eVar != null)", njn)
+        self.assertIn("this.c.emit(eVar, c30980njp)", njn)
+
+
+class IsolatedProcessContractTests(unittest.TestCase):
+    """Static contract confirming isolated processes o.dQb/o.dQc/o.dQh live in classes6.dex."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.files = _read_required({
+            "dQb": SOURCES / "dQb.java",
+            "dQc": SOURCES / "dQc.java",
+            "dQh": SOURCES / "dQh.java",
+            "manifest": MANIFEST,
+        })
+
+    def test_isolated_services_live_in_classes6_dex_and_extend_service(self) -> None:
+        for name in ("dQb", "dQc", "dQh"):
+            src = self.files[name]
+            with self.subTest(service=name):
+                self.assertIn("/* JADX INFO: loaded from: classes6.dex */", src)
+                self.assertIn(f"public class {name} extends Service", src)
+
+    def test_manifest_declares_all_three_with_isolated_process_true(self) -> None:
+        manifest = self.files["manifest"]
+        expected = {
+            "p000o.dQb": ":c",
+            "p000o.dQc": ":a",
+            "p000o.dQh": ":e",
+        }
+        for svc_name, proc_name in expected.items():
+            with self.subTest(service=svc_name, process=proc_name):
+                pattern = (
+                    rf'<service\b[^>]*android:name="{re.escape(svc_name)}"[^>]*/>'
+                )
+                match = re.search(pattern, manifest, flags=re.DOTALL)
+                self.assertIsNotNone(match, f"Missing <service> for {svc_name}")
+                block = match.group(0)
+                self.assertIn(f'android:process="{proc_name}"', block)
+                self.assertIn('android:isolatedProcess="true"', block)
+                self.assertIn('android:exported="false"', block)
+                if svc_name == "p000o.dQh":
+                    self.assertIn('android:useAppZygote="true"', block)
+
+
+class NetflixThemeEngineContractTests(unittest.TestCase):
+    """Static contract between NetflixThemeEngine and decompiled Netflix 9.93.0 Hawkins/player sources."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.files = _read_required({
+            "Token": HAWKINS_TOKENS_DIR / "Token.java",
+            "Appearance": HAWKINS_TOKENS_DIR / "Appearance.java",
+            "fDf": SOURCES / "C11400fDf.java",
+            "fDg": SOURCES / "C11401fDg.java",
+            "fRG": SOURCES / "fRG.java",
+            "fDl": SOURCES / "C11406fDl.java",
+            "Wr": SOURCES / "C0920Wr.java",
+            "Wx": SOURCES / "C0926Wx.java",
+            "Gl": SOURCES / "C0498Gl.java",
+            "Ge": SOURCES / "C0491Ge.java",
+            "Gj": SOURCES / "C0496Gj.java",
+            "NA": SOURCES / "NA.java",
+            "OT": SOURCES / "OT.java",
+            "Pa": SOURCES / "C0721Pa.java",
+            "bXm": SOURCES / "C3730bXm.java",
+            "dSM": SOURCES / "dSM.java",
+            "gTY": SOURCES / "gTY.java",
+            "gUO": SOURCES / "gUO.java",
+            "gUi": SOURCES / "C13945gUi.java",
+            "gTJ": SOURCES / "gTJ.java",
+            "gTW": SOURCES / "gTW.java",
+            "fDL": SOURCES / "fDL.java",
+            "fRJ": SOURCES / "fRJ.java",
+            "ayz": SOURCES / "C3031ayz.java",
+            "PlayerActivity": PLAYER_ACTIVITY_SRC,
+            "ngu": SOURCES / "ActivityC30826ngu.java",
+            "mao": SOURCES / "ActivityC28420mao.java",
+            "jfT": SOURCES / "C22431jfT.java",
+            "jfX": SOURCES / "C22435jfX.java",
+            "nkn": SOURCES / "C31084nkn.java",
+            "player_root_layout": PLAYER_ROOT_LAYOUT,
+            "theme_engine": THEME_ENGINE,
+        })
+
+    def test_hawkins_token_and_appearance_exist_in_classes2_dex(self) -> None:
+        token = self.files["Token"]
+        appearance = self.files["Appearance"]
+        engine = self.files["theme_engine"]
+
+        self.assertIn("/* JADX INFO: loaded from: classes2.dex */", token)
+        self.assertIn("public interface Token {", token)
+        self.assertIn("String d();", token)
+        self.assertIn("public interface a extends Token {", token)
+        self.assertIn("public interface c extends Token {", token)
+        self.assertIn("public interface d extends Token {", token)
+        self.assertIn("Map c();", token)
+
+        self.assertIn("/* JADX INFO: loaded from: classes2.dex */", appearance)
+        self.assertIn("public final class Appearance {", appearance)
+        self.assertIn("Dark,", appearance)
+        self.assertIn("Light;", appearance)
+
+        self.assertIn('TOKEN_CLASS = "com.netflix.hawkins.consumer.tokens.Token"', engine)
+        self.assertIn('TOKEN_COLOR_CLASS = "com.netflix.hawkins.consumer.tokens.Token$a"', engine)
+        self.assertIn('TOKEN_DIMEN_CLASS = "com.netflix.hawkins.consumer.tokens.Token$c"', engine)
+        self.assertIn('TOKEN_TYPOGRAPHY_CLASS = "com.netflix.hawkins.consumer.tokens.Token$d"', engine)
+        self.assertIn('APPEARANCE_CLASS = "com.netflix.hawkins.consumer.tokens.Appearance"', engine)
+        self.assertIn('TOKEN_NAME_METHOD = "d"', engine)
+
+    def test_compose_resolver_fdg_e_matches_classes2_dex_signature(self) -> None:
+        fdg = self.files["fDg"]
+        engine = self.files["theme_engine"]
+
+        self.assertIn("/* JADX INFO: renamed from: o.fDg", fdg)
+        self.assertIn("/* JADX INFO: loaded from: classes2.dex */", fdg)
+        self.assertRegex(
+            fdg,
+            r"public static final long e\(Token\.a aVar, InterfaceC2835avO interfaceC2835avO\)",
+        )
+
+        self.assertIn('COMPOSE_RESOLVER_CLASS = "o.fDg"', engine)
+        self.assertIn('COMPOSE_COMPOSER_CLASS = "o.avO"', engine)
+        self.assertIn('COMPOSE_RESOLVE_METHOD = "e"', engine)
+        self.assertIn("if (composeResolve.getReturnType() != long.class)", engine)
+
+    def test_view_resolver_frg_a_and_e_match_classes2_dex_signatures(self) -> None:
+        frg = self.files["fRG"]
+        engine = self.files["theme_engine"]
+
+        self.assertIn("/* JADX INFO: loaded from: classes2.dex */", frg)
+        self.assertIn("public final class fRG {", frg)
+        self.assertRegex(frg, r"public static final int a\(Token\.a aVar\)")
+        self.assertRegex(frg, r"public static int e\(Token\.a aVar, Appearance appearance, int i\)")
+
+        self.assertIn('VIEW_RESOLVER_CLASS = "o.fRG"', engine)
+        self.assertIn('VIEW_RESOLVE_DARK_METHOD = "a"', engine)
+        self.assertIn('VIEW_RESOLVE_APPEARANCE_METHOD = "e"', engine)
+        self.assertIn("if (viewResolveDark.getReturnType() != int.class)", engine)
+        self.assertIn("if (viewResolveAppearance.getReturnType() != int.class)", engine)
+
+    def test_letterboxing_targets_exist_in_decompiled_sources(self) -> None:
+        engine = self.files["theme_engine"]
+
+        self.assertIn('new c("PlayerActivity")', self.files["PlayerActivity"])
+        self.assertIn("/* JADX INFO: renamed from: o.ngu", self.files["ngu"])
+        self.assertIn("extends PlayerActivity", self.files["ngu"])
+        self.assertIn("/* JADX INFO: renamed from: o.mao", self.files["mao"])
+        self.assertIn("/* JADX INFO: loaded from: classes4.dex */", self.files["mao"])
+
+        self.assertIn("/* JADX INFO: renamed from: o.jfT", self.files["jfT"])
+        self.assertIn("/* JADX INFO: loaded from: classes3.dex */", self.files["jfT"])
+        self.assertIn("public final void onAttachedToWindow()", self.files["jfT"])
+
+        self.assertIn("/* JADX INFO: renamed from: o.jfX", self.files["jfX"])
+        self.assertIn("/* JADX INFO: loaded from: classes3.dex */", self.files["jfX"])
+        self.assertIn("public C22435jfX(Context context)", self.files["jfX"])
+
+        # PlayerFragment root 0x7f0b00a8 & Moments Creation exit setBackgroundColor(0x7f060033)
+        self.assertIn("0x7f0b00a8", self.files["player_root_layout"])
+        self.assertIn("0x7f060033", self.files["nkn"])
+        self.assertIn(".setBackgroundColor(", self.files["nkn"])
+
+        # NetflixThemeEngine references exact symbols and pure black #FF000000 lock.
+        self.assertIn('PLAYER_ACTIVITY_CLASS = "com.netflix.mediaclient.ui.player.PlayerActivity"', engine)
+        self.assertIn('NON_MEMBER_PLAYER_ACTIVITY_CLASS = "o.ngu"', engine)
+        self.assertIn('LIGHTBOX_ACTIVITY_CLASS = "o.mao"', engine)
+        self.assertIn('PLAYLIST_VIDEO_VIEW_CLASS = "o.jfT"', engine)
+        self.assertIn('SIMPLE_VIDEO_VIEW_CLASS = "o.jfX"', engine)
+        self.assertIn("PLAYER_FRAGMENT_ROOT_ID = 0x7f0b00a8;", engine)
+        self.assertIn("LETTERBOX_COLOR = 0xFF000000;", engine)
+
+    def test_expanded_non_color_hawkins_and_view_targets_match_decompiled_sources(self) -> None:
+        engine = self.files["theme_engine"]
+
+        # o.fDf.c(o.pcc, o.avO, int) Hawkins color map builder guard (classes2.dex)
+        fdf = self.files["fDf"]
+        self.assertIn("/* JADX INFO: renamed from: o.fDf", fdf)
+        self.assertIn("/* JADX INFO: loaded from: classes2.dex */", fdf)
+        self.assertRegex(
+            fdf,
+            r"public static final C11403fDi c\(InterfaceC34805pcc interfaceC34805pcc, InterfaceC2835avO interfaceC2835avO, int i\)",
+        )
+
+        # o.fDl.a(Token.c, o.avO):float & o.fDl.b(Token.c):float (classes2.dex)
+        fdl_dim = self.files["fDl"]
+        self.assertIn("/* JADX INFO: renamed from: o.fDl", fdl_dim)
+        self.assertIn("/* JADX INFO: loaded from: classes2.dex */", fdl_dim)
+        self.assertRegex(fdl_dim, r"public static final float b\(Token\.c cVar\)")
+        self.assertRegex(
+            fdl_dim,
+            r"public static final float a\(Token\.c cVar, InterfaceC2835avO interfaceC2835avO\)",
+        )
+
+        # o.Wr (DpCornerSize): field a & method e(long, o.bbi):float (classes.dex)
+        wr = self.files["Wr"]
+        self.assertIn("/* JADX INFO: renamed from: o.Wr", wr)
+        self.assertIn("/* JADX INFO: loaded from: classes.dex */", wr)
+        self.assertIn("public final float a;", wr)
+        self.assertIn("public final float e(long j, InterfaceC3886bbi interfaceC3886bbi)", wr)
+
+        # o.Wx (RoundedCornerShape factory): b(float) & d(float,float,float,float) (classes.dex)
+        wx = self.files["Wx"]
+        self.assertIn("/* JADX INFO: renamed from: o.Wx", wx)
+        self.assertIn("/* JADX INFO: loaded from: classes.dex */", wx)
+        self.assertIn("public static final WA b(float f)", wx)
+        self.assertIn("public static final WA d(float f, float f2, float f3, float f4)", wx)
+
+        # o.Gl (BorderModifierNodeElement) & o.Ge / o.Gj border factories (classes.dex)
+        gl = self.files["Gl"]
+        self.assertIn("/* JADX INFO: renamed from: o.Gl", gl)
+        self.assertIn("/* JADX INFO: loaded from: classes.dex */", gl)
+        self.assertIn("public C0498Gl(float f, aGX agx, aHO aho)", gl)
+
+        ge = self.files["Ge"]
+        self.assertIn("/* JADX INFO: renamed from: o.Ge", ge)
+        self.assertIn("/* JADX INFO: loaded from: classes.dex */", ge)
+        self.assertIn(
+            "public static final InterfaceC1111aDv b(float f, InterfaceC1111aDv interfaceC1111aDv, aGX agx, aHO aho)",
+            ge,
+        )
+        self.assertIn(
+            "public static final InterfaceC1111aDv e(float f, long j, InterfaceC1111aDv interfaceC1111aDv, aHO aho)",
+            ge,
+        )
+
+        gj = self.files["Gj"]
+        self.assertIn("/* JADX INFO: renamed from: o.Gj", gj)
+        self.assertIn("/* JADX INFO: loaded from: classes.dex */", gj)
+        self.assertIn("public static final C0500Gn a(long j, float f)", gj)
+
+        # o.NA$i (Arrangement.spacedBy), o.OT (Modifier.padding), o.Pa (PaddingValuesImpl) (classes.dex)
+        na = self.files["NA"]
+        self.assertIn("/* JADX INFO: loaded from: classes.dex */", na)
+        self.assertIn("public static final class i implements InterfaceC0694Nz", na)
+        self.assertIn("public i(float f, boolean z, f fVar)", na)
+
+        ot = self.files["OT"]
+        self.assertIn("/* JADX INFO: loaded from: classes.dex */", ot)
+        self.assertIn(
+            "public OT(float f, float f2, float f3, float f4, boolean z, InterfaceC34737pbN interfaceC34737pbN)",
+            ot,
+        )
+
+        pa = self.files["Pa"]
+        self.assertIn("/* JADX INFO: renamed from: o.Pa", pa)
+        self.assertIn("/* JADX INFO: loaded from: classes.dex */", pa)
+        self.assertIn("public C0721Pa(float f, float f2, float f3, float f4)", pa)
+
+        # o.bXm (Epoxy RecyclerView ItemDecoration): getItemOffsets (classes.dex)
+        bxm = self.files["bXm"]
+        self.assertIn("/* JADX INFO: renamed from: o.bXm", bxm)
+        self.assertIn("/* JADX INFO: loaded from: classes.dex */", bxm)
+        self.assertIn("extends RecyclerView.ItemDecoration", bxm)
+        self.assertIn(
+            "public final void getItemOffsets(Rect rect, View view, RecyclerView recyclerView, RecyclerView.s sVar)",
+            bxm,
+        )
+
+        # View outlines & image border drawable: o.dSM, o.gTY, o.gUO, o.gUi
+        dsm = self.files["dSM"]
+        self.assertIn("/* JADX INFO: loaded from: classes2.dex */", dsm)
+        self.assertIn("public final class dSM extends ViewOutlineProvider", dsm)
+        self.assertIn("public final void getOutline(View view, Outline outline)", dsm)
+
+        gty = self.files["gTY"]
+        self.assertIn("/* JADX INFO: loaded from: classes3.dex */", gty)
+        self.assertIn("public final class gTY extends ViewOutlineProvider", gty)
+        self.assertIn("public final void getOutline(View view, Outline outline)", gty)
+
+        guo = self.files["gUO"]
+        self.assertIn("/* JADX INFO: loaded from: classes3.dex */", guo)
+        self.assertIn("public final class gUO extends ViewOutlineProvider", guo)
+        self.assertIn("public final void getOutline(View view, Outline outline)", guo)
+
+        gui = self.files["gUi"]
+        self.assertIn("/* JADX INFO: renamed from: o.gUi", gui)
+        self.assertIn("/* JADX INFO: loaded from: classes3.dex */", gui)
+        self.assertIn("public final class C13945gUi extends Drawable", gui)
+        self.assertIn("public final void c()", gui)
+
+        # o.gTJ.<init>(o.gTG) (classes3.dex) & o.gTW.<init>(Context, AttributeSet, int) (classes3.dex)
+        gtj = self.files["gTJ"]
+        self.assertIn("/* JADX INFO: loaded from: classes3.dex */", gtj)
+        self.assertIn("public gTJ(gTG gtg)", gtj)
+
+        gtw = self.files["gTW"]
+        self.assertIn("/* JADX INFO: loaded from: classes3.dex */", gtw)
+        self.assertIn("public class gTW extends AppCompatTextView", gtw)
+        self.assertIn("public gTW(Context context, AttributeSet attributeSet, int i)", gtw)
+
+        # o.fDL.a(Token.d, o.avO):o.aXn (classes2.dex)
+        fdl_typo = self.files["fDL"]
+        self.assertIn("/* JADX INFO: loaded from: classes2.dex */", fdl_typo)
+        self.assertRegex(
+            fdl_typo,
+            r"public static final C1642aXn a\(Token\.d dVar, InterfaceC2835avO interfaceC2835avO\)",
+        )
+
+        # o.fRJ.e(View, Token.d):void (classes2.dex)
+        frj = self.files["fRJ"]
+        self.assertIn("/* JADX INFO: loaded from: classes2.dex */", frj)
+        self.assertIn("public static void e(View view, Token.d dVar)", frj)
+
+        # o.ayz.d(Object) Compose SnapshotMutableState factory (classes.dex)
+        ayz = self.files["ayz"]
+        self.assertIn("/* JADX INFO: renamed from: o.ayz", ayz)
+        self.assertIn("/* JADX INFO: loaded from: classes.dex */", ayz)
+        self.assertIn("public static InterfaceC2970axr d(Object obj)", ayz)
+
+        # NetflixThemeEngine pins these exact symbols (and no longer uses stale o.dSJ).
+        self.assertNotIn('VIEW_OUTLINE_HELPER_CLASS = "o.dSJ"', engine)
+        for constant in (
+            'COMPOSE_COLOR_MAP_BUILDER_CLASS = "o.fDf"',
+            'COMPOSE_DIMEN_RESOLVER_CLASS = "o.fDl"',
+            'COMPOSE_DP_CORNER_SIZE_CLASS = "o.Wr"',
+            'COMPOSE_ROUNDED_SHAPE_FACTORY_CLASS = "o.Wx"',
+            'COMPOSE_BORDER_ELEMENT_CLASS = "o.Gl"',
+            'COMPOSE_BORDER_FACTORY_CLASS = "o.Ge"',
+            'COMPOSE_BORDER_STROKE_FACTORY_CLASS = "o.Gj"',
+            'COMPOSE_ARRANGEMENT_SPACED_CLASS = "o.NA$i"',
+            'COMPOSE_PADDING_ELEMENT_CLASS = "o.OT"',
+            'COMPOSE_PADDING_VALUES_CLASS = "o.Pa"',
+            'VIEW_OUTLINE_PROVIDER_DSM_CLASS = "o.dSM"',
+            'VIEW_OUTLINE_PROVIDER_GTY_CLASS = "o.gTY"',
+            'VIEW_OUTLINE_PROVIDER_GUO_CLASS = "o.gUO"',
+            'VIEW_IMAGE_BORDER_DRAWABLE_CLASS = "o.gUi"',
+            'BUTTON_DRAWABLE_CLASS = "o.gTJ"',
+            'EPOXY_SPACING_DECORATOR_CLASS = "o.bXm"',
+            'NETFLIX_TEXT_VIEW_CLASS = "o.gTW"',
+            'COMPOSE_TYPOGRAPHY_RESOLVER_CLASS = "o.fDL"',
+            'VIEW_TYPOGRAPHY_RESOLVER_CLASS = "o.fRJ"',
+            'SNAPSHOT_STATE_FACTORY_CLASS = "o.ayz"',
+        ):
+            with self.subTest(constant=constant):
+                self.assertIn(constant, engine)
+
+
+class NetflixUiDeclutterContractTests(unittest.TestCase):
+    """Static contract between NetflixUiDeclutter and decompiled Netflix 9.93.0 UI/DEPP sources."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.files = _read_required({
+            "kzT": SOURCES / "C25562kzT.java",
+            "ksO": SOURCES / "AbstractC25186ksO.java",
+            "kso": SOURCES / "InterfaceC25212kso.java",
+            "hAU": SOURCES / "hAU.java",
+            "lOG": SOURCES / "lOG.java",
+            "lRb": SOURCES / "C26057lRb.java",
+            "loo": SOURCES / "C27081loo.java",
+            "ocv": SOURCES / "C32744ocv.java",
+            "oaU": SOURCES / "C32611oaU.java",
+            "lRY": SOURCES / "lRY.java",
+            "joN": SOURCES / "C22879joN.java",
+            "ntF": SOURCES / "C31527ntF.java",
+            "ntD": SOURCES / "C31525ntD.java",
+            "ui_declutter": UI_DECLUTTER,
+        })
+
+    def test_depp_filter_funnel_symbols_match_decompiled_sources(self) -> None:
+        kzt = self.files["kzT"]
+        kso_base = self.files["ksO"]
+        kso_iface = self.files["kso"]
+        hau = self.files["hAU"]
+        declutter = self.files["ui_declutter"]
+
+        # o.kzT.a(o.ksO):boolean (classes4.dex)
+        self.assertIn("/* JADX INFO: renamed from: o.kzT", kzt)
+        self.assertIn("/* JADX INFO: loaded from: classes4.dex */", kzt)
+        self.assertIn("public final boolean a(AbstractC25186ksO abstractC25186ksO)", kzt)
+        self.assertIn("return this.e.contains(abstractC25186ksO.j());", kzt)
+
+        # o.ksO: j() -> String element type, i() -> data payload (classes4.dex)
+        self.assertIn("/* JADX INFO: renamed from: o.ksO", kso_base)
+        self.assertIn("/* JADX INFO: loaded from: classes4.dex */", kso_base)
+        self.assertIn("public abstract String j();", kso_base)
+        self.assertIn("public abstract InterfaceC6276chX.b i();", kso_base)
+
+        # o.kso: container interface with List a() children (classes4.dex)
+        self.assertIn("/* JADX INFO: renamed from: o.kso", kso_iface)
+        self.assertIn("/* JADX INFO: loaded from: classes4.dex */", kso_iface)
+        self.assertIn("public interface InterfaceC25212kso {", kso_iface)
+        self.assertIn("List a();", kso_iface)
+
+        # o.hAU (PinotSectionData): field d -> LoggingData(c -> feature String) (classes3.dex)
+        self.assertIn("/* JADX INFO: loaded from: classes3.dex */", hau)
+        self.assertIn("public final class hAU", hau)
+        self.assertIn("public final c d;", hau)
+        self.assertIn("public static final class c {", hau)
+        self.assertIn("public final String c;", hau)
+        self.assertIn("PinotSectionData(__typename=", hau)
+        self.assertIn('LoggingData(__typename=', hau)
+        self.assertIn(', feature="', hau)
+
+        for sym in (
+            "SYM_DEPP_ELEMENT_BASE_CLASS",
+            "SYM_DEPP_ELEMENT_TYPE_METHOD",
+            "SYM_DEPP_ELEMENT_DATA_METHOD",
+            "SYM_DEPP_CONTAINER_INTERFACE",
+            "SYM_DEPP_CONTAINER_CHILDREN_METHOD",
+            "SYM_DEPP_FILTER_REGISTRY_CLASS",
+            "SYM_DEPP_FILTER_SKIP_METHOD",
+            "SYM_PINOT_SECTION_DATA_CLASS",
+            "SYM_PINOT_SECTION_LOGGING_FIELD",
+            "SYM_PINOT_LOGGING_FEATURE_FIELD",
+        ):
+            with self.subTest(symbol=sym):
+                self.assertIn(sym, declutter)
+
+    def test_billboard_backdrop_funnel_symbols_match_decompiled_sources(self) -> None:
+        log_cls = self.files["lOG"]
+        lrb = self.files["lRb"]
+        declutter = self.files["ui_declutter"]
+
+        # o.lOG (ComposeLolomoBackgroundController) (classes4.dex)
+        self.assertIn("/* JADX INFO: loaded from: classes4.dex */", log_cls)
+        self.assertIn("public final class lOG", log_cls)
+        self.assertIn("ComposeLolomoBackgroundController", log_cls)
+        self.assertIn(
+            "public final AbstractC12083fbO.d c(AbstractC25186ksO abstractC25186ksO, boolean z)",
+            log_cls,
+        )
+        self.assertIn(
+            "public final void c(AbstractC25186ksO abstractC25186ksO, C26065lRj c26065lRj)",
+            log_cls,
+        )
+
+        # o.lRb.b(o.ksO):Integer (classes4.dex)
+        self.assertIn("/* JADX INFO: renamed from: o.lRb", lrb)
+        self.assertIn("/* JADX INFO: loaded from: classes4.dex */", lrb)
+        self.assertIn("public static final Integer b(AbstractC25186ksO abstractC25186ksO)", lrb)
+
+        self.assertIn("SYM_BILLBOARD_BG_CONTROLLER_CLASS", declutter)
+        self.assertIn("SYM_BILLBOARD_UI_BG_CLASS", declutter)
+
+    def test_bottom_tabs_and_top_chips_symbols_match_decompiled_sources(self) -> None:
+        loo = self.files["loo"]
+        ocv = self.files["ocv"]
+        oau = self.files["oaU"]
+        lry = self.files["lRY"]
+        declutter = self.files["ui_declutter"]
+
+        # Games BottomTab o.loo (classes4.dex)
+        self.assertIn("/* JADX INFO: renamed from: o.loo", loo)
+        self.assertIn("/* JADX INFO: loaded from: classes4.dex */", loo)
+        self.assertIn("implements BottomTab", loo)
+        self.assertIn("BottomTab.Name.Games.INSTANCE", loo)
+        self.assertIn("public final boolean a()", loo)
+
+        # Clips/VerticalVideoFeed BottomTab o.ocv (classes5.dex)
+        self.assertIn("/* JADX INFO: renamed from: o.ocv", ocv)
+        self.assertIn("/* JADX INFO: loaded from: classes5.dex */", ocv)
+        self.assertIn("implements BottomTab", ocv)
+        self.assertIn("BottomTab.Name.VerticalVideoFeed.INSTANCE", ocv)
+        self.assertIn("public final boolean a()", ocv)
+
+        # UpNext (New & Hot) BottomTab o.oaU (classes5.dex)
+        self.assertIn("/* JADX INFO: renamed from: o.oaU", oau)
+        self.assertIn("/* JADX INFO: loaded from: classes5.dex */", oau)
+        self.assertIn("implements BottomTab", oau)
+        self.assertIn("BottomTab.Name.UpNext.INSTANCE", oau)
+        self.assertIn("public final boolean a()", oau)
+
+        # Top Home category filter chips builder o.lRY.e (classes4.dex)
+        self.assertIn("/* JADX INFO: loaded from: classes4.dex */", lry)
+        self.assertIn("public final class lRY {", lry)
+        self.assertIn(
+            "public static InterfaceC27647lzX.c e(C25278kuA c25278kuA, C25610lAn c25610lAn)",
+            lry,
+        )
+
+        for sym in (
+            "SYM_BOTTOM_TAB_GAMES_CLASS",
+            "SYM_BOTTOM_TAB_CLIPS_CLASS",
+            "SYM_BOTTOM_TAB_UP_NEXT_CLASS",
+            "SYM_BOTTOM_TAB_VISIBLE_METHOD",
+            "SYM_CONTENT_BAR_BUILDER_CLASS",
+            "SYM_CONTENT_BAR_BUILDER_METHOD",
+        ):
+            with self.subTest(symbol=sym):
+                self.assertIn(sym, declutter)
+
+    def test_moments_button_funnel_symbols_match_decompiled_sources(self) -> None:
+        jon = self.files["joN"]
+        ntf = self.files["ntF"]
+        ntd = self.files["ntD"]
+        declutter = self.files["ui_declutter"]
+
+        # o.joN.b():boolean (classes3.dex)
+        self.assertIn("/* JADX INFO: renamed from: o.joN", jon)
+        self.assertIn("/* JADX INFO: loaded from: classes3.dex */", jon)
+        self.assertIn("public final boolean b()", jon)
+
+        # o.ntF.b():o.ntD (classes4.dex)
+        self.assertIn("/* JADX INFO: renamed from: o.ntF", ntf)
+        self.assertIn("/* JADX INFO: loaded from: classes4.dex */", ntf)
+        self.assertIn("private C22879joN q;", ntf)
+        self.assertIn("public final C31525ntD b()", ntf)
+
+        # o.ntD (PlayerFeatureFlags): t (momentsEnabled) and k (isMomentsForAdsPlanEnabled) (classes4.dex)
+        self.assertIn("/* JADX INFO: renamed from: o.ntD", ntd)
+        self.assertIn("/* JADX INFO: loaded from: classes4.dex */", ntd)
+        self.assertIn("public final boolean t;", ntd)
+        self.assertIn("public final boolean k;", ntd)
+        self.assertIn('PlayerFeatureFlags(brightnessControlsSupported=', ntd)
+        self.assertIn('", momentsEnabled=", ", isMomentsForAdsPlanEnabled=", sbA, this.u, this.t', ntd)
+        self.assertIn('", liveInteractiveMomentsEnabled=", ", areAnimationsEnabled=", sbA, this.k, this.q', ntd)
+
+        for sym in (
+            "SYM_MOMENTS_FEATURES_CLASS",
+            "SYM_MOMENTS_FEATURES_ENABLED_METHOD",
+            "SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS",
+            "SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD",
+            "SYM_PLAYER_FEATURE_FLAGS_CLASS",
+            "SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD",
+            "SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD",
+        ):
+            with self.subTest(symbol=sym):
+                self.assertIn(sym, declutter)
+
+
+class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
+    """Module-side safety, privacy, and build-gate invariants (always run, no decompiled APK needed)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.vod_blocker = VOD_BLOCKER.read_text(encoding="utf-8")
+        cls.pause_blocker = PAUSE_BLOCKER.read_text(encoding="utf-8")
+        cls.theme_engine = THEME_ENGINE.read_text(encoding="utf-8")
+        cls.ui_declutter = UI_DECLUTTER.read_text(encoding="utf-8")
+        cls.scarlet_module = SCARLET_MODULE.read_text(encoding="utf-8")
+        cls.netflix_build = NETFLIX_BUILD.read_text(encoding="utf-8")
+        cls.mapping_profile = NETFLIX_MAPPING_PROFILE.read_text(encoding="utf-8")
+        cls.build_registry = NETFLIX_BUILD_REGISTRY.read_text(encoding="utf-8")
+        cls.scarlet_config = SCARLET_CONFIG.read_text(encoding="utf-8")
+        cls.main_activity = MAIN_ACTIVITY.read_text(encoding="utf-8")
+        cls.theme_editor_activity = THEME_EDITOR_ACTIVITY.read_text(encoding="utf-8")
+        cls.app_manifest = APP_MANIFEST.read_text(encoding="utf-8")
+        cls.activity_main_layout = ACTIVITY_MAIN_LAYOUT.read_text(encoding="utf-8")
+        cls.build_gradle = APP_BUILD_GRADLE.read_text(encoding="utf-8")
+        cls.readme_md = README_MD.read_text(encoding="utf-8")
+        cls.java_init_list = (XPOSED_META_DIR / "java_init.list").read_text(encoding="utf-8")
+        cls.module_prop = (XPOSED_META_DIR / "module.prop").read_text(encoding="utf-8")
+        cls.scope_list = (XPOSED_META_DIR / "scope.list").read_text(encoding="utf-8")
+        cls.all_main_java = {
+            path: path.read_text(encoding="utf-8")
+            for path in sorted(APP_MAIN_JAVA.rglob("*.java"))
+        }
+
+    def test_isolated_processes_are_never_referenced_in_app_main_java(self) -> None:
+        isolated_symbols = ("dQb", "dQc", "dQh", "dQo", "dQl", "dQp", "dQQ")
+        for path, content in self.all_main_java.items():
+            for token in isolated_symbols:
+                with self.subTest(file=str(path), token=token):
+                    self.assertNotIn(token, content)
+            stripped = re.sub(r"/\*.*?\*/", "", content, flags=re.DOTALL)
+            stripped = re.sub(r"//.*", "", stripped)
+            with self.subTest(file=str(path), token="classes6.dex"):
+                self.assertNotIn("classes6.dex", stripped)
+
+    def test_all_features_default_disabled_in_module_and_ui(self) -> None:
+        pref_keys = (
+            "PREF_BLOCK_VIDEO_ADS",
+            "PREF_BLOCK_PAUSE_ADS",
+            "PREF_ENABLE_CUSTOM_THEME",
+            "PREF_HIDE_GAMES",
+            "PREF_HIDE_CLIPS",
+            "PREF_HIDE_BILLBOARD",
+            "PREF_HIDE_NEW_AND_HOT",
+            "PREF_HIDE_PROMO_ROWS",
+            "PREF_HIDE_TOP_TEN_ROWS",
+            "PREF_AUTO_SKIP_INTRO",
+            "PREF_AUTO_SKIP_RECAP",
+            "PREF_AUTO_CONTINUE_WATCHING",
+            "PREF_REMEMBER_PLAYER_BRIGHTNESS",
+            "PREF_HIDE_CONTENT_ADVISORY",
+            "PREF_SUBTITLE_OVERRIDE_ENABLED",
+            "PREF_SUBTITLE_HIGH_CONTRAST",
+            "PREF_DISABLE_AUTOPLAY_PREVIEWS",
+            "PREF_DEBUG_LOGGING",
+            "PREF_OBSERVE_AD_BREAK_CALLBACKS",
+            "PREF_OBSERVE_AD_PLAYGRAPH",
+        )
+        for key in pref_keys:
+            with self.subTest(pref=key):
+                self.assertIn(key, self.scarlet_config)
+                self.assertRegex(
+                    self.scarlet_module,
+                    rf"preferences\.getBoolean\(\s*ScarletConfig\.{key},\s*false\)",
+                )
+                self.assertNotRegex(
+                    self.scarlet_module,
+                    rf"getBoolean\(\s*ScarletConfig\.{key},\s*true\)",
+                )
+                self.assertRegex(
+                    self.main_activity,
+                    rf"\.getBoolean\(\s*ScarletConfig\.{key},\s*false\)",
+                )
+                self.assertNotRegex(
+                    self.main_activity,
+                    rf"\.getBoolean\(\s*ScarletConfig\.{key},\s*true\)",
+                )
+
+        # Live Preview also defaults disabled (false) in module & UI.
+        self.assertRegex(
+            self.scarlet_module,
+            r"preferences\.getBoolean\(\s*ScarletConfig\.PREF_PREVIEW_ACTIVE,\s*false\)",
+        )
+        self.assertRegex(
+            self.main_activity,
+            r"\.getBoolean\(\s*ScarletConfig\.PREF_PREVIEW_ACTIVE,\s*false\)",
+        )
+
+        # Custom theme CSS defaults to empty string.
+        self.assertIn("PREF_CUSTOM_THEME_CSS", self.scarlet_config)
+        self.assertRegex(
+            self.scarlet_module,
+            r'preferences\.getString\(\s*ScarletConfig\.PREF_CUSTOM_THEME_CSS,\s*""\)',
+        )
+        self.assertRegex(
+            self.main_activity,
+            r'\.getString\(\s*ScarletConfig\.PREF_CUSTOM_THEME_CSS,\s*""\)',
+        )
+
+    def test_live_preview_manifest_token_auth_and_theming_docs(self) -> None:
+        # Android 11+ <queries> for Netflix + exported singleTop ThemeEditorActivity
+        self.assertRegex(
+            self.app_manifest,
+            r'<queries>\s*<package\s+android:name="com\.netflix\.mediaclient"\s*/>\s*</queries>',
+        )
+        editor_activity = re.search(
+            r'<activity\b[^>]*android:name="\.ThemeEditorActivity"[^>]*(?:/>|>.*?</activity>)',
+            self.app_manifest,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(editor_activity, "Missing .ThemeEditorActivity in AndroidManifest.xml")
+        block = editor_activity.group(0)
+        self.assertIn('android:exported="true"', block)
+        self.assertIn('android:launchMode="singleTop"', block)
+
+        # ThemeEditorActivity authenticates incoming HUD intents with PREF_PREVIEW_TOKEN
+        self.assertIn("ScarletConfig.PREF_PREVIEW_TOKEN", self.theme_editor_activity)
+        self.assertIn("ScarletConfig.EXTRA_PREVIEW_TOKEN", self.theme_editor_activity)
+        self.assertIn("!storedToken.equals(providedToken)", self.theme_editor_activity)
+        self.assertIn("ScarletConfig.ACTION_PREVIEW_APPLY", self.theme_editor_activity)
+        self.assertIn("ScarletConfig.ACTION_PREVIEW_DISCARD", self.theme_editor_activity)
+        self.assertIn("ScarletConfig.ACTION_PREVIEW_EDIT", self.theme_editor_activity)
+
+        # Developer theming documentation exists and is linked from README.md
+        self.assertTrue(THEMING_DOC.is_file(), "Missing docs/theming.md")
+        self.assertIn("docs/theming.md", self.readme_md)
+
+    def test_theme_studio_specimen_live_preview_draft_letterboxing_and_daynight_themes(self) -> None:
+        # Old Canvas mockup NetflixPreviewView is removed with zero remaining references in app/src/main/
+        self.assertFalse(
+            NETFLIX_PREVIEW_VIEW.exists(),
+            "NetflixPreviewView.java should be removed",
+        )
+        for path in sorted(Path("app/src/main").rglob("*")):
+            if path.is_file() and path.suffix in (".java", ".xml"):
+                content = path.read_text(encoding="utf-8")
+                with self.subTest(file=str(path)):
+                    self.assertNotIn("NetflixPreviewView", content)
+
+        # Honest ThemeTokenSpecimenView exists and EXTRA_PREVIEW_DRAFT_CSS is wired end-to-end
+        self.assertTrue(
+            THEME_TOKEN_SPECIMEN_VIEW.is_file(),
+            "Missing ThemeTokenSpecimenView.java",
+        )
+        self.assertIn("EXTRA_PREVIEW_DRAFT_CSS", self.scarlet_config)
+        self.assertIn("ScarletConfig.EXTRA_PREVIEW_DRAFT_CSS", self.theme_engine)
+        self.assertIn("ScarletConfig.EXTRA_PREVIEW_DRAFT_CSS", self.theme_editor_activity)
+
+        # Surface opacity floor updated to 0.35f (no stale 0.70f floor)
+        scarlet_theme_src = SCARLET_THEME_JAVA.read_text(encoding="utf-8")
+        self.assertIn("MIN_SURFACE_OPACITY = 0.35f;", scarlet_theme_src)
+        self.assertNotIn("MIN_SURFACE_OPACITY = 0.70f;", scarlet_theme_src)
+
+        # #FF000000 player letterboxing protections remain intact in NetflixThemeEngine
+        for token in (
+            'PLAYER_ACTIVITY_CLASS = "com.netflix.mediaclient.ui.player.PlayerActivity"',
+            'NON_MEMBER_PLAYER_ACTIVITY_CLASS = "o.ngu"',
+            'LIGHTBOX_ACTIVITY_CLASS = "o.mao"',
+            'PLAYLIST_VIDEO_VIEW_CLASS = "o.jfT"',
+            'SIMPLE_VIDEO_VIEW_CLASS = "o.jfX"',
+            "PLAYER_FRAGMENT_ROOT_ID = 0x7f0b00a8;",
+            "LETTERBOX_COLOR = 0xFF000000;",
+            "public static boolean isVideoPlayerClassName(",
+            "public static int resolveWindowBackgroundColor(",
+            "public static int resolvePlayerRootBackgroundColor(",
+        ):
+            with self.subTest(letterbox_token=token):
+                self.assertIn(token, self.theme_engine)
+
+        # Both light and night app themes inherit Theme.Material3.DayNight.NoActionBar
+        # and never reference Theme.Material3.DynamicColors.DayNight.NoActionBar.
+        for theme_xml in (THEMES_XML, THEMES_NIGHT_XML):
+            with self.subTest(theme_xml=str(theme_xml)):
+                self.assertTrue(theme_xml.is_file(), f"Missing {theme_xml}")
+                xml_text = theme_xml.read_text(encoding="utf-8")
+                self.assertIn(
+                    'parent="Theme.Material3.DayNight.NoActionBar"',
+                    xml_text,
+                )
+                self.assertNotIn(
+                    "Theme.Material3.DynamicColors.DayNight.NoActionBar",
+                    xml_text,
+                )
+
+        for path in sorted(Path("app/src/main").rglob("*")):
+            if path.is_file() and path.suffix in (".java", ".xml"):
+                with self.subTest(no_dynamic_parent=str(path)):
+                    self.assertNotIn(
+                        "Theme.Material3.DynamicColors.DayNight.NoActionBar",
+                        path.read_text(encoding="utf-8"),
+                    )
+
+    def test_exact_netflix_993_build_gate_in_hooks(self) -> None:
+        # NetflixBuildRegistry is the single source of truth for classes4.dex SHA-256
+        # computation and fail-closed profile resolution; Netflix993Build delegates to it.
+        self.assertIn(f'"{EXPECTED_CLASSES4_SHA256}"', self.build_registry)
+        self.assertIn('apk.getEntry("classes4.dex")', self.build_registry)
+        self.assertIn('MessageDigest.getInstance("SHA-256")', self.build_registry)
+        self.assertIn("Status.UNSUPPORTED_BUILD", self.build_registry)
+        self.assertIn(
+            "return new Resolution(Status.UNSUPPORTED_BUILD, null, reportedHash, customError);",
+            self.build_registry,
+        )
+        self.assertIn(f'"{EXPECTED_CLASSES4_SHA256}"', self.netflix_build)
+        self.assertIn("NetflixBuildRegistry.computeClasses4Sha256(apkPath)", self.netflix_build)
+
+        # ScarletModule computes classes4.dex SHA-256 and fails closed on unresolved builds.
+        self.assertIn(
+            "NetflixBuildRegistry.computeClasses4Sha256(apkPath)",
+            self.scarlet_module,
+        )
+        self.assertIn(
+            "NetflixBuildRegistry.resolveForHash(",
+            self.scarlet_module,
+        )
+        self.assertRegex(
+            self.scarlet_module,
+            r"if \(resolvedProfile == null\)\s*\{\s*activeProfile = null;\s*setProfileOnAllHooks\(null\);\s*disableAllHooks\(\);",
+        )
+
+        # Each runtime hook resolves its active NetflixMappingProfile and fails closed when null.
+        for name, src in (
+            ("VodAdBreakBlocker", self.vod_blocker),
+            ("PauseAdBlocker", self.pause_blocker),
+            ("NetflixThemeEngine", self.theme_engine),
+            ("NetflixUiDeclutter", self.ui_declutter),
+        ):
+            with self.subTest(hook=name):
+                self.assertIn("NetflixBuildRegistry.resolveForApk(apkPath, null).profile", src)
+                install_body = _extract_method_body(src, r"private void install\(\)")
+                self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", install_body)
+                self.assertRegex(install_body, r"if \(profile == null\)\s*\{[^}]*return;")
+
+    def test_mapping_profile_infrastructure_and_custom_mapping_wiring(self) -> None:
+        # Required mapping infrastructure, UI declutter engine, and docs exist and are valid.
+        for path in (
+            UI_DECLUTTER,
+            NETFLIX_MAPPING_PROFILE,
+            NETFLIX_BUILD_REGISTRY,
+            UPDATE_MAPPINGS_TOOL,
+            NETFLIX_993_MAPPING_JSON,
+            README_MD,
+            THEMING_DOC,
+            UPDATING_NETFLIX_DOC,
+        ):
+            with self.subTest(exists=str(path)):
+                self.assertTrue(path.is_file(), f"Missing required file: {path}")
+
+        self.assertIn("docs/theming.md", self.readme_md)
+        self.assertIn("docs/updating-netflix.md", self.readme_md)
+
+        # Canonical Netflix 9.93.0 JSON mapping is valid Schema v1 (62 core + 25 declutter = 87 symbols).
+        raw_mapping_text = NETFLIX_993_MAPPING_JSON.read_text(encoding="utf-8")
+        mapping = json.loads(raw_mapping_text)
+        self.assertEqual(1, mapping.get("schemaVersion"))
+        self.assertEqual("9.93.0", mapping.get("versionName"))
+        self.assertEqual(74889, mapping.get("versionCode"))
+        self.assertEqual(EXPECTED_CLASSES4_SHA256, mapping.get("classes4Sha256"))
+        self.assertIsInstance(mapping.get("symbols"), dict)
+        self.assertEqual(87, len(mapping["symbols"]))
+        declutter_symbol_keys = (
+            "deppElementBaseClass",
+            "deppElementTypeMethod",
+            "deppElementDataMethod",
+            "deppContainerInterface",
+            "deppContainerChildrenMethod",
+            "deppFilterRegistryClass",
+            "deppFilterSkipMethod",
+            "pinotSectionDataClass",
+            "pinotSectionLoggingField",
+            "pinotLoggingFeatureField",
+            "billboardBgControllerClass",
+            "billboardUiBgClass",
+            "bottomTabGamesClass",
+            "bottomTabClipsClass",
+            "bottomTabUpNextClass",
+            "bottomTabVisibleMethod",
+            "contentBarBuilderClass",
+            "contentBarBuilderMethod",
+            "momentsFeaturesClass",
+            "momentsFeaturesEnabledMethod",
+            "playerFeatureFlagsBuilderClass",
+            "playerFeatureFlagsBuilderMethod",
+            "playerFeatureFlagsClass",
+            "playerFeatureFlagsMomentsField",
+            "playerFeatureFlagsAdsMomentsField",
+        )
+        self.assertEqual(25, len(declutter_symbol_keys))
+        self.assertEqual(62, len(mapping["symbols"]) - len(declutter_symbol_keys))
+        for sym_key in declutter_symbol_keys:
+            with self.subTest(declutter_symbol=sym_key):
+                self.assertIn(sym_key, mapping["symbols"])
+                self.assertTrue(mapping["symbols"][sym_key])
+        self.assertEqual("0x7f0b00a8", mapping.get("resources", {}).get("playerRootViewId"))
+        self.assertIsInstance(mapping.get("resources", {}).get("colors"), dict)
+        self.assertGreater(len(mapping["resources"]["colors"]), 0)
+
+        # All 6 PREF_HIDE_* UI declutter keys are wired in ScarletConfig, ScarletModule, and MainActivity.
+        for pref_key in (
+            "PREF_HIDE_GAMES",
+            "PREF_HIDE_CLIPS",
+            "PREF_HIDE_BILLBOARD",
+            "PREF_HIDE_NEW_AND_HOT",
+            "PREF_HIDE_PROMO_ROWS",
+            "PREF_HIDE_TOP_TEN_ROWS",
+        ):
+            with self.subTest(declutter_pref=pref_key):
+                self.assertIn(pref_key, self.scarlet_config)
+                self.assertIn(f"ScarletConfig.{pref_key}", self.scarlet_module)
+                self.assertIn(f"ScarletConfig.{pref_key}", self.main_activity)
+
+        # Mapping tool & JSON also have zero references to isolated anti-tamper processes.
+        tool_text = UPDATE_MAPPINGS_TOOL.read_text(encoding="utf-8")
+        for label, content in (
+            ("tools/update_netflix_mappings.py", tool_text),
+            ("mappings/netflix-9.93.0-74889.json", raw_mapping_text),
+        ):
+            for forbidden in ("dQb", "dQc", "dQh", "classes6.dex"):
+                with self.subTest(file=label, forbidden=forbidden):
+                    self.assertNotIn(forbidden, content)
+
+        # PREF_CUSTOM_MAPPING_JSON is defined in ScarletConfig and wired in ScarletModule & MainActivity.
+        self.assertIn('PREF_CUSTOM_MAPPING_JSON = "customMappingJson"', self.scarlet_config)
+        self.assertIn("ScarletConfig.PREF_CUSTOM_MAPPING_JSON", self.scarlet_module)
+        self.assertRegex(
+            self.scarlet_module,
+            r'preferences\.getString\(\s*ScarletConfig\.PREF_CUSTOM_MAPPING_JSON,\s*""\)',
+        )
+        self.assertIn("ScarletConfig.PREF_CUSTOM_MAPPING_JSON", self.main_activity)
+        self.assertRegex(
+            self.main_activity,
+            r'prefs\.getString\(\s*ScarletConfig\.PREF_CUSTOM_MAPPING_JSON,\s*""\)',
+        )
+        self.assertIn(
+            "prefs.edit().putString(ScarletConfig.PREF_CUSTOM_MAPPING_JSON, canonicalJson).apply()",
+            self.main_activity,
+        )
+
+    def test_fail_closed_unhooking_and_bounded_debug_gated_logging_in_hooks(self) -> None:
+        for name, src in (
+            ("VodAdBreakBlocker", self.vod_blocker),
+            ("PauseAdBlocker", self.pause_blocker),
+            ("NetflixThemeEngine", self.theme_engine),
+            ("NetflixUiDeclutter", self.ui_declutter),
+        ):
+            with self.subTest(hook=name):
+                self.assertIn("catch (Throwable error)", src)
+                self.assertRegex(
+                    src,
+                    r"for \(XposedInterface\.HookHandle handle : pending\)\s*\{\s*try \{\s*handle\.unhook\(\);",
+                )
+                self.assertIn("private static final int MAX_LOG_EVENTS = 200;", src)
+                self.assertIn("if (index > MAX_LOG_EVENTS)", src)
+                # Routine info/diagnostic logging is off by default and gated on debugLogging.
+                self.assertIn("private volatile boolean debugLogging;", src)
+                self.assertIn("void setDebugLogging(", src)
+                log_bounded_body = _extract_method_body(src, r"private void logBounded\([^)]*\)")
+                self.assertIn("if (!debugLogging)", log_bounded_body)
+                # No unconditional safeLog(Log.INFO, ...) outside debug-gated helpers.
+                self.assertNotIn("safeLog(Log.INFO", _extract_method_body(src, r"private void install\(\)"))
+                # Errors log only simple exception class name, never stack/data payloads.
+                self.assertIn("error.getClass().getSimpleName()", src)
+
+        # ScarletModule stays quiet on process load unless PREF_DEBUG_LOGGING is enabled.
+        on_module_loaded = _extract_method_body(
+            self.scarlet_module,
+            r"public void onModuleLoaded\([^)]*\)",
+        )
+        self.assertNotIn("Log.INFO", on_module_loaded)
+        on_package_ready = _extract_method_body(
+            self.scarlet_module,
+            r"public void onPackageReady\([^)]*\)",
+        )
+        self.assertRegex(
+            on_package_ready,
+            r"if \(remotePreferences\.getBoolean\(ScarletConfig\.PREF_DEBUG_LOGGING,\s*false\)\)\s*\{\s*log\(Log\.INFO,",
+        )
+
+    def test_hidden_debug_settings_in_manager_ui(self) -> None:
+        self.assertIn('android:id="@+id/section_debug_container"', self.activity_main_layout)
+        debug_block_match = re.search(
+            r'<LinearLayout[^>]*android:id="@\+id/section_debug_container"[^>]*>',
+            self.activity_main_layout,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(debug_block_match)
+        self.assertIn('android:visibility="gone"', debug_block_match.group(0))
+        self.assertIn("DEBUG_UNLOCK_TAPS_REQUIRED = 7", self.main_activity)
+        self.assertIn('getBoolean(KEY_DEBUG_UNLOCKED, false)', self.main_activity)
+
+    def test_no_sensitive_tokens_urls_or_identifiers_logged_in_hooks(self) -> None:
+        forbidden_fields = (
+            "auditPingUrl",
+            "endAuditPingUrl",
+            "adBreakToken",
+            "adBreakTriggerId",
+            "playbackContextId",
+            "auxiliaryManifestToken",
+            "privacySafeUserAgent",
+            "stickySteeringToken",
+            "unifiedEntityId",
+            "videoId",
+            "getUrl",
+            "actionAdBreakEvents",
+        )
+        for name, src in (
+            ("VodAdBreakBlocker", self.vod_blocker),
+            ("PauseAdBlocker", self.pause_blocker),
+            ("NetflixThemeEngine", self.theme_engine),
+            ("NetflixUiDeclutter", self.ui_declutter),
+        ):
+            for field in forbidden_fields:
+                with self.subTest(hook=name, forbidden=field):
+                    self.assertNotIn(field, src)
+
+        # PauseAdBlocker must never log the PauseAdsPlayerData payload object itself.
+        self.assertNotIn("pauseAdsData.toString", self.pause_blocker)
+        self.assertIn('logBounded("action=suppressed")', self.pause_blocker)
+
+    def test_no_drm_or_entitlement_modifications_in_app_main_java(self) -> None:
+        forbidden = (
+            "MediaDrm",
+            "Widevine",
+            "FeatureExperience",
+            "C30869nhk",
+            "o.nhk",
+            "adverts.adBreaks =",
+        )
+        for path, content in self.all_main_java.items():
+            # Allow javadoc mentions of Widevine in comments ("without touching DRM/Widevine/entitlement state")
+            stripped = re.sub(r"/\*.*?\*/", "", content, flags=re.DOTALL)
+            stripped = re.sub(r"//.*", "", stripped)
+            for token in forbidden:
+                with self.subTest(file=str(path), token=token):
+                    self.assertNotIn(token, stripped)
+
+    def test_package_name_and_fixed_netflix_only_xposed_scope(self) -> None:
+        self.assertIn('namespace = "dev.projectscarlet"', self.build_gradle)
+        self.assertIn('applicationId = "dev.projectscarlet"', self.build_gradle)
+
+        java_init_entries = [
+            line.strip() for line in self.java_init_list.splitlines() if line.strip()
+        ]
+        self.assertEqual(java_init_entries, ["dev.projectscarlet.hooks.ScarletModule"])
+
+        prop_lines = {
+            line.strip() for line in self.module_prop.splitlines() if line.strip()
+        }
+        self.assertIn("minApiVersion=102", prop_lines)
+        self.assertIn("targetApiVersion=102", prop_lines)
+        self.assertIn("staticScope=true", prop_lines)
+
+        scope_entries = [
+            line.strip() for line in self.scope_list.splitlines() if line.strip()
+        ]
+        self.assertEqual(scope_entries, ["com.netflix.mediaclient"])
+
+        on_module_loaded = _extract_method_body(
+            self.scarlet_module,
+            r"public void onModuleLoaded\([^)]*\)",
+        )
+        on_package_ready = _extract_method_body(
+            self.scarlet_module,
+            r"public void onPackageReady\([^)]*\)",
+        )
+        self.assertIn("!ScarletConfig.TARGET_PACKAGE.equals(", on_module_loaded)
+        self.assertIn("!ScarletConfig.TARGET_PACKAGE.equals(param.getPackageName())", on_package_ready)
+
+    def test_decompiled_removed_gitignore_and_automation_workflows_valid(self) -> None:
+        # Decompiled APK sources must not exist in the repository and must be ignored by git.
+        self.assertFalse(
+            DECOMPILED_DIR.exists(),
+            "decompiled/ directory must not exist in repository",
+        )
+        self.assertTrue(GITIGNORE.is_file(), "Missing .gitignore")
+        gitignore_lines = {
+            line.strip() for line in GITIGNORE.read_text(encoding="utf-8").splitlines()
+        }
+        self.assertIn("decompiled/", gitignore_lines)
+        self.assertIn("__pycache__/", gitignore_lines)
+        self.assertIn("*.log", gitignore_lines)
+
+        # Registry sync, APK fetcher, index.json, and updater workflow exist and are valid.
+        for path in (
+            SYNC_REGISTRY_TOOL,
+            FETCH_APK_TOOL,
+            MAPPINGS_INDEX_JSON,
+            UPDATE_MAPPINGS_WORKFLOW,
+            ANDROID_BUILD_WORKFLOW,
+        ):
+            with self.subTest(exists=str(path)):
+                self.assertTrue(path.is_file(), f"Missing required automation file: {path}")
+
+        index_data = json.loads(MAPPINGS_INDEX_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(1, index_data.get("schemaVersion"))
+        profiles = index_data.get("profiles")
+        self.assertIsInstance(profiles, list)
+        self.assertGreaterEqual(len(profiles), 1)
+        latest = profiles[0]
+        self.assertEqual(latest.get("versionName"), index_data.get("latestVersionName"))
+        self.assertEqual(latest.get("versionCode"), index_data.get("latestVersionCode"))
+        self.assertEqual(latest.get("classes4Sha256"), index_data.get("latestClasses4Sha256"))
+        for entry in profiles:
+            self.assertGreaterEqual(entry.get("symbolCount", 0), 86)
+            self.assertLessEqual(entry.get("symbolCount", 0), 101)
+            self.assertGreater(entry.get("colorCount", 0), 0)
+        profile_993 = next(
+            (p for p in profiles if p.get("file") == "netflix-9.93.0-74889.json"),
+            None,
+        )
+        self.assertIsNotNone(profile_993, "Canonical netflix-9.93.0-74889.json missing from mappings/index.json")
+        self.assertEqual("9.93.0", profile_993.get("versionName"))
+        self.assertEqual(74889, profile_993.get("versionCode"))
+        self.assertEqual(EXPECTED_CLASSES4_SHA256, profile_993.get("classes4Sha256"))
+        self.assertEqual(87, profile_993.get("symbolCount"))
+        self.assertEqual(164, profile_993.get("colorCount"))
+
+        updater_yml = UPDATE_MAPPINGS_WORKFLOW.read_text(encoding="utf-8")
+        for expected_snippet in (
+            "workflow_dispatch:",
+            "schedule:",
+            "tools/fetch_netflix_apk.py",
+            "tools/update_netflix_mappings.py",
+            "tools/sync_netflix_registry.py --check",
+            "sha256sum --check",
+            "python3 -m unittest discover -s tests -v",
+            ":app:testDebugUnitTest :app:assembleDebug",
+        ):
+            with self.subTest(updater_snippet=expected_snippet):
+                self.assertIn(expected_snippet, updater_yml)
+
+        # android-build.yml still runs Python tests, JVM unit tests, debug APK assembly, and prerelease publishing.
+        android_yml = ANDROID_BUILD_WORKFLOW.read_text(encoding="utf-8")
+        for expected_snippet in (
+            "tests/test_netflix_993_playgraph_signatures.py",
+            "tests/test_netflix_993_adblock_contracts.py",
+            "tests/test_update_netflix_mappings.py",
+            ":app:testDebugUnitTest",
+            ":app:assembleDebug",
+            "gh release create",
+            "--prerelease",
+        ):
+            with self.subTest(android_build_snippet=expected_snippet):
+                self.assertIn(expected_snippet, android_yml)
+
+        # Automation tools and workflows never reference isolated processes.
+        for label, path in (
+            ("tools/sync_netflix_registry.py", SYNC_REGISTRY_TOOL),
+            ("tools/fetch_netflix_apk.py", FETCH_APK_TOOL),
+            (".github/workflows/update-netflix-mappings.yml", UPDATE_MAPPINGS_WORKFLOW),
+        ):
+            content = path.read_text(encoding="utf-8")
+            for forbidden in ("dQb", "dQc", "dQh", "classes6.dex"):
+                with self.subTest(file=label, forbidden=forbidden):
+                    self.assertNotIn(forbidden, content)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

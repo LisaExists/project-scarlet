@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Single-color shield silhouette with geometric S cutout for Android 13+ themed icons -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,24 L77,33 L77,54 C77,69 66,79 54,84 C42,79 31,69 31,54 L31,33 Z M65.5,38.5 L63.5,44 L49.5,44 C46.8,44 45.5,45 45.5,46.6 C45.5,48.2 46.8,49.2 50,49.9 L59,51.8 C65.5,53.2 68.5,56.2 68.5,61.1 C68.5,65.9 65,69.5 58.5,69.5 L42.5,69.5 L44.5,64 L58.5,64 C61.2,64 62.5,63 62.5,61.4 C62.5,59.8 61.2,58.8 58,58.1 L49,56.2 C42.5,54.8 39.5,51.8 39.5,46.9 C39.5,42.1 43,38.5 49.5,38.5 Z" />
+</vector>
