@@ -140,12 +140,186 @@ public final class NetflixBuildRegistry {
 
     // BEGIN GENERATED BUILT-IN PROFILES
     private static List<NetflixMappingProfile> buildBuiltInProfiles() {
-        List<NetflixMappingProfile> profiles = new ArrayList<>(4);
+        List<NetflixMappingProfile> profiles = new ArrayList<>(5);
+        profiles.add(buildNetflix_9_95_0_74917Profile());
         profiles.add(buildNetflix_9_95_0_74836Profile());
         profiles.add(buildNetflix_9_94_0_74897Profile());
         profiles.add(buildNetflix_9_94_0_74816Profile());
         profiles.add(buildNetflix_9_93_0_74889Profile());
         return Collections.unmodifiableList(profiles);
+    }
+
+    // Generated from mappings/netflix-9.95.0-74917.json
+    private static NetflixMappingProfile buildNetflix_9_95_0_74917Profile() {
+        Map<String, String> symbols = new LinkedHashMap<>();
+        symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS, "o.kKu");
+        symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD, "a");
+        symbols.put(NetflixMappingProfile.SYM_VOD_AD_SEGMENT_CLASS, "o.kKp");
+        symbols.put(NetflixMappingProfile.SYM_VOD_AD_PLAYGRAPH_CLASS, "o.kKs");
+        symbols.put(NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS, "o.oyU$U");
+        symbols.put(NetflixMappingProfile.SYM_PAUSE_AD_METADATA_CLASS, "o.ovD");
+        symbols.put(NetflixMappingProfile.SYM_AD_BREAK_CALLBACK_CLASS, "o.kKm");
+        symbols.put(NetflixMappingProfile.SYM_AD_PLAYGRAPH_BROKER_CLASS, "o.kKk");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_COLOR_CLASS, "o.giC");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_COLOR_METHOD, "d");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_COLOR_MAP_CLASS, "o.giE");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_COLOR_MAP_METHOD, "d");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_CLASS, "o.gxJ");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE, "a");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI, "c");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_DIMEN_CLASS, "o.giJ");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_DIMEN_COMPOSE_METHOD, "c");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_DIMEN_VIEW_METHOD, "c");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_CLASS, "o.gjh");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_METHOD, "a");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS, "o.gxK");
+        symbols.put(NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_METHOD, "a");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_CLASS, "o.baY");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_SPAN_FIELD, "b");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_PARA_FIELD, "a");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_COPY_METHOD, "b");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS, "o.bcy");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_VALUE_FIELD, "h");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_FONT_FAMILY_CLASS, "o.bck");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_TEXT_UNIT_CLASS, "o.bfr");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS, "o.aBE");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD, "b");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_CLASS, "o.aBD");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD, "a");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_CORNER_CLASS, "o.Zc");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_CORNER_METHOD, "b");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_CORNER_DP_FIELD, "e");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_SHAPE_FACTORY_CLASS, "o.Zg");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_BORDER_NODE_CLASS, "o.IL");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_BORDER_MOD_CLASS, "o.IE");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS, "o.IJ");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_SPACED_BY_CLASS, "o.Qg$f");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_PADDING_ELEMENT_CLASS, "o.RF");
+        symbols.put(NetflixMappingProfile.SYM_COMPOSE_PADDING_VALUES_CLASS, "o.RK");
+        symbols.put(NetflixMappingProfile.SYM_EPOXY_SPACING_DECORATOR_CLASS, "o.cgE");
+        symbols.put(NetflixMappingProfile.SYM_VIEW_OUTLINE_HELPER_CLASS, "o.egz");
+        symbols.put(NetflixMappingProfile.SYM_VIEW_OUTLINE_PROVIDER_CLASS, "o.egD");
+        symbols.put(NetflixMappingProfile.SYM_VIEW_OUTLINE_RADIUS_FIELD, "a");
+        symbols.put(NetflixMappingProfile.SYM_VIEW_OUTLINE_TOP_ONLY_FIELD, "c");
+        symbols.put(NetflixMappingProfile.SYM_VIEW_OUTLINE_BOTTOM_ONLY_FIELD, "b");
+        symbols.put(NetflixMappingProfile.SYM_NETFLIX_BUTTON_OUTLINE_CLASS, "o.hNf");
+        symbols.put(NetflixMappingProfile.SYM_NETFLIX_BUTTON_VIEW_CLASS, "o.hMY");
+        symbols.put(NetflixMappingProfile.SYM_NETFLIX_BUTTON_ATTRS_CLASS, "o.hMH");
+        symbols.put(NetflixMappingProfile.SYM_NETFLIX_BUTTON_DRAWABLE_CLASS, "o.hMK");
+        symbols.put(NetflixMappingProfile.SYM_NETFLIX_CARD_OUTLINE_CLASS, "o.hNQ");
+        symbols.put(NetflixMappingProfile.SYM_NETFLIX_IMAGE_BORDER_CLASS, "o.hNo");
+        symbols.put(NetflixMappingProfile.SYM_NETFLIX_TEXT_VIEW_CLASS, "o.hNb");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS, "com.netflix.mediaclient.ui.player.PlayerActivity");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS, "o.ouR");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS, "o.nkp");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS, "o.kgz");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS, "o.kgI");
+        symbols.put(NetflixMappingProfile.SYM_DEPP_ELEMENT_BASE_CLASS, "o.lzP");
+        symbols.put(NetflixMappingProfile.SYM_DEPP_ELEMENT_TYPE_METHOD, "j");
+        symbols.put(NetflixMappingProfile.SYM_DEPP_ELEMENT_DATA_METHOD, "h");
+        symbols.put(NetflixMappingProfile.SYM_DEPP_CONTAINER_INTERFACE, "o.lzp");
+        symbols.put(NetflixMappingProfile.SYM_DEPP_CONTAINER_CHILDREN_METHOD, "b");
+        symbols.put(NetflixMappingProfile.SYM_DEPP_FILTER_REGISTRY_CLASS, "o.lHi");
+        symbols.put(NetflixMappingProfile.SYM_DEPP_FILTER_SKIP_METHOD, "d");
+        symbols.put(NetflixMappingProfile.SYM_PINOT_SECTION_DATA_CLASS, "o.ivs");
+        symbols.put(NetflixMappingProfile.SYM_PINOT_SECTION_LOGGING_FIELD, "d");
+        symbols.put(NetflixMappingProfile.SYM_PINOT_LOGGING_FEATURE_FIELD, "b");
+        symbols.put(NetflixMappingProfile.SYM_BILLBOARD_BG_CONTROLLER_CLASS, "o.mYd");
+        symbols.put(NetflixMappingProfile.SYM_BILLBOARD_UI_BG_CLASS, "o.naC");
+        symbols.put(NetflixMappingProfile.SYM_BOTTOM_TAB_CLIPS_CLASS, "o.psW");
+        symbols.put(NetflixMappingProfile.SYM_BOTTOM_TAB_UP_NEXT_CLASS, "o.pru");
+        symbols.put(NetflixMappingProfile.SYM_BOTTOM_TAB_VISIBLE_METHOD, "d");
+        symbols.put(NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_CLASS, "o.nbC");
+        symbols.put(NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_METHOD, "a");
+        symbols.put(NetflixMappingProfile.SYM_MOMENTS_FEATURES_CLASS, "o.kqd");
+        symbols.put(NetflixMappingProfile.SYM_MOMENTS_FEATURES_ENABLED_METHOD, "e");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS, "o.oIQ");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD, "a");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS, "o.oIS");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD, "p");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD, "n");
+        symbols.put("playerBrightnessChangedEventClass", "AbstractC34209oyU");
+        symbols.put("playerBrightnessSliderStateClass", "oIN");
+        symbols.put("playerContentAdvisoryStateClass", "oIE");
+        symbols.put("playerContinueWatchingClickEventClass", "AbstractC32373oFx");
+        symbols.put("playerInterrupterExperienceClass", "InterfaceC32470oJm");
+        symbols.put("playerNextEpisodeClickEventClass", "AbstractC32373oFx");
+        symbols.put("playerNextEpisodeSeamlessClass", "InterfaceC32470oJm");
+        symbols.put("playerSkipCreditsClickEventClass", "AbstractC32373oFx");
+        symbols.put("playerStartedEventClass", "AbstractC34209oyU");
+        symbols.put("playerSvodExperienceClass", "InterfaceC32470oJm");
+        symbols.put("playerThumbsInputClass", "C35812poT");
+        symbols.put("playerTopBarStateClass", "C32466oJi");
+        symbols.put("playerUiStateClass", "C32468oJk");
+        symbols.put("playerWatchCreditsClickEventClass", "AbstractC32373oFx");
+
+        Map<Integer, String> colors = buildNetflix_9_95_0_74917ColorRoles();
+
+        return new NetflixMappingProfile(
+                NetflixMappingProfile.CURRENT_SCHEMA_VERSION,
+                "9.95.0",
+                74917L,
+                "c298d15c8256757d0db3875e466c3836e3ab3157b441a3ece435b14b0f21216b",
+                symbols,
+                0x7f0b00a8,
+                colors,
+                true
+        );
+    }
+
+    private static Map<Integer, String> buildNetflix_9_95_0_74917ColorRoles() {
+        Map<Integer, String> colors = new LinkedHashMap<>();
+        putColors(colors, NetflixMappingProfile.ROLE_ACCENT,
+                0x7f06003e, 0x7f060065, 0x7f0602cf, 0x7f0604e7, 0x7f0609aa, 0x7f0609ab,
+                0x7f0609cd, 0x7f0609dc, 0x7f0609ed
+        );
+        putColors(colors, NetflixMappingProfile.ROLE_ACCENT_PRESSED,
+                0x7f0603ea, 0x7f0604a9, 0x7f06096d, 0x7f0609ce
+        );
+        putColors(colors, NetflixMappingProfile.ROLE_BACKGROUND_BLACK,
+                0x7f060023, 0x7f060024, 0x7f060033, 0x7f060064, 0x7f060088, 0x7f060089,
+                0x7f06008a, 0x7f060123, 0x7f060124, 0x7f0602c2, 0x7f0602c8, 0x7f0604d5,
+                0x7f060926, 0x7f060981, 0x7f0609c1, 0x7f0609e4, 0x7f0609f4, 0x7f060a1a
+        );
+        putColors(colors, NetflixMappingProfile.ROLE_NAV_BAR,
+                0x7f06001c, 0x7f060039, 0x7f060091
+        );
+        putColors(colors, NetflixMappingProfile.ROLE_SURFACE_LOW,
+                0x7f0600c7, 0x7f0604df, 0x7f0604f3, 0x7f0605fe, 0x7f060993, 0x7f0609e0,
+                0x7f060a1b
+        );
+        putColors(colors, NetflixMappingProfile.ROLE_SURFACE,
+                0x7f06003c, 0x7f060082, 0x7f0600c8, 0x7f0602ef, 0x7f0602f0, 0x7f0604e1,
+                0x7f0605f1, 0x7f0605f9, 0x7f0608c6, 0x7f060915, 0x7f060916, 0x7f06097e,
+                0x7f0609d0
+        );
+        putColors(colors, NetflixMappingProfile.ROLE_SURFACE_HIGH,
+                0x7f060020, 0x7f060022, 0x7f060027, 0x7f060029, 0x7f060038, 0x7f060050,
+                0x7f06007b, 0x7f0600a8, 0x7f0600b3, 0x7f0600b5, 0x7f0600c9, 0x7f0600ca,
+                0x7f0600cb, 0x7f0600cc, 0x7f0602eb, 0x7f0605f5, 0x7f0608c4, 0x7f0608c5,
+                0x7f060996, 0x7f06099b, 0x7f0609ad, 0x7f0609b2, 0x7f0609cf, 0x7f0609d1,
+                0x7f0609d2, 0x7f0609de
+        );
+        putColors(colors, NetflixMappingProfile.ROLE_TEXT_PRIMARY,
+                0x7f06001f, 0x7f060025, 0x7f060026, 0x7f060040, 0x7f06004b, 0x7f060051,
+                0x7f06006c, 0x7f060078, 0x7f060079, 0x7f060087, 0x7f06008b, 0x7f0600ae,
+                0x7f0600d4, 0x7f0601b9, 0x7f06026d, 0x7f0602bf, 0x7f0604d8, 0x7f0604e2,
+                0x7f06059f, 0x7f0605a0, 0x7f0605f2, 0x7f0605f4, 0x7f0605f6, 0x7f0605f7,
+                0x7f0605fc, 0x7f0605fd, 0x7f0605ff, 0x7f06091f, 0x7f060927, 0x7f06092c,
+                0x7f060980, 0x7f060982, 0x7f060992, 0x7f06099d, 0x7f0609a6, 0x7f0609d4,
+                0x7f0609d5, 0x7f0609df, 0x7f0609e3, 0x7f0609e5, 0x7f0609eb, 0x7f0609ee,
+                0x7f060a1d, 0x7f060a22
+        );
+        putColors(colors, NetflixMappingProfile.ROLE_TEXT_SECONDARY,
+                0x7f060021, 0x7f060069, 0x7f06007a, 0x7f0600ad, 0x7f0600c6, 0x7f0600cd,
+                0x7f0600ce, 0x7f0600cf, 0x7f0600d0, 0x7f0600d1, 0x7f0600d2, 0x7f0600d3,
+                0x7f060271, 0x7f0602d1, 0x7f0605ea, 0x7f0605f0, 0x7f0605f8, 0x7f06091b,
+                0x7f06091c, 0x7f060986, 0x7f060987, 0x7f060994, 0x7f060995, 0x7f060997,
+                0x7f06099c, 0x7f0609a5, 0x7f0609b4, 0x7f0609b6, 0x7f0609c2, 0x7f0609c3,
+                0x7f0609dd, 0x7f0609e1, 0x7f0609e2, 0x7f0609e6, 0x7f0609ef, 0x7f060a0f,
+                0x7f060a20, 0x7f060a21
+        );
+        return colors;
     }
 
     // Generated from mappings/netflix-9.95.0-74836.json
