@@ -1,9 +1,17 @@
 {
   "schemaVersion": 1,
   "latestVersionName": "9.95.0",
-  "latestVersionCode": 74836,
-  "latestClasses4Sha256": "c286f677438e9ca0f810cf5ea7d2610923bd72b114374f12b2948ee3f2018009",
+  "latestVersionCode": 74917,
+  "latestClasses4Sha256": "c298d15c8256757d0db3875e466c3836e3ab3157b441a3ece435b14b0f21216b",
   "profiles": [
+    {
+      "versionName": "9.95.0",
+      "versionCode": 74917,
+      "classes4Sha256": "c298d15c8256757d0db3875e466c3836e3ab3157b441a3ece435b14b0f21216b",
+      "file": "netflix-9.95.0-74917.json",
+      "symbolCount": 100,
+      "colorCount": 162
+    },
     {
       "versionName": "9.95.0",
       "versionCode": 74836,
