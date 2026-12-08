@@ -1437,6 +1437,362 @@ class UpdateNetflixMappingsTests(unittest.TestCase):
                 f"Expected missing QoL sibling error, got {report['errors']}",
             )
 
+        # Case D: Partial QoL (e.g. ThumbsButtonsInput present without PlayerUiState) must ALSO error loudly
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            p000o = self._write_minimal_manifest_and_resources(root)
+            (p000o / "C35812poT.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.poT */\n"
+                "public final class C35812poT {\n"
+                '    public final String toString() { return "ThumbsButtonsInput(topLevelVideoId=1)"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            _, report = tool.discover_mapping_with_report(root)
+            self.assertTrue(
+                any(e.startswith("playerUiStateClass: unresolved while playerThumbsInputClass") for e in report["errors"]),
+                f"Expected missing PlayerUiState completeness error, got {report['errors']}",
+            )
+
+    def test_all_groups_cross_validation_and_ambiguity_rejection(self) -> None:
+        """Verify strict cross-validation and ambiguity rejection across Groups 1-7 & global invariants."""
+        # Group 1: unrelated SuspendLambda with .bookmarkMs must NOT match pauseAdMetadataClass,
+        # and ambiguous inner pauseAdEventClass / adBreakCallbackClass must error loudly.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            p000o = self._write_minimal_manifest_and_resources(root)
+            (p000o / "C99999zzz.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.zzz */\n"
+                "public final class C99999zzz extends SuspendLambda {\n"
+                "    public final Object invokeSuspend(Object obj) { long b = x.bookmarkMs; return null; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "AbstractC33761ope.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.ope */\n"
+                "public abstract class AbstractC33761ope {\n"
+                "    public static final class A extends AbstractC33761ope {\n"
+                '        public final String toString() { return "PlayerPaused(pauseAdsPlayerData=" + a + ")"; }\n'
+                "    }\n"
+                "    public static final class B extends AbstractC33761ope {\n"
+                '        public final String toString() { return "PlayerPaused(pauseAdsPlayerData=" + b + ")"; }\n'
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            mapping, report = tool.discover_mapping_with_report(root)
+            self.assertNotIn("pauseAdMetadataClass", mapping["symbols"])
+            self.assertNotIn("pauseAdEventClass", mapping["symbols"])
+            self.assertTrue(
+                any(e.startswith("pauseAdMetadataClass: 0 candidates") for e in report["errors"]),
+                f"Expected pauseAdMetadataClass rejection, got {report['errors']}",
+            )
+            self.assertTrue(
+                any(e.startswith("pauseAdEventClass: ambiguous") for e in report["errors"]),
+                f"Expected pauseAdEventClass ambiguity error, got {report['errors']}",
+            )
+
+        # Group 2: Hawkins token-type mismatch, Composer mismatch, and hawkinsTypographyMethod return-type check
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            p000o = self._write_minimal_manifest_and_resources(root)
+            (p000o / "C1642aXn.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.aXn */\n"
+                "public final class C1642aXn {\n"
+                '    public String toString() { return "TextStyle(color=" + a + ", fontWeight=" + b + ", lineHeight=" + c; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C14580gcZ.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.gcZ */\n"
+                "public final class C14580gcZ {\n"
+                "    public static final String wrongRet(Token.f tok, InterfaceC2900avP composer) {\n"
+                '        if (tok == null) throw new IllegalStateException(" typography values");\n'
+                '        return "";\n'
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C14575gcU.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.gcU */\n"
+                "public final class C14575gcU {\n"
+                "    public static final float g(Token.e tok, InterfaceC2900avP composer) {\n"
+                '        if (tok == null) throw new IllegalStateException("Could not find base dimension values");\n'
+                "        return 0.0f;\n"
+                "    }\n"
+                "    public static float h(Token.wrong tok) { return 0.0f; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C14568gcN.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.gcN */\n"
+                "public final class C14568gcN {\n"
+                "    public static final long e(Token.b tok, InterfaceC9999wrong composer) {\n"
+                '        if (tok == null) throw new IllegalStateException("Could not find base color values");\n'
+                "        return 0L;\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            mapping, report = tool.discover_mapping_with_report(root)
+            self.assertNotIn("hawkinsTypographyMethod", mapping["symbols"])
+            self.assertTrue(
+                any(e.startswith("hawkinsTypographyMethod: 0 matches") for e in report["errors"]),
+                f"Expected strict composeTextStyleClass return-type rejection, got {report['errors']}",
+            )
+            self.assertTrue(
+                any("cross-check[HawkinsDimenToken(compose/view)]" in e for e in report["errors"]),
+                f"Expected Hawkins dimen token mismatch error, got {report['errors']}",
+            )
+            self.assertTrue(
+                any("cross-check[HawkinsComposerType]" in e for e in report["errors"]),
+                f"Expected Hawkins Composer mismatch error, got {report['errors']}",
+            )
+
+        # Group 3 & 4: SnapshotState supports split R8 getValue()/setValue(Object) names (a() + e(Object))
+        # and FAILS loudly if setValue(Object) is missing; FontWeight inner int field must be ignored;
+        # BorderStrokeFactory supports arbitrary param names (j2, f2) and rejects non-(float, long) signatures;
+        # ambiguous composeSpacedByClass inner classes must FAIL.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            p000o = self._write_minimal_manifest_and_resources(root)
+            (p000o / "C1001aBD.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.aBD */\n"
+                "public final class C1001aBD {\n"
+                "    public final Object a() { return null; }\n"
+                "    public final void e(Object o) {}\n"
+                '    public String toString() { return "MutableState(value=" + a() + ")@"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C1002bcy.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.bcy */\n"
+                "public final class C1002bcy {\n"
+                "    public final int h;\n"
+                "    public static final class Inner { public final int decoy = 1; }\n"
+                '    public C1002bcy(int w) { if (w < 1) throw new IllegalArgumentException("Font weight can be in range [1, 1000]. Current value: " + w); this.h = w; }\n'
+                '    public String toString() { return "FontWeight(weight=" + this.h + ")"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C1003bs.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.bs */\n"
+                "public final class C1003bs {\n"
+                "    public C1003bs(float f, long j) {}\n"
+                '    public String toString() { return "BorderStroke(width=" + 0 + ")"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C1004bsf.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.bsf */\n"
+                "public final class C1004bsf {\n"
+                "    public static final C1003bs a(long j2, float f2) { return new C1003bs(f2, j2); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C1005arr.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.arr */\n"
+                "public final class C1005arr {\n"
+                '    public String toString() { return "Arrangement#SpaceAround"; }\n'
+                "    public static final class f {\n"
+                '        public String toString() { return "Arrangement#spacedAligned(" + 1 + ")"; }\n'
+                "    }\n"
+                "    public static final class g {\n"
+                '        public String toString() { return "Arrangement#spacedAligned(" + 2 + ")"; }\n'
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            mapping, report = tool.discover_mapping_with_report(root)
+            self.assertEqual("a", mapping["symbols"].get("composeSnapshotStateMethod"))
+            self.assertEqual("e", mapping["symbols"].get("composeSnapshotStateSetMethod"))
+            self.assertTrue(
+                any("declares Object a() and void e(Object) (split R8 names)" in c for c in report["crossChecks"]),
+                f"Expected split SnapshotState cross-check, got {report['crossChecks']}",
+            )
+            self.assertEqual("h", mapping["symbols"].get("composeFontWeightValueField"))
+            self.assertEqual("o.bsf", mapping["symbols"].get("composeBorderStrokeFactoryClass"))
+            self.assertNotIn("composeSpacedByClass", mapping["symbols"])
+            self.assertTrue(
+                any(e.startswith("composeSpacedByClass: ambiguous") for e in report["errors"]),
+                f"Expected composeSpacedByClass ambiguity error, got {report['errors']}",
+            )
+
+            # Removing setter must fail composeSnapshotStateSetMethod loudly
+            (p000o / "C1001aBD.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.aBD */\n"
+                "public final class C1001aBD {\n"
+                "    public final Object a() { return null; }\n"
+                '    public String toString() { return "MutableState(value=" + a() + ")@"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            mapping_noset, report_noset = tool.discover_mapping_with_report(root)
+            self.assertEqual("a", mapping_noset["symbols"].get("composeSnapshotStateMethod"))
+            self.assertNotIn("composeSnapshotStateSetMethod", mapping_noset["symbols"])
+            self.assertTrue(
+                any(e.startswith("composeSnapshotStateSetMethod: 0 matches") for e in report_noset["errors"]),
+                f"Expected missing setter error, got {report_noset['errors']}",
+            )
+
+        # Group 1 (9.95+ non-SuspendLambda emitter): pauseAdMetadataClass resolves unique PlayerPaused/PauseAdsPlayerData emitter
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            p000o = self._write_minimal_manifest_and_resources(root)
+            (p000o / "AbstractC34209oyU.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.oyU */\n"
+                "public abstract class AbstractC34209oyU {\n"
+                "    public static final class U extends AbstractC34209oyU {\n"
+                '        public final String toString() { return "PlayerPaused(pauseAdsPlayerData=" + e + ")"; }\n'
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C34033ovD.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.ovD */\n"
+                "public final class C34033ovD {\n"
+                "    public void onPause() {\n"
+                "        PauseAdsPlayerData d = new PauseAdsPlayerData(0L);\n"
+                "        bus.emit(new AbstractC34209oyU.U(d));\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            # Distractor SuspendLambda with only .bookmarkMs must still be ignored
+            (p000o / "C99999zzz.java").write_text(
+                "package p000o;\n"
+                "public final class C99999zzz extends SuspendLambda {\n"
+                "    public final Object invokeSuspend(Object obj) { long b = x.bookmarkMs; return null; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            mapping_pm, report_pm = tool.discover_mapping_with_report(root)
+            self.assertEqual("o.oyU$U", mapping_pm["symbols"].get("pauseAdEventClass"))
+            self.assertEqual("o.ovD", mapping_pm["symbols"].get("pauseAdMetadataClass"))
+            self.assertTrue(
+                any("pauseAdMetadataClass (o.ovD) emits pause-ad" in c for c in report_pm["crossChecks"]),
+                f"Expected pause-ad emitter cross-check, got {report_pm['crossChecks']}",
+            )
+
+        # Group 5, 6, 7: Epoxy without 4-arg method fails; ViewOutlineHelper not constructing provider fails;
+        # PinotSectionData with annotated/implementing LoggingData inner class resolves cleanly.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            p000o = self._write_minimal_manifest_and_resources(root)
+            (p000o / "C2001ep.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.ep */\n"
+                "public final class C2001ep {\n"
+                "    public void notOffsets(RecyclerView rv, Rect r, View v) {\n"
+                "        boolean a = rv instanceof GridLayoutManager; boolean b = rv instanceof LinearLayoutManager;\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C2002oh.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.oh */\n"
+                "public final class C2002oh {\n"
+                '    public void apply(View v) { String s = "|false|"; ViewOutlineProvider p = null; v.setClipToOutline(true); }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C2003op.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.op */\n"
+                "public final class C2003op extends ViewOutlineProvider {\n"
+                "    private int a;\n"
+                "    private boolean b;\n"
+                "    private Rect c = new Rect();\n"
+                "    public void getOutline(View view, Outline outline) {\n"
+                "        int h = view.getMeasuredHeight() - view.getPaddingBottom();\n"
+                "        outline.setRoundRect(rect, a);\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C2004pin.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.pin */\n"
+                "public final class C2004pin {\n"
+                "    public final C0001a d;\n"
+                "    /* JADX INFO: renamed from: o.pin$a */\n"
+                '    @Metadata(d1 = {"x"})\n'
+                "    public static final class C0001a implements java.io.Serializable {\n"
+                "        public final String b;\n"
+                '        public final String toString() { return "LoggingData(__typename=" + "x" + ", feature=" + this.b + ")"; }\n'
+                "    }\n"
+                '    public final String toString() { StringBuilder sb = new StringBuilder("PinotSectionData(__typename="); sb.append("x"); sb.append(", loggingData="); sb.append(this.d); return sb.toString(); }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            mapping, report = tool.discover_mapping_with_report(root)
+            self.assertNotIn("epoxySpacingDecoratorClass", mapping["symbols"])
+            self.assertTrue(
+                any(e.startswith("epoxySpacingDecoratorClass: 0 candidates") for e in report["errors"]),
+                f"Expected epoxy 4-arg signature rejection, got {report['errors']}",
+            )
+            self.assertTrue(
+                any("cross-check[viewOutlineHelperClass->viewOutlineProviderClass]" in e for e in report["errors"]),
+                f"Expected outline helper->provider cross-check failure, got {report['errors']}",
+            )
+            self.assertEqual("o.pin", mapping["symbols"].get("pinotSectionDataClass"))
+            self.assertEqual("d", mapping["symbols"].get("pinotSectionLoggingField"))
+            self.assertEqual("b", mapping["symbols"].get("pinotLoggingFeatureField"))
+
+    def test_validate_mapping_rejects_duplicates_across_all_8_groups_and_tools_have_no_forbidden_symbols(self) -> None:
+        for k1, k2, dup_val in (
+            ("vodAdBlockerClass", "pauseAdMetadataClass", "o.kAA"),
+            ("hawkinsColorClass", "hawkinsDimenClass", "o.giC"),
+            ("composeTextStyleClass", "composeFontWeightClass", "o.baY"),
+            ("composeCornerClass", "composeShapeFactoryClass", "o.Zc"),
+            ("viewOutlineHelperClass", "viewOutlineProviderClass", "o.egz"),
+            ("playerVideoSurfaceClass", "playerVideoCanvasClass", "o.kgz"),
+            ("deppElementBaseClass", "deppFilterRegistryClass", "o.lzP"),
+            ("bottomTabClipsClass", "bottomTabUpNextClass", "o.psW"),
+        ):
+            with self.subTest(dup_class_pair=(k1, k2)):
+                mutated = copy.deepcopy(self.canonical)
+                mutated["symbols"][k1] = dup_val
+                mutated["symbols"][k2] = dup_val
+                errors = tool.validate_mapping(mutated)
+                self.assertTrue(
+                    any("duplicates sibling" in err for err in errors),
+                    f"Expected duplicate sibling error for {k1}/{k2}, got {errors}",
+                )
+
+        # Same-class boolean fields on PlayerFeatureFlags cannot collide
+        mutated_fld = copy.deepcopy(self.canonical)
+        mutated_fld["symbols"]["playerFeatureFlagsMomentsField"] = "p"
+        mutated_fld["symbols"]["playerFeatureFlagsAdsMomentsField"] = "p"
+        fld_errors = tool.validate_mapping(mutated_fld)
+        self.assertTrue(
+            any("duplicates same-class field" in err for err in fld_errors),
+            f"Expected duplicate same-class field error, got {fld_errors}",
+        )
+
+        # Ensure forbidden symbols never appear anywhere in tools/
+        for tool_file in sorted((REPO_ROOT / "tools").glob("*.py")):
+            src = tool_file.read_text(encoding="utf-8")
+            for forbidden in ("dQb", "dQc", "dQh", "classes6.dex"):
+                with self.subTest(file=tool_file.name, forbidden=forbidden):
+                    self.assertNotIn(forbidden, src)
+
     def test_update_netflix_mappings_workflow_auto_merge_configuration(self) -> None:
         workflow_path = REPO_ROOT / ".github" / "workflows" / "update-netflix-mappings.yml"
         yml = workflow_path.read_text(encoding="utf-8")

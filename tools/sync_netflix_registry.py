@@ -110,6 +110,7 @@ SYMBOL_KEY_TO_JAVA_CONST: dict[str, str] = {
     "composeSnapshotFactoryMethod": "NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD",
     "composeSnapshotStateClass": "NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_CLASS",
     "composeSnapshotStateMethod": "NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD",
+    "composeSnapshotStateSetMethod": "NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD",
     # Compose shapes, borders, and spacing
     "composeCornerClass": "NetflixMappingProfile.SYM_COMPOSE_CORNER_CLASS",
     "composeCornerMethod": "NetflixMappingProfile.SYM_COMPOSE_CORNER_METHOD",

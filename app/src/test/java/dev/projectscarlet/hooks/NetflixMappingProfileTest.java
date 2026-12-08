@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import org.junit.Rule;
 import org.junit.Test;
@@ -13,6 +14,7 @@ import org.junit.rules.TemporaryFolder;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Collections;
@@ -76,9 +78,9 @@ public final class NetflixMappingProfileTest {
         assertNotNull(latest);
         assertTrue(latest.builtIn);
         assertTrue(
-                "Latest profile should have 86..101 symbols (core + declutter + optional QoL symbols), got "
+                "Latest profile should have 86..102 symbols (core + declutter + optional QoL/state symbols), got "
                         + latest.symbolCount(),
-                latest.symbolCount() >= 86 && latest.symbolCount() <= 101
+                latest.symbolCount() >= 86 && latest.symbolCount() <= 102
         );
         assertTrue(latest.hasDeclutterSymbols());
         assertTrue(NetflixBuildRegistry.getBuiltInProfiles().size() >= 2);
@@ -127,6 +129,165 @@ public final class NetflixMappingProfileTest {
         assertEquals(NetflixBuildRegistry.Status.MATCHED_CUSTOM, resolution.status);
         assertNotNull(resolution.profile);
         assertFalse(resolution.profile.hasDeclutterSymbols());
+    }
+
+    @Test
+    public void parseJson_handlesOptionalComposeSnapshotStateSetMethodCleanly() {
+        assertFalse(
+                "composeSnapshotStateSetMethod must stay optional for backward compatibility",
+                NetflixMappingProfile.REQUIRED_SYMBOL_KEYS.contains(
+                        NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD)
+        );
+        assertEquals(
+                "composeSnapshotStateSetMethod",
+                NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD
+        );
+
+        NetflixMappingProfile builtIn = NetflixBuildRegistry.getDefaultBuiltInProfile();
+        Map<String, String> withSplitSetter = new LinkedHashMap<>(builtIn.symbols);
+        withSplitSetter.put(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD, "a");
+        withSplitSetter.put(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD, "e");
+
+        NetflixMappingProfile splitProfile = new NetflixMappingProfile(
+                NetflixMappingProfile.CURRENT_SCHEMA_VERSION,
+                "9.95.0-split-state",
+                74917L,
+                FUTURE_SHA256,
+                withSplitSetter,
+                builtIn.playerRootViewId,
+                builtIn.colorRoles,
+                false
+        );
+
+        String serialized = splitProfile.toJson();
+        assertTrue(serialized.contains("\"composeSnapshotStateSetMethod\": \"e\""));
+
+        NetflixMappingProfile.ParseResult parsed = NetflixMappingProfile.parseJson(serialized);
+        assertTrue("Profile with composeSnapshotStateSetMethod must parse cleanly: " + parsed.error,
+                parsed.isValid());
+        assertNotNull(parsed.profile);
+        assertEquals("a", parsed.profile.symbol(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD));
+        assertEquals("e", parsed.profile.symbol(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD));
+        assertEquals(splitProfile, parsed.profile);
+        assertEquals(serialized, parsed.profile.toJson());
+
+        // Older profiles omitting composeSnapshotStateSetMethod must still parse cleanly.
+        Map<String, String> withoutSplitSetter = new LinkedHashMap<>(withSplitSetter);
+        withoutSplitSetter.remove(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD);
+        NetflixMappingProfile legacyProfile = new NetflixMappingProfile(
+                NetflixMappingProfile.CURRENT_SCHEMA_VERSION,
+                "9.93.0-legacy-state",
+                74889L,
+                FUTURE_SHA256,
+                withoutSplitSetter,
+                builtIn.playerRootViewId,
+                builtIn.colorRoles,
+                false
+        );
+        NetflixMappingProfile.ParseResult parsedLegacy =
+                NetflixMappingProfile.parseJson(legacyProfile.toJson());
+        assertTrue("Profile omitting composeSnapshotStateSetMethod must parse cleanly: "
+                + parsedLegacy.error, parsedLegacy.isValid());
+        assertNotNull(parsedLegacy.profile);
+        assertNull(parsedLegacy.profile.symbol(
+                NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD));
+    }
+
+    @Test
+    public void resolveSnapshotStateSetter_handlesSplitLegacyStructuralAndAmbiguousClasses()
+            throws Exception {
+        // 1. Explicit split getter/setter (Netflix 9.95.0 o.aBD: Object a() / void e(Object))
+        Method themeExplicit = NetflixThemeEngine.resolveSnapshotStateSetter(
+                SyntheticSplitSnapshotState.class, "e", "a");
+        Method declutterExplicit = NetflixUiDeclutter.resolveSnapshotStateSetter(
+                SyntheticSplitSnapshotState.class, "e", "a");
+        assertEquals("e", themeExplicit.getName());
+        assertEquals("e", declutterExplicit.getName());
+
+        // 2. Legacy same-name getter/setter (Object a() / void a(Object)) when setMethodName is absent
+        Method themeLegacy = NetflixThemeEngine.resolveSnapshotStateSetter(
+                SyntheticLegacySnapshotState.class, null, "a");
+        Method declutterLegacy = NetflixUiDeclutter.resolveSnapshotStateSetter(
+                SyntheticLegacySnapshotState.class, "", "a");
+        assertEquals("a", themeLegacy.getName());
+        assertEquals("a", declutterLegacy.getName());
+
+        // 3. Structural fallback on split class when setMethodName is absent
+        Method themeFallback = NetflixThemeEngine.resolveSnapshotStateSetter(
+                SyntheticSplitSnapshotState.class, null, "a");
+        Method declutterFallback = NetflixUiDeclutter.resolveSnapshotStateSetter(
+                SyntheticSplitSnapshotState.class, null, "a");
+        assertEquals("e", themeFallback.getName());
+        assertEquals("e", declutterFallback.getName());
+
+        // 4. Ambiguous structural fallback fails closed with NoSuchMethodException
+        try {
+            NetflixThemeEngine.resolveSnapshotStateSetter(
+                    SyntheticAmbiguousSnapshotState.class, null, "a");
+            fail("Expected NoSuchMethodException for ambiguous SnapshotState setter");
+        } catch (NoSuchMethodException expected) {
+            assertTrue(expected.getMessage().contains("Ambiguous"));
+        }
+        try {
+            NetflixUiDeclutter.resolveSnapshotStateSetter(
+                    SyntheticAmbiguousSnapshotState.class, null, "a");
+            fail("Expected NoSuchMethodException for ambiguous SnapshotState setter");
+        } catch (NoSuchMethodException expected) {
+            assertTrue(expected.getMessage().contains("Ambiguous"));
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static final class SyntheticSplitSnapshotState {
+        private Object value;
+
+        public final Object a() {
+            return value;
+        }
+
+        public final void e(Object next) {
+            this.value = next;
+        }
+
+        public static void staticHelper(Object ignored) {
+        }
+
+        private void privateHelper(Object ignored) {
+        }
+
+        public void typedHelper(String ignored) {
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return super.equals(other);
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static final class SyntheticLegacySnapshotState {
+        private Object value;
+
+        public final Object a() {
+            return value;
+        }
+
+        public final void a(Object next) {
+            this.value = next;
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static final class SyntheticAmbiguousSnapshotState {
+        public final Object a() {
+            return null;
+        }
+
+        public final void e(Object next) {
+        }
+
+        public final void f(Object next) {
+        }
     }
 
     // -------------------------------------------------------------------------

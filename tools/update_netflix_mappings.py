@@ -69,6 +69,7 @@ CORE_SYMBOL_KEYS: tuple[str, ...] = (
     "composeSnapshotFactoryMethod",
     "composeSnapshotStateClass",
     "composeSnapshotStateMethod",
+    "composeSnapshotStateSetMethod",
     # Compose shapes, borders, spacing
     "composeCornerClass",
     "composeCornerMethod",
@@ -160,7 +161,7 @@ ALL_KNOWN_SYMBOL_KEYS: tuple[str, ...] = REQUIRED_SYMBOL_KEYS + QOL_SYMBOL_KEYS
 # removed in Netflix 9.94.0; Games remains a Home top filter chip + Pinot/DEPP rows).
 # Omitted from `symbols` when absent in the APK; still validated when present.
 OPTIONAL_ABSENT_SYMBOL_KEYS: frozenset[str] = frozenset(
-    {"bottomTabGamesClass", *QOL_SYMBOL_KEYS}
+    {"bottomTabGamesClass", "composeSnapshotStateSetMethod", *QOL_SYMBOL_KEYS}
 )
 
 # Symbol keys that represent JVM/DEX runtime class or interface names vs method/field identifiers.
@@ -174,14 +175,81 @@ INNER_CLASS_SYMBOL_KEYS: frozenset[str] = frozenset(
     {"pauseAdEventClass", "composeSpacedByClass", *QOL_INNER_SYMBOL_KEYS}
 )
 DISTINCT_SIBLING_CLASS_GROUPS: tuple[tuple[str, ...], ...] = (
+    # Group 1: Adblock & passive probes
     (
         "vodAdBlockerClass",
         "vodAdSegmentClass",
         "vodAdPlaygraphClass",
         "adBreakCallbackClass",
         "adPlaygraphBrokerClass",
+        "pauseAdEventClass",
+        "pauseAdMetadataClass",
+    ),
+    # Group 2: Hawkins tokens & color resolvers
+    (
+        "hawkinsColorClass",
+        "hawkinsColorMapClass",
+        "hawkinsViewColorClass",
+        "hawkinsDimenClass",
+        "hawkinsTypographyClass",
+        "hawkinsViewTypographyClass",
+    ),
+    # Group 3: Compose typography & snapshot state
+    (
+        "composeTextStyleClass",
+        "composeFontWeightClass",
+        "composeFontFamilyClass",
+        "composeTextUnitClass",
+        "composeSnapshotFactoryClass",
+        "composeSnapshotStateClass",
+    ),
+    # Group 4: Compose shapes, borders, spacing
+    (
+        "composeCornerClass",
+        "composeShapeFactoryClass",
+        "composeBorderNodeClass",
+        "composeBorderModClass",
+        "composeBorderStrokeFactoryClass",
+        "composeSpacedByClass",
+        "composePaddingElementClass",
+        "composePaddingValuesClass",
+    ),
+    # Group 5: Android Views & Epoxy
+    (
+        "epoxySpacingDecoratorClass",
+        "viewOutlineHelperClass",
+        "viewOutlineProviderClass",
+        "netflixButtonOutlineClass",
+        "netflixButtonViewClass",
+        "netflixButtonAttrsClass",
+        "netflixButtonDrawableClass",
+        "netflixCardOutlineClass",
+        "netflixImageBorderClass",
+        "netflixTextViewClass",
+    ),
+    # Group 6: Player / letterboxing guards
+    (
+        "playerActivityClass",
+        "playerOverlayHostClass",
+        "playerAuxHostClass",
+        "playerVideoSurfaceClass",
+        "playerVideoCanvasClass",
+    ),
+    # Group 7: UI Declutter (DEPP / Pinot, Billboard, BottomTabs, ContentBar, Moments, FeatureFlags)
+    (
+        "deppElementBaseClass",
+        "deppContainerInterface",
+        "deppFilterRegistryClass",
+        "pinotSectionDataClass",
+        "billboardBgControllerClass",
+        "billboardUiBgClass",
+        "contentBarBuilderClass",
+        "momentsFeaturesClass",
+        "playerFeatureFlagsBuilderClass",
+        "playerFeatureFlagsClass",
     ),
     ("bottomTabGamesClass", "bottomTabClipsClass", "bottomTabUpNextClass"),
+    # Group 8: Player QoL state & event classes
     QOL_TOP_LEVEL_SYMBOL_KEYS,
     (
         "pauseAdEventClass",
@@ -199,6 +267,11 @@ DISTINCT_SIBLING_CLASS_GROUPS: tuple[tuple[str, ...], ...] = (
         "playerNextEpisodeClickEventClass",
         "playerWatchCreditsClickEventClass",
     ),
+)
+
+# Same-type fields declared on the same class can never share a runtime DEX field name.
+DISTINCT_SAME_CLASS_FIELD_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("playerFeatureFlagsMomentsField", "playerFeatureFlagsAdsMomentsField"),
 )
 
 VALID_COLOR_ROLES: frozenset[str] = frozenset(
@@ -1426,7 +1499,10 @@ def _read_root_view_id_from_layout(
     if not raw_id:
         return None
     id_name = raw_id.split("/", 1)[-1]
-    return _resolve_resource_id("id", id_name, public_map)
+    res_id = _resolve_resource_id("id", id_name, public_map)
+    if res_id and VIEW_ID_RE.match(res_id):
+        return res_id
+    return None
 
 
 def _resolve_player_root_view_id(
@@ -1838,9 +1914,11 @@ def _scan_obfuscated_sources(p000o_dir: Path) -> tuple[dict[str, Path], dict[str
             if b'"BorderStroke(width="' in raw:
                 buckets["composeBorderStrokeClass"].append(path)
             if (
-                len(raw) < 1024
+                len(raw) < 2048
                 and b"public final class " in raw
-                and (b"(long j, float f)" in raw or b"(float f, long j)" in raw)
+                and b"return new " in raw
+                and b"long " in raw
+                and b"float " in raw
             ):
                 buckets["composeBorderStrokeFactoryCandidates"].append(path)
             if (
@@ -2074,6 +2152,60 @@ def discover_mapping_with_report(
     errors: list[str] = []
     resolved_paths: dict[str, Path] = {}
     cross_checks: list[str] = []
+    spans_cache: dict[Path, tuple[str, list[dict[str, Any]]]] = {}
+
+    def _get_file_spans(path: Path) -> tuple[str, list[dict[str, Any]]]:
+        cached = spans_cache.get(path)
+        if cached is None:
+            txt = read_text(path)
+            outer_rt = _extract_runtime_class_name(txt, path.stem)
+            cached = (outer_rt, _parse_class_spans(txt, outer_rt))
+            spans_cache[path] = cached
+        return cached
+
+    def _get_outer_span_and_body(path: Path) -> tuple[dict[str, Any] | None, str]:
+        txt = read_text(path)
+        _, all_spans = _get_file_spans(path)
+        outer_spans = [sp for sp in all_spans if sp["depth"] == 0]
+        if not outer_spans:
+            return None, txt
+        outer_sp = outer_spans[0]
+        return outer_sp, _class_own_body(txt, outer_sp, all_spans)
+
+    def _find_unique_inner_by_tostring(
+        path: Path, anchor1: str, anchor2: str = ""
+    ) -> tuple[dict[str, Any] | None, str | None, str | None]:
+        """Return (span, own_body, error_reason) for a unique inner class whose toString contains anchors."""
+        txt = read_text(path)
+        _, all_spans = _get_file_spans(path)
+        hits: list[tuple[dict[str, Any], str]] = []
+        for sp in all_spans:
+            if sp["depth"] < 1:
+                continue
+            own_body = _class_own_body(txt, sp, all_spans)
+            ts_body = _extract_method_body(
+                own_body,
+                r"public\s+(?:final\s+)?String\s+toString\s*\(\s*\)\s*\{",
+            )
+            haystack = ts_body if ts_body is not None else (own_body if "toString(" in own_body else "")
+            if haystack and anchor1 in haystack and (not anchor2 or anchor2 in haystack):
+                hits.append((sp, own_body))
+        if len(hits) == 1:
+            return hits[0][0], hits[0][1], None
+        if len(hits) == 0:
+            return None, None, f"0 inner classes in {path.name} matched toString anchor {anchor1!r}"
+        names = ", ".join(sorted(sp["runtime"] for sp, _ in hits[:6]))
+        return None, None, f"ambiguous ({len(hits)} inner classes: {names}) in {path.name} for {anchor1!r}"
+
+    def _norm_type_tail(t: str) -> str:
+        """Normalize a Java type name for cross-method comparison (keeps Token.<inner> intact)."""
+        cleaned = re.sub(r"<.*>", "", t).strip()
+        if ".Token." in cleaned:
+            return "Token." + cleaned.split(".Token.", 1)[1]
+        parts = cleaned.split(".")
+        if len(parts) >= 2 and parts[-2] and parts[-2][0].isupper():
+            return f"{parts[-2]}.{parts[-1]}"
+        return parts[-1]
 
     def require_unique_file(key: str, paths: list[Path], anchor_desc: str) -> tuple[Path | None, str | None]:
         if len(paths) == 1:
@@ -2110,14 +2242,22 @@ def discover_mapping_with_report(
         buckets["adPlaygraphBrokerClass"],
         '"AdsPlaygraphBroker" + "ADS - %s does not have one segment %s" / PlaylistMap',
     )
-    ingest_method_pat = (
-        r"public\s+(?:final\s+)?[A-Za-z0-9_$.<>]+\s+([A-Za-z0-9_$]+)\s*\(\s*long\s+\w+\s*,\s*"
-        r"[A-Za-z0-9_$.<>]+\s+\w+\s*,\s*String\s+\w+\s*,\s*String\s+\w+\s*,\s*"
-        r"[A-Za-z0-9_$.<>]+\s+\w+\s*,\s*List(?:<[^>]*>)?\s+\w+\s*\)"
+    ingest_method_re = re.compile(
+        r"public\s+(?:final\s+)?([A-Za-z0-9_$.<>]+)\s+([A-Za-z0-9_$]+)\s*\(\s*long\s+\w+\s*,\s*"
+        r"([A-Za-z0-9_$.<>]+)\s+\w+\s*,\s*String\s+\w+\s*,\s*String\s+\w+\s*,\s*"
+        r"([A-Za-z0-9_$.<>]+)\s+\w+\s*,\s*List(?:<[^>]*>)?\s+\w+\s*\)"
     )
+
+    def _find_vod_ingest_methods(txt: str) -> list[str]:
+        return [
+            m
+            for ret_t, m, t2, t5 in ingest_method_re.findall(txt)
+            if t2 not in _JAVA_PRIMITIVES and t5 not in _JAVA_PRIMITIVES
+        ]
+
     blocker_candidates = _narrow_if_ambiguous(
         buckets["vodAdBlockerClass"],
-        lambda p: bool(re.search(ingest_method_pat, read_text(p))),
+        lambda p: bool(_find_vod_ingest_methods(read_text(p))),
     )
     blocker_path, _ = require_unique_file(
         "vodAdBlockerClass",
@@ -2125,13 +2265,19 @@ def discover_mapping_with_report(
         '"HydrationRequestObservation(locationMs="',
     )
     if blocker_path is not None:
-        blocker_txt = read_text(blocker_path)
-        m_ingest = re.findall(ingest_method_pat, blocker_txt)
-        set_member(
+        _, blocker_own_body = _get_outer_span_and_body(blocker_path)
+        m_ingest = _find_vod_ingest_methods(blocker_own_body)
+        vod_ingest_method = set_member(
             "vodAdBlockerMethod",
             m_ingest,
             f"6-arg VOD ad-break ingest method (long, Adverts, String, String, Steering, List) in {blocker_path.name}",
         )
+        if vod_ingest_method:
+            cross_checks.append(
+                f"OK vodAdBlockerClass ({symbols['vodAdBlockerClass']}) declares 6-arg ingest method {vod_ingest_method}"
+            )
+    else:
+        errors.append("vodAdBlockerMethod: skipped because vodAdBlockerClass unresolved")
 
     # Resolve adBreakCallbackClass, vodAdSegmentClass & vodAdPlaygraphClass via broker reference
     if broker_path is not None:
@@ -2289,21 +2435,42 @@ def discover_mapping_with_report(
                 ),
             )
 
-        require_unique_file(
+        seg_path, _ = require_unique_file(
             "vodAdSegmentClass",
             seg_candidates,
             f"Runnable(broker={broker_java}, Object[, byte]) dispatching segment timestamp",
         )
-        require_unique_file(
+        pg_path, _ = require_unique_file(
             "vodAdPlaygraphClass",
             pg_candidates,
             f"Runnable(broker={broker_java}, ...) dispatching playgraph interstitials",
         )
-        require_unique_file(
+        cb_path, _ = require_unique_file(
             "adBreakCallbackClass",
             cb_paths,
             f"Runnable(broker={broker_java}, long, List[, byte]) posted from {broker_path.name}",
         )
+        # Cross-validate Playgraph broker <-> Runnable helpers
+        for helper_key, helper_path, sig_check, sig_desc in (
+            ("adBreakCallbackClass", cb_path, _matches_cb_ctor, "(broker, long, List[, byte])"),
+            ("vodAdSegmentClass", seg_path, lambda p: _matches_seg_obj_ctor(p) or _matches_seg_single_ref_ctor(p), "(broker, <ref>[, byte])"),
+            ("vodAdPlaygraphClass", pg_path, _is_broker_runnable, "(broker, ...)"),
+        ):
+            if helper_path is None:
+                continue
+            if not sig_check(helper_path):
+                errors.append(
+                    f"cross-check[{helper_key}->adPlaygraphBrokerClass]: "
+                    f"{symbols.get(helper_key)} ({helper_path.name}) does not match Runnable{sig_desc} for {broker_java}"
+                )
+            elif f"new {helper_path.stem}(" in broker_txt or helper_path.stem in broker_txt:
+                cross_checks.append(
+                    f"OK {helper_key} ({symbols[helper_key]}) is Runnable{sig_desc} constructed/referenced by adPlaygraphBrokerClass ({symbols['adPlaygraphBrokerClass']})"
+                )
+            else:
+                cross_checks.append(
+                    f"OK {helper_key} ({symbols[helper_key]}) is Runnable{sig_desc} referencing adPlaygraphBrokerClass ({symbols['adPlaygraphBrokerClass']})"
+                )
     else:
         for missing_k in ("vodAdSegmentClass", "vodAdPlaygraphClass", "adBreakCallbackClass"):
             errors.append(f"{missing_k}: skipped because adPlaygraphBrokerClass was unresolved")
@@ -2318,50 +2485,73 @@ def discover_mapping_with_report(
         lambda p: "PlayerExtras" in read_text(p),
     )
     pe_path: Path | None = None
+    pe_inner_body: str | None = None
     if len(pe_candidates) == 1:
         pe_path = pe_candidates[0]
-        pe_txt = read_text(pe_path)
-        pe_outer = _extract_runtime_class_name(pe_txt, pe_path.stem)
-        pe_inner = _extract_inner_runtime_name(
-            pe_txt, pe_outer, '"PlayerPaused(pauseAdsPlayerData="'
+        pe_sp, pe_inner_body, pe_err = _find_unique_inner_by_tostring(
+            pe_path, "PlayerPaused(pauseAdsPlayerData="
         )
-        if pe_inner:
-            symbols["pauseAdEventClass"] = pe_inner
+        if pe_sp is not None and pe_inner_body is not None:
+            symbols["pauseAdEventClass"] = pe_sp["runtime"]
             resolved_paths["pauseAdEventClass"] = pe_path
             anchors["pauseAdEventClass"] = (
-                f'Inner class containing "PlayerPaused(pauseAdsPlayerData=" ({pe_path.name})'
+                f'Unique inner class toString "PlayerPaused(pauseAdsPlayerData=" [depth={pe_sp["depth"]}] ({pe_path.name})'
+            )
+            cross_checks.append(
+                f"OK pauseAdEventClass ({pe_sp['runtime']}) verified as unique PlayerEvent inner class in {pe_path.name}"
             )
         else:
-            errors.append(
-                f'pauseAdEventClass: could not extract inner class name from {pe_path.name}'
-            )
+            errors.append(f"pauseAdEventClass: {pe_err}")
     else:
         errors.append(
             f'pauseAdEventClass: expected 1 file with "PlayerPaused(pauseAdsPlayerData=", got {len(pe_candidates)}'
         )
 
-    pm_candidates = list(buckets["pauseAdMetadataClass"])
-    if not pm_candidates and pe_path is not None:
-        pe_stem_bytes = pe_path.stem.encode("ascii", errors="ignore")
+    # Primary (9.93-9.94): SuspendLambda/invokeSuspend coroutine referencing PlayerEvent / PauseAdsPlayerData / PauseAds.
+    # Never accept an unrelated SuspendLambda that only has .bookmarkMs.
+    pm_candidates = [
+        p
+        for p in buckets["pauseAdMetadataClass"]
+        if (
+            ("extends SuspendLambda" in read_text(p) or "invokeSuspend(" in read_text(p))
+            and (
+                (pe_path is not None and pe_path.stem in read_text(p))
+                or "PauseAdsPlayerData" in read_text(p)
+                or "PauseAds" in read_text(p)
+            )
+        )
+    ]
+    pm_ctor_needle = ""
+    if pe_path is not None:
         inner_short = (
             symbols.get("pauseAdEventClass", "").rsplit("$", 1)[-1]
             if "$" in symbols.get("pauseAdEventClass", "")
             else ""
         )
-        ctor_needle = f"new {pe_path.stem}.{inner_short}(".encode("ascii", errors="ignore") if inner_short else b""
+        if inner_short:
+            pm_ctor_needle = f"new {pe_path.stem}.{inner_short}("
+    # Secondary (9.95+): non-SuspendLambda PlayerPaused / PauseAdsPlayerData emitter (e.g. PlayerFragmentV2 o.ovD)
+    if not pm_candidates:
+        ctor_needle_bytes = pm_ctor_needle.encode("ascii", errors="ignore") if pm_ctor_needle else b""
         with os.scandir(p000o_dir) as it:
             for entry in it:
                 if not entry.name.endswith(".java") or not entry.is_file():
                     continue
-                if entry.name == pe_path.name:
+                if pe_path is not None and entry.name == pe_path.name:
                     continue
                 with open(entry.path, "rb") as fh:
                     raw_pm = fh.read()
-                if (ctor_needle and ctor_needle in raw_pm) or (
-                    pe_stem_bytes in raw_pm
-                    and (b"PauseAdsPlayerData" in raw_pm or b".bookmarkMs" in raw_pm)
+                if (ctor_needle_bytes and ctor_needle_bytes in raw_pm) or (
+                    b"new PauseAdsPlayerData(" in raw_pm
                 ):
                     pm_candidates.append(Path(entry.path))
+        if pm_ctor_needle:
+            pm_candidates = _narrow_if_ambiguous(
+                pm_candidates, lambda p: pm_ctor_needle in read_text(p)
+            )
+        pm_candidates = _narrow_if_ambiguous(
+            pm_candidates, lambda p: "new PauseAdsPlayerData(" in read_text(p)
+        )
     pm_candidates = _narrow_if_ambiguous(
         pm_candidates, lambda p: ".bookmarkMs" in read_text(p)
     )
@@ -2373,10 +2563,6 @@ def discover_mapping_with_report(
             pm_candidates,
             lambda p: pe_path.stem in read_text(p) or "PauseAds" in read_text(p),
         )
-    else:
-        pm_candidates = _narrow_if_ambiguous(
-            pm_candidates, lambda p: "PauseAds" in read_text(p)
-        )
     for pm_hint in (
         "PlayerExtras",
         "PlayContext",
@@ -2387,11 +2573,44 @@ def discover_mapping_with_report(
         pm_candidates = _narrow_if_ambiguous(
             pm_candidates, lambda p, h=pm_hint: h in read_text(p)
         )
-    require_unique_file(
+    pm_path, _ = require_unique_file(
         "pauseAdMetadataClass",
         pm_candidates,
-        "pause-ad metadata/emitter coroutine (SuspendLambda/.bookmarkMs or PauseAdsPlayerData)",
+        "pause-ad metadata/emitter class (SuspendLambda + PauseAds/PlayerEvent OR new PauseAdsPlayerData / PlayerPaused emitter)",
     )
+    if pm_path is not None:
+        pm_txt = read_text(pm_path)
+        has_emitter = (pm_ctor_needle and pm_ctor_needle in pm_txt) or (
+            "new PauseAdsPlayerData(" in pm_txt
+        )
+        has_coro = ("extends SuspendLambda" in pm_txt or "invokeSuspend(" in pm_txt) and (
+            (pe_path is not None and pe_path.stem in pm_txt)
+            or "PauseAdsPlayerData" in pm_txt
+            or "PauseAds" in pm_txt
+        )
+        if has_emitter:
+            via = []
+            if pm_ctor_needle and pm_ctor_needle in pm_txt:
+                via.append(pm_ctor_needle + "...)")
+            if "new PauseAdsPlayerData(" in pm_txt:
+                via.append("new PauseAdsPlayerData(...)")
+            cross_checks.append(
+                f"OK pauseAdMetadataClass ({symbols['pauseAdMetadataClass']}) emits pause-ad via {' + '.join(via)}"
+            )
+        elif has_coro:
+            link_via = (
+                pe_path.stem
+                if (pe_path is not None and pe_path.stem in pm_txt)
+                else ("PauseAdsPlayerData" if "PauseAdsPlayerData" in pm_txt else "PauseAds")
+            )
+            cross_checks.append(
+                f"OK pauseAdMetadataClass ({symbols['pauseAdMetadataClass']}) coroutine links to pause-ad flow via {link_via}"
+            )
+        else:
+            errors.append(
+                f"cross-check[pauseAdMetadataClass]: {symbols['pauseAdMetadataClass']} ({pm_path.name}) "
+                f"neither emits PauseAdsPlayerData/PlayerPaused nor is a PauseAds coroutine"
+            )
 
     # ---- Group 2: Hawkins (R8-full-mode resilient: zero dependency on Token / Appearance / HawkinsTheme) ----
     ts_peek_java = (
@@ -2399,6 +2618,14 @@ def discover_mapping_with_report(
         if len(buckets["composeTextStyleClass"]) == 1
         else None
     )
+    hk_color_token_type: str | None = None
+    hk_composer_types: dict[str, str] = {}
+    hk_view_color_single_tok: str | None = None
+    hk_view_color_multi_tok: str | None = None
+    hk_dimen_compose_tok: str | None = None
+    hk_dimen_view_tok: str | None = None
+    hk_typo_compose_tok: str | None = None
+    hk_typo_view_tok: str | None = None
 
     hk_color_path, _ = require_unique_file(
         "hawkinsColorClass",
@@ -2407,38 +2634,42 @@ def discover_mapping_with_report(
     )
     hk_color_method = None
     if hk_color_path is not None:
-        hk_color_txt = read_text(hk_color_path)
+        _, hk_color_own = _get_outer_span_and_body(hk_color_path)
         m_hc_tuples = [
             (m, t1, t2)
             for m, t1, t2 in re.findall(
                 r"public\s+static\s+(?:final\s+)?long\s+([A-Za-z0-9_$]+)\s*\(\s*"
                 r"([A-Za-z0-9_$.]+)\s+\w+\s*,\s*([A-Za-z0-9_$.]+)\s+\w+\s*\)",
-                hk_color_txt,
+                hk_color_own,
             )
             if t1 not in _JAVA_PRIMITIVES and t2 not in _JAVA_PRIMITIVES
         ]
-        m_hc = list(dict.fromkeys(m for m, _, _ in m_hc_tuples))
-        if len(m_hc) > 1:
-            by_iface = list(
-                dict.fromkeys(
-                    m
-                    for m, _, t2 in m_hc_tuples
-                    if t2.startswith("InterfaceC") or "Composer" in t2
-                )
-            )
+        selected_hc = list(m_hc_tuples)
+        if len(dict.fromkeys(m for m, _, _ in selected_hc)) > 1:
+            by_iface = [
+                tup
+                for tup in selected_hc
+                if tup[2].startswith("InterfaceC") or "Composer" in tup[2]
+            ]
             if by_iface:
-                m_hc = by_iface
-        if len(m_hc) > 1:
-            by_token = list(
-                dict.fromkeys(m for m, t1, _ in m_hc_tuples if "Token." in t1)
-            )
+                selected_hc = by_iface
+        if len(dict.fromkeys(m for m, _, _ in selected_hc)) > 1:
+            by_token = [tup for tup in selected_hc if "Token." in tup[1]]
             if by_token:
-                m_hc = by_token
+                selected_hc = by_token
+        m_hc = list(dict.fromkeys(m for m, _, _ in selected_hc))
         hk_color_method = set_member(
             "hawkinsColorMethod",
             m_hc,
             f"2-arg static long(<TokenColor>, <Composer>) in {hk_color_path.name}",
         )
+        if hk_color_method is not None and len(selected_hc) >= 1:
+            matching_hc = [tup for tup in selected_hc if tup[0] == hk_color_method]
+            if matching_hc:
+                hk_color_token_type = _norm_type_tail(matching_hc[0][1])
+                hk_composer_types["hawkinsColorMethod"] = _norm_type_tail(matching_hc[0][2])
+    else:
+        errors.append("hawkinsColorMethod: skipped because hawkinsColorClass unresolved")
 
     if hk_color_path is not None and hk_color_method:
         hk_color_txt = read_text(hk_color_path)
@@ -2464,38 +2695,49 @@ def discover_mapping_with_report(
                     raw = fh.read()
                 if call_needle_bytes in raw and raw.count(call_needle_bytes) >= 100:
                     heavy_callers.append(cand)
-        map_type_name = next(
-            (t for t in cast_types if any(f"new {t}(" in read_text(p) for p in heavy_callers)),
-            None,
-        )
-        color_map_candidates = [
-            p
-            for p in heavy_callers
-            if map_type_name is None or f"new {map_type_name}(" in read_text(p)
-        ] or heavy_callers
+        matched_map_types = [
+            t for t in cast_types if any(f"new {t}(" in read_text(p) for p in heavy_callers)
+        ]
+        map_type_name = matched_map_types[0] if len(matched_map_types) == 1 else None
+        if map_type_name is not None:
+            color_map_candidates = [
+                p for p in heavy_callers if f"new {map_type_name}(" in read_text(p)
+            ]
+        else:
+            color_map_candidates = heavy_callers
         hk_map_path, _ = require_unique_file(
             "hawkinsColorMapClass",
             color_map_candidates,
             f"Hawkins color map builder constructing {map_type_name or 'ColorMap'} & calling {call_needle} >=100x",
         )
         if hk_map_path is not None:
+            _, hk_map_own = _get_outer_span_and_body(hk_map_path)
             ret_pat = re.escape(map_type_name) if map_type_name else r"[A-Za-z0-9_$.]+"
-            m_hm = [
-                m
+            m_hm_tuples = [
+                (ret_t, m, t1, t2)
                 for ret_t, m, t1, t2 in re.findall(
                     rf"public\s+static\s+(?:final\s+)?({ret_pat})\s+([A-Za-z0-9_$]+)\s*\(\s*"
                     r"([A-Za-z0-9_$.]+)\s+\w+\s*,\s*([A-Za-z0-9_$.]+)\s+\w+\s*,\s*int\s+\w+\s*\)",
-                    read_text(hk_map_path),
+                    hk_map_own,
                 )
                 if ret_t not in _JAVA_PRIMITIVES
                 and t1 not in _JAVA_PRIMITIVES
                 and t2 not in _JAVA_PRIMITIVES
             ]
-            set_member(
+            hk_map_method = set_member(
                 "hawkinsColorMapMethod",
-                m_hm,
+                [m for _, m, _, _ in m_hm_tuples],
                 f"static {map_type_name or 'ColorMap'}(Fn, Composer, int) in {hk_map_path.name}",
             )
+            if hk_map_method is not None and m_hm_tuples:
+                hm_hit = next(tup for tup in m_hm_tuples if tup[1] == hk_map_method)
+                hk_composer_types["hawkinsColorMapMethod"] = _norm_type_tail(hm_hit[3])
+                cross_checks.append(
+                    f"OK hawkinsColorMapClass ({symbols['hawkinsColorMapClass']}.{hk_map_method} -> {hm_hit[0]}) "
+                    f"calls {symbols['hawkinsColorClass']}.{hk_color_method} >=100x"
+                )
+        else:
+            errors.append("hawkinsColorMapMethod: skipped because hawkinsColorMapClass unresolved")
     else:
         errors.append("hawkinsColorMapClass: skipped because hawkinsColorClass/Method unresolved")
         errors.append("hawkinsColorMapMethod: skipped because hawkinsColorClass/Method unresolved")
@@ -2506,42 +2748,51 @@ def discover_mapping_with_report(
         '"Could not find dark color values for base theme" + Color.argb',
     )
     if hk_view_color_path is not None:
-        hvc_txt = read_text(hk_view_color_path)
+        _, hvc_own = _get_outer_span_and_body(hk_view_color_path)
         m_hvc_single_tuples = [
             (m, t1)
             for m, t1 in re.findall(
                 r"public\s+static\s+(?:final\s+)?int\s+([A-Za-z0-9_$]+)\s*\(\s*"
                 r"([A-Za-z0-9_$.]+)\s+\w+\s*\)",
-                hvc_txt,
+                hvc_own,
             )
             if t1 not in _JAVA_PRIMITIVES
         ]
-        m_hvc_single = list(dict.fromkeys(m for m, _ in m_hvc_single_tuples))
-        if len(m_hvc_single) > 1:
-            by_tok = list(
-                dict.fromkeys(m for m, t1 in m_hvc_single_tuples if "Token." in t1)
-            )
+        sel_hvc_single = list(m_hvc_single_tuples)
+        if len(dict.fromkeys(m for m, _ in sel_hvc_single)) > 1:
+            by_tok = [tup for tup in sel_hvc_single if "Token." in tup[1]]
             if by_tok:
-                m_hvc_single = by_tok
-        set_member(
+                sel_hvc_single = by_tok
+        hvc_single_m = set_member(
             "hawkinsViewColorMethodSingle",
-            m_hvc_single,
+            [m for m, _ in sel_hvc_single],
             f"1-arg static int(<TokenColor>) in {hk_view_color_path.name}",
         )
-        m_hvc_multi = [
-            m
+        if hvc_single_m is not None:
+            hk_view_color_single_tok = _norm_type_tail(
+                next(t1 for m, t1 in sel_hvc_single if m == hvc_single_m)
+            )
+        m_hvc_multi_tuples = [
+            (m, t1, t2)
             for m, t1, t2 in re.findall(
                 r"public\s+static\s+(?:final\s+)?int\s+([A-Za-z0-9_$]+)\s*\(\s*"
                 r"([A-Za-z0-9_$.]+)\s+\w+\s*,\s*([A-Za-z0-9_$.]+)\s+\w+\s*,\s*int\s+\w+\s*\)",
-                hvc_txt,
+                hvc_own,
             )
             if t1 not in _JAVA_PRIMITIVES and t2 not in _JAVA_PRIMITIVES
         ]
-        set_member(
+        hvc_multi_m = set_member(
             "hawkinsViewColorMethodMulti",
-            m_hvc_multi,
+            [m for m, _, _ in m_hvc_multi_tuples],
             f"3-arg static int(<TokenColor>, <Appearance>, int) in {hk_view_color_path.name}",
         )
+        if hvc_multi_m is not None:
+            hk_view_color_multi_tok = _norm_type_tail(
+                next(t1 for m, t1, _ in m_hvc_multi_tuples if m == hvc_multi_m)
+            )
+    else:
+        errors.append("hawkinsViewColorMethodSingle: skipped because hawkinsViewColorClass unresolved")
+        errors.append("hawkinsViewColorMethodMulti: skipped because hawkinsViewColorClass unresolved")
 
     hk_dimen_path, _ = require_unique_file(
         "hawkinsDimenClass",
@@ -2549,46 +2800,55 @@ def discover_mapping_with_report(
         '"Could not find base dimension values"',
     )
     if hk_dimen_path is not None:
-        hd_txt = read_text(hk_dimen_path)
+        _, hd_own = _get_outer_span_and_body(hk_dimen_path)
         m_hd_compose_tuples = [
             (m, t1, t2)
             for m, t1, t2 in re.findall(
                 r"public\s+static\s+(?:final\s+)?float\s+([A-Za-z0-9_$]+)\s*\(\s*"
                 r"([A-Za-z0-9_$.]+)\s+\w+\s*,\s*([A-Za-z0-9_$.]+)\s+\w+\s*\)",
-                hd_txt,
+                hd_own,
             )
             if t1 not in _JAVA_PRIMITIVES and t2 not in _JAVA_PRIMITIVES
         ]
-        m_hd_compose = list(dict.fromkeys(m for m, _, _ in m_hd_compose_tuples))
-        if len(m_hd_compose) > 1:
-            by_iface = list(
-                dict.fromkeys(
-                    m
-                    for m, _, t2 in m_hd_compose_tuples
-                    if t2.startswith("InterfaceC") or "Composer" in t2
-                )
-            )
+        sel_hd_compose = list(m_hd_compose_tuples)
+        if len(dict.fromkeys(m for m, _, _ in sel_hd_compose)) > 1:
+            by_iface = [
+                tup
+                for tup in sel_hd_compose
+                if tup[2].startswith("InterfaceC") or "Composer" in tup[2]
+            ]
             if by_iface:
-                m_hd_compose = by_iface
-        set_member(
+                sel_hd_compose = by_iface
+        hd_compose_m = set_member(
             "hawkinsDimenComposeMethod",
-            m_hd_compose,
+            [m for m, _, _ in sel_hd_compose],
             f"2-arg static float(<TokenDimen>, <Composer>) in {hk_dimen_path.name}",
         )
-        m_hd_view = [
-            m
+        if hd_compose_m is not None:
+            hd_hit = next(tup for tup in sel_hd_compose if tup[0] == hd_compose_m)
+            hk_dimen_compose_tok = _norm_type_tail(hd_hit[1])
+            hk_composer_types["hawkinsDimenComposeMethod"] = _norm_type_tail(hd_hit[2])
+        m_hd_view_tuples = [
+            (m, t1)
             for m, t1 in re.findall(
                 r"public\s+static\s+(?:final\s+)?float\s+([A-Za-z0-9_$]+)\s*\(\s*"
                 r"([A-Za-z0-9_$.]+)\s+\w+\s*\)",
-                hd_txt,
+                hd_own,
             )
             if t1 not in _JAVA_PRIMITIVES
         ]
-        set_member(
+        hd_view_m = set_member(
             "hawkinsDimenViewMethod",
-            m_hd_view,
+            [m for m, _ in m_hd_view_tuples],
             f"1-arg static float(<TokenDimen>) in {hk_dimen_path.name}",
         )
+        if hd_view_m is not None:
+            hk_dimen_view_tok = _norm_type_tail(
+                next(t1 for m, t1 in m_hd_view_tuples if m == hd_view_m)
+            )
+    else:
+        errors.append("hawkinsDimenComposeMethod: skipped because hawkinsDimenClass unresolved")
+        errors.append("hawkinsDimenViewMethod: skipped because hawkinsDimenClass unresolved")
 
     hk_typo_candidates = list(buckets["hawkinsTypographyClass"])
     if ts_peek_java:
@@ -2601,44 +2861,49 @@ def discover_mapping_with_report(
         '" typography values" (Compose Hawkins typography resolver)',
     )
     if hk_typo_path is not None:
-        ht_txt = read_text(hk_typo_path)
+        _, ht_own = _get_outer_span_and_body(hk_typo_path)
         m_ht_tuples = [
             (ret_t, m, t1, t2)
             for ret_t, m, t1, t2 in re.findall(
                 r"public\s+static\s+(?:final\s+)?([A-Za-z0-9_$.]+)\s+([A-Za-z0-9_$]+)\s*\(\s*"
                 r"([A-Za-z0-9_$.]+)\s+\w+\s*,\s*([A-Za-z0-9_$.]+)\s+\w+\s*\)",
-                ht_txt,
+                ht_own,
             )
             if ret_t not in _JAVA_PRIMITIVES
             and t1 not in _JAVA_PRIMITIVES
             and t2 not in _JAVA_PRIMITIVES
         ]
-        m_ht = list(dict.fromkeys(m for _, m, _, _ in m_ht_tuples))
+        sel_ht = list(m_ht_tuples)
         if ts_peek_java:
-            by_ts = list(
-                dict.fromkeys(
-                    m
-                    for ret_t, m, _, _ in m_ht_tuples
-                    if ret_t == ts_peek_java or ret_t.endswith(f".{ts_peek_java}")
-                )
-            )
-            if by_ts:
-                m_ht = by_ts
-        if len(m_ht) > 1:
-            by_iface = list(
-                dict.fromkeys(
-                    m
-                    for _, m, _, t2 in m_ht_tuples
-                    if t2.startswith("InterfaceC") or "Composer" in t2
-                )
-            )
+            # Strict cross-type requirement: Compose typography resolver MUST return composeTextStyleClass.
+            sel_ht = [
+                tup
+                for tup in sel_ht
+                if tup[0] == ts_peek_java or tup[0].endswith(f".{ts_peek_java}")
+            ]
+        if len(dict.fromkeys(m for _, m, _, _ in sel_ht)) > 1:
+            by_iface = [
+                tup
+                for tup in sel_ht
+                if tup[3].startswith("InterfaceC") or "Composer" in tup[3]
+            ]
             if by_iface:
-                m_ht = by_iface
-        set_member(
+                sel_ht = by_iface
+        ht_m = set_member(
             "hawkinsTypographyMethod",
-            m_ht,
+            [m for _, m, _, _ in sel_ht],
             f"2-arg static {ts_peek_java or 'TextStyle'}(<TokenTypo>, <Composer>) in {hk_typo_path.name}",
         )
+        if ht_m is not None:
+            ht_hit = next(tup for tup in sel_ht if tup[1] == ht_m)
+            hk_typo_compose_tok = _norm_type_tail(ht_hit[2])
+            hk_composer_types["hawkinsTypographyMethod"] = _norm_type_tail(ht_hit[3])
+            if ts_peek_java:
+                cross_checks.append(
+                    f"OK hawkinsTypographyMethod ({symbols['hawkinsTypographyClass']}.{ht_m}) returns composeTextStyleClass ({ts_peek_java})"
+                )
+    else:
+        errors.append("hawkinsTypographyMethod: skipped because hawkinsTypographyClass unresolved")
 
     hk_view_typo_path, _ = require_unique_file(
         "hawkinsViewTypographyClass",
@@ -2646,20 +2911,53 @@ def discover_mapping_with_report(
         '"Typography token must have a value for the base theme"',
     )
     if hk_view_typo_path is not None:
-        m_hvt = [
-            m
+        _, hvt_own = _get_outer_span_and_body(hk_view_typo_path)
+        m_hvt_tuples = [
+            (m, t2)
             for m, t2 in re.findall(
                 r"public\s+static\s+(?:final\s+)?void\s+([A-Za-z0-9_$]+)\s*\(\s*"
                 r"(?:[A-Za-z0-9_.]+\.)?View\s+\w+\s*,\s*([A-Za-z0-9_$.]+)\s+\w+\s*\)",
-                read_text(hk_view_typo_path),
+                hvt_own,
             )
             if t2 not in _JAVA_PRIMITIVES
         ]
-        set_member(
+        hvt_m = set_member(
             "hawkinsViewTypographyMethod",
-            m_hvt,
+            [m for m, _ in m_hvt_tuples],
             f"2-arg static void(View, <TokenTypo>) in {hk_view_typo_path.name}",
         )
+        if hvt_m is not None:
+            hk_typo_view_tok = _norm_type_tail(
+                next(t2 for m, t2 in m_hvt_tuples if m == hvt_m)
+            )
+    else:
+        errors.append("hawkinsViewTypographyMethod: skipped because hawkinsViewTypographyClass unresolved")
+
+    # Cross-validate Hawkins token-type & Compose Composer parameter consistency
+    for hk_pair_label, tok_a, tok_b in (
+        ("HawkinsColorToken(compose/viewSingle)", hk_color_token_type, hk_view_color_single_tok),
+        ("HawkinsColorToken(viewSingle/viewMulti)", hk_view_color_single_tok, hk_view_color_multi_tok),
+        ("HawkinsDimenToken(compose/view)", hk_dimen_compose_tok, hk_dimen_view_tok),
+        ("HawkinsTypographyToken(compose/view)", hk_typo_compose_tok, hk_typo_view_tok),
+    ):
+        if tok_a and tok_b:
+            if tok_a == tok_b:
+                cross_checks.append(f"OK {hk_pair_label} share token type {tok_a}")
+            else:
+                errors.append(
+                    f"cross-check[{hk_pair_label}]: token type mismatch ({tok_a!r} != {tok_b!r})"
+                )
+    if len(hk_composer_types) >= 2:
+        unique_composers = set(hk_composer_types.values())
+        if len(unique_composers) == 1:
+            cross_checks.append(
+                f"OK Hawkins Compose resolvers ({len(hk_composer_types)}) share Composer type {next(iter(unique_composers))}"
+            )
+        else:
+            details = ", ".join(f"{k}={v}" for k, v in sorted(hk_composer_types.items()))
+            errors.append(
+                f"cross-check[HawkinsComposerType]: Compose Hawkins methods disagree on Composer param type ({details})"
+            )
 
     # ---- Group 3: Compose Typography & Snapshot ----
     ts_path, _ = require_unique_file(
@@ -2684,28 +2982,28 @@ def discover_mapping_with_report(
     )
 
     if ts_path is not None:
-        ts_txt = read_text(ts_path)
+        _, ts_own = _get_outer_span_and_body(ts_path)
         ts_java = ts_path.stem
         span_matches = [
-            _resolve_runtime_field_name(ts_txt, f)
+            _resolve_runtime_field_name(ts_own, f)
             for f in re.findall(
                 r'", alpha="\);\s*[A-Za-z0-9_$]+\s+\w+\s*=\s*this\.([A-Za-z0-9_$]+)\s*;',
-                ts_txt,
+                ts_own,
             )
         ]
-        set_member(
+        ts_span_fld = set_member(
             "composeTextStyleSpanField",
             span_matches,
             f'SpanStyle field read after ", alpha=" in {ts_path.name}.toString()',
         )
         para_matches = [
-            _resolve_runtime_field_name(ts_txt, f)
+            _resolve_runtime_field_name(ts_own, f)
             for f in re.findall(
                 r'", textAlign="\);\s*[A-Za-z0-9_$]+\s+\w+\s*=\s*this\.([A-Za-z0-9_$]+)\s*;',
-                ts_txt,
+                ts_own,
             )
         ]
-        set_member(
+        ts_para_fld = set_member(
             "composeTextStyleParaField",
             para_matches,
             f'ParagraphStyle field read after ", textAlign=" in {ts_path.name}.toString()',
@@ -2715,24 +3013,42 @@ def discover_mapping_with_report(
                 rf"public\s+static\s+{re.escape(ts_java)}\s+([A-Za-z0-9_$]+)\s*\(\s*"
                 rf"{re.escape(ts_java)}\s+\w+\s*,\s*long\s+\w+\s*,\s*long\s+\w+\s*,\s*"
                 rf"{re.escape(fw_path.stem)}\s+\w+\s*,\s*{re.escape(ff_path.stem)}\s+\w+\s*,",
-                ts_txt,
+                ts_own,
             )
-            set_member(
+            ts_copy_m = set_member(
                 "composeTextStyleCopyMethod",
                 copy_matches,
                 f"static copy(TextStyle, long, long, FontWeight, FontFamily, ...) in {ts_path.name}",
             )
+            if ts_copy_m:
+                cross_checks.append(
+                    f"OK composeTextStyleClass ({symbols['composeTextStyleClass']}.{ts_copy_m}) "
+                    f"links composeFontWeightClass ({symbols['composeFontWeightClass']}) & composeFontFamilyClass ({symbols['composeFontFamilyClass']})"
+                )
+        else:
+            errors.append(
+                "composeTextStyleCopyMethod: skipped because composeFontWeightClass/composeFontFamilyClass unresolved"
+            )
+    else:
+        for missing_k in (
+            "composeTextStyleSpanField",
+            "composeTextStyleParaField",
+            "composeTextStyleCopyMethod",
+        ):
+            errors.append(f"{missing_k}: skipped because composeTextStyleClass unresolved")
 
     if fw_path is not None:
-        fw_txt = read_text(fw_path)
+        _, fw_own = _get_outer_span_and_body(fw_path)
         set_member(
             "composeFontWeightValueField",
             [
-                _resolve_runtime_field_name(fw_txt, f)
-                for f in re.findall(r"public\s+final\s+int\s+([A-Za-z0-9_$]+)\s*;", fw_txt)
+                _resolve_runtime_field_name(fw_own, f)
+                for f in re.findall(r"public\s+final\s+int\s+([A-Za-z0-9_$]+)\s*;", fw_own)
             ],
             f"public final int weight field in {fw_path.name}",
         )
+    else:
+        errors.append("composeFontWeightValueField: skipped because composeFontWeightClass unresolved")
 
     sf_method_pat = (
         r"public\s+static\s+(?:final\s+)?[A-Za-z0-9_$]+\s+([A-Za-z0-9_$]+)\s*"
@@ -2749,11 +3065,18 @@ def discover_mapping_with_report(
         "1-arg static mutableStateOf(Object) returning ParcelableSnapshotMutableState",
     )
     if sf_path is not None:
-        set_member(
+        _, sf_own = _get_outer_span_and_body(sf_path)
+        sf_m = set_member(
             "composeSnapshotFactoryMethod",
-            re.findall(sf_method_pat, read_text(sf_path)),
+            re.findall(sf_method_pat, sf_own),
             f"1-arg static mutableStateOf(Object) returning ParcelableSnapshotMutableState in {sf_path.name}",
         )
+        if sf_m:
+            cross_checks.append(
+                f"OK composeSnapshotFactoryClass ({symbols['composeSnapshotFactoryClass']}.{sf_m}) returns ParcelableSnapshotMutableState"
+            )
+    else:
+        errors.append("composeSnapshotFactoryMethod: skipped because composeSnapshotFactoryClass unresolved")
 
     ss_path, _ = require_unique_file(
         "composeSnapshotStateClass",
@@ -2761,23 +3084,65 @@ def discover_mapping_with_report(
         '"MutableState(value=" + ")@"',
     )
     if ss_path is not None:
-        ss_txt = read_text(ss_path)
-        getters = re.findall(
-            r"public\s+final\s+Object\s+([A-Za-z0-9_$]+)\s*\(\s*\)",
-            ss_txt,
-        )
-        setters = set(
-            re.findall(
-                r"public\s+final\s+void\s+([A-Za-z0-9_$]+)\s*\(\s*Object\s+\w+\s*\)",
-                ss_txt,
+        _, ss_own = _get_outer_span_and_body(ss_path)
+        getters = [
+            m
+            for m in re.findall(
+                r"public\s+(?:final\s+)?Object\s+([A-Za-z0-9_$]+)\s*\(\s*\)",
+                ss_own,
             )
-        )
-        both = [m for m in getters if m in setters] or getters
-        set_member(
+            if m != "clone"
+        ]
+        setters = [
+            m
+            for m in re.findall(
+                r"public\s+(?:final\s+)?void\s+([A-Za-z0-9_$]+)\s*\(\s*Object\s+\w+\s*\)",
+                ss_own,
+            )
+            if m != "equals"
+        ]
+        # Prefer overloaded getter/setter pair when multiple getters or setters exist; otherwise resolve each uniquely
+        # (R8 may assign distinct obfuscated names to getValue() and setValue(Object), e.g. a() and e(Object) on 9.95.0-74917).
+        if len(dict.fromkeys(getters)) > 1:
+            paired_g = [m for m in getters if m in set(setters)]
+            if paired_g:
+                getters = paired_g
+        if len(dict.fromkeys(setters)) > 1:
+            paired_s = [m for m in setters if m in set(getters)]
+            if paired_s:
+                setters = paired_s
+            else:
+                sync_s = [
+                    m
+                    for m in setters
+                    if "synchronized" in (
+                        _extract_method_body(
+                            ss_own,
+                            rf"public\s+(?:final\s+)?void\s+{re.escape(m)}\s*\(\s*Object\s+\w+\s*\)\s*\{{",
+                        )
+                        or ""
+                    )
+                ]
+                if sync_s:
+                    setters = sync_s
+        ss_get_m = set_member(
             "composeSnapshotStateMethod",
-            both,
-            f"getValue()/setValue(Object) method in {ss_path.name}",
+            getters,
+            f"0-arg Object getValue() method in {ss_path.name}",
         )
+        ss_set_m = set_member(
+            "composeSnapshotStateSetMethod",
+            setters,
+            f"1-arg void setValue(Object) method in {ss_path.name}",
+        )
+        if ss_get_m and ss_set_m:
+            split_note = " (split R8 names)" if ss_get_m != ss_set_m else " (overloaded)"
+            cross_checks.append(
+                f"OK composeSnapshotStateClass ({symbols['composeSnapshotStateClass']}) declares Object {ss_get_m}() and void {ss_set_m}(Object){split_note}"
+            )
+    else:
+        errors.append("composeSnapshotStateMethod: skipped because composeSnapshotStateClass unresolved")
+        errors.append("composeSnapshotStateSetMethod: skipped because composeSnapshotStateClass unresolved")
 
     # ---- Group 4: Compose Shapes, Borders, Spacing ----
     corner_path, _ = require_unique_file(
@@ -2786,20 +3151,24 @@ def discover_mapping_with_report(
         '"CornerSize(size = " + ".dp)"',
     )
     if corner_path is not None:
-        c_txt = read_text(corner_path)
+        _, c_own = _get_outer_span_and_body(corner_path)
         set_member(
             "composeCornerMethod",
-            re.findall(
-                r"public\s+final\s+float\s+([A-Za-z0-9_$]+)\s*\(\s*long\s+\w+\s*,\s*[A-Za-z0-9_$]+\s+\w+\s*\)",
-                c_txt,
-            ),
+            [
+                m
+                for m, t2 in re.findall(
+                    r"public\s+(?:final\s+)?float\s+([A-Za-z0-9_$]+)\s*\(\s*long\s+\w+\s*,\s*([A-Za-z0-9_$.]+)\s+\w+\s*\)",
+                    c_own,
+                )
+                if t2 not in _JAVA_PRIMITIVES
+            ],
             f"toPx(long, Density) method in {corner_path.name}",
         )
         set_member(
             "composeCornerDpField",
             [
-                _resolve_runtime_field_name(c_txt, f)
-                for f in re.findall(r"public\s+final\s+float\s+([A-Za-z0-9_$]+)\s*;", c_txt)
+                _resolve_runtime_field_name(c_own, f)
+                for f in re.findall(r"public\s+final\s+float\s+([A-Za-z0-9_$]+)\s*;", c_own)
             ],
             f"public final float dp field in {corner_path.name}",
         )
@@ -2809,13 +3178,18 @@ def discover_mapping_with_report(
             for p in buckets["composeShapeFactoryCandidates"]
             if f"new {corner_path.stem}(" in read_text(p)
         ]
-        require_unique_file(
+        sf_shape_path, _ = require_unique_file(
             "composeShapeFactoryClass",
             shape_factory_candidates,
             f"RoundedCornerShape factory constructing new {corner_path.stem}(...) with 4-corner bitmask",
         )
+        if sf_shape_path is not None:
+            cross_checks.append(
+                f"OK composeShapeFactoryClass ({symbols['composeShapeFactoryClass']}) constructs composeCornerClass ({symbols['composeCornerClass']})"
+            )
     else:
-        errors.append("composeShapeFactoryClass: skipped because composeCornerClass unresolved")
+        for missing_k in ("composeCornerMethod", "composeCornerDpField", "composeShapeFactoryClass"):
+            errors.append(f"{missing_k}: skipped because composeCornerClass unresolved")
 
     border_node_path, _ = require_unique_file(
         "composeBorderNodeClass",
@@ -2828,26 +3202,38 @@ def discover_mapping_with_report(
             for p in buckets["composeBorderModCandidates"]
             if f"new {border_node_path.stem}(" in read_text(p)
         ]
-        require_unique_file(
+        bm_path, _ = require_unique_file(
             "composeBorderModClass",
             border_mod_candidates,
             f"Modifier.border factory constructing new {border_node_path.stem}(...) + CornerRadius shrink",
         )
+        if bm_path is not None:
+            cross_checks.append(
+                f"OK composeBorderModClass ({symbols['composeBorderModClass']}) constructs composeBorderNodeClass ({symbols['composeBorderNodeClass']})"
+            )
     else:
         errors.append("composeBorderModClass: skipped because composeBorderNodeClass unresolved")
 
     if len(buckets["composeBorderStrokeClass"]) == 1:
         bs_java = buckets["composeBorderStrokeClass"][0].stem
+        bs_factory_sig_re = re.compile(
+            rf"public\s+static\s+(?:final\s+)?{re.escape(bs_java)}\s+[A-Za-z0-9_$]+\s*\(\s*"
+            r"(?:float\s+\w+\s*,\s*long\s+\w+|long\s+\w+\s*,\s*float\s+\w+)\s*\)"
+        )
         bs_factory_candidates = [
             p
             for p in buckets["composeBorderStrokeFactoryCandidates"]
-            if f"return new {bs_java}(" in read_text(p)
+            if f"return new {bs_java}(" in read_text(p) and bs_factory_sig_re.search(read_text(p))
         ]
-        require_unique_file(
+        bsf_path, _ = require_unique_file(
             "composeBorderStrokeFactoryClass",
             bs_factory_candidates,
-            f"BorderStroke(long, float) factory returning new {bs_java}(...)",
+            f"BorderStroke(float/long) static factory returning new {bs_java}(...)",
         )
+        if bsf_path is not None:
+            cross_checks.append(
+                f"OK composeBorderStrokeFactoryClass ({symbols['composeBorderStrokeFactoryClass']}) returns BorderStroke ({bs_java})"
+            )
     else:
         errors.append(
             f'composeBorderStrokeFactoryClass: expected 1 BorderStroke class, got {len(buckets["composeBorderStrokeClass"])}'
@@ -2855,21 +3241,20 @@ def discover_mapping_with_report(
 
     if len(buckets["composeSpacedByClass"]) == 1:
         arr_path = buckets["composeSpacedByClass"][0]
-        arr_txt = read_text(arr_path)
-        arr_outer = _extract_runtime_class_name(arr_txt, arr_path.stem)
-        arr_inner = _extract_inner_runtime_name(
-            arr_txt, arr_outer, '"Arrangement#spacedAligned("'
+        arr_sp, _, arr_err = _find_unique_inner_by_tostring(
+            arr_path, "Arrangement#spacedAligned("
         )
-        if arr_inner:
-            symbols["composeSpacedByClass"] = arr_inner
+        if arr_sp is not None:
+            symbols["composeSpacedByClass"] = arr_sp["runtime"]
             resolved_paths["composeSpacedByClass"] = arr_path
             anchors["composeSpacedByClass"] = (
-                f'Inner class containing "Arrangement#spacedAligned(" ({arr_path.name})'
+                f'Unique inner class toString "Arrangement#spacedAligned(" [depth={arr_sp["depth"]}] ({arr_path.name})'
+            )
+            cross_checks.append(
+                f"OK composeSpacedByClass ({arr_sp['runtime']}) verified as unique Arrangement inner class in {arr_path.name}"
             )
         else:
-            errors.append(
-                f'composeSpacedByClass: could not extract inner class from {arr_path.name}'
-            )
+            errors.append(f"composeSpacedByClass: {arr_err}")
     else:
         errors.append(
             f'composeSpacedByClass: expected 1 Arrangement file, got {len(buckets["composeSpacedByClass"])}'
@@ -2904,8 +3289,9 @@ def discover_mapping_with_report(
     epoxy_4arg_re = re.compile(
         r"public\s+(?:final\s+)?void\s+[A-Za-z0-9_$]+\s*\(\s*Rect\s+\w+\s*,\s*View\s+\w+\s*,\s*RecyclerView\s+\w+\s*,"
     )
+    # Mandatory signature filter: never accept a class without void(Rect, View, RecyclerView, ...).
+    epoxy_candidates = [p for p in epoxy_candidates if epoxy_4arg_re.search(read_text(p))]
     for ep_pred in (
-        lambda p: bool(epoxy_4arg_re.search(read_text(p))),
         lambda p: ".setEmpty()" in read_text(p),
         lambda p: ".left =" in read_text(p)
         and ".right =" in read_text(p)
@@ -2920,40 +3306,56 @@ def discover_mapping_with_report(
         lambda p: "RecyclerView.ItemDecoration" in read_text(p),
     ):
         epoxy_candidates = _narrow_if_ambiguous(epoxy_candidates, ep_pred)
-    require_unique_file(
+    epoxy_path, _ = require_unique_file(
         "epoxySpacingDecoratorClass",
         epoxy_candidates,
         "EpoxyItemSpacingDecorator (void(Rect, View, RecyclerView, ...) + Rect insets + setEmpty/GridLayoutManager)",
     )
+    if epoxy_path is not None:
+        cross_checks.append(
+            f"OK epoxySpacingDecoratorClass ({symbols['epoxySpacingDecoratorClass']}) declares void(Rect, View, RecyclerView, ...)"
+        )
     outline_helper_path, _ = require_unique_file(
         "viewOutlineHelperClass",
         buckets["viewOutlineHelperClass"],
         '"|false|" + ViewOutlineProvider + setClipToOutline(true)',
     )
     outline_prov_candidates = list(buckets["viewOutlineProviderClass"])
-    if outline_helper_path is not None and len(outline_prov_candidates) != 1:
+    if outline_helper_path is not None:
         helper_txt = read_text(outline_helper_path)
         referenced = {
             m
             for m in re.findall(r"new\s+([A-Za-z0-9_$]+)\s*\(\s*\w+\s*,\s*\w+\s*\)", helper_txt)
         }
-        outline_prov_candidates = [
-            p for p in outline_prov_candidates if p.stem in referenced
-        ]
+        if len(outline_prov_candidates) > 1 and referenced:
+            outline_prov_candidates = [
+                p for p in outline_prov_candidates if p.stem in referenced
+            ]
     outline_prov_path, _ = require_unique_file(
         "viewOutlineProviderClass",
         outline_prov_candidates,
         "ViewOutlineProvider(int, boolean) with getMeasuredHeight() - getPaddingBottom() + setRoundRect(rect, i)",
     )
     if outline_prov_path is not None:
-        op_txt = read_text(outline_prov_path)
+        if outline_helper_path is not None:
+            helper_txt = read_text(outline_helper_path)
+            if f"new {outline_prov_path.stem}(" in helper_txt:
+                cross_checks.append(
+                    f"OK viewOutlineHelperClass ({symbols['viewOutlineHelperClass']}) constructs viewOutlineProviderClass ({symbols['viewOutlineProviderClass']})"
+                )
+            else:
+                errors.append(
+                    f"cross-check[viewOutlineHelperClass->viewOutlineProviderClass]: "
+                    f"{symbols['viewOutlineHelperClass']} ({outline_helper_path.name}) does not construct new {outline_prov_path.stem}(...)"
+                )
+        _, op_own = _get_outer_span_and_body(outline_prov_path)
         set_member(
             "viewOutlineRadiusField",
             [
-                _resolve_runtime_field_name(op_txt, f)
+                _resolve_runtime_field_name(op_own, f)
                 for f in re.findall(
                     r"private\s+(?:/\*\s*synthetic\s*\*/\s+)?int\s+([A-Za-z0-9_$]+)\s*;",
-                    op_txt,
+                    op_own,
                 )
             ],
             f"int radius field in {outline_prov_path.name}",
@@ -2961,10 +3363,10 @@ def discover_mapping_with_report(
         set_member(
             "viewOutlineTopOnlyField",
             [
-                _resolve_runtime_field_name(op_txt, f)
+                _resolve_runtime_field_name(op_own, f)
                 for f in re.findall(
                     r"private\s+(?:/\*\s*synthetic\s*\*/\s+)?boolean\s+([A-Za-z0-9_$]+)\s*;",
-                    op_txt,
+                    op_own,
                 )
             ],
             f"boolean clipBottom/topOnly field in {outline_prov_path.name}",
@@ -2972,14 +3374,17 @@ def discover_mapping_with_report(
         set_member(
             "viewOutlineBottomOnlyField",
             [
-                _resolve_runtime_field_name(op_txt, f)
+                _resolve_runtime_field_name(op_own, f)
                 for f in re.findall(
                     r"private\s+Rect\s+([A-Za-z0-9_$]+)\s*=\s*new\s+Rect\s*\(\s*\)\s*;",
-                    op_txt,
+                    op_own,
                 )
             ],
             f"Rect outline bounds field in {outline_prov_path.name}",
         )
+    else:
+        for missing_k in ("viewOutlineRadiusField", "viewOutlineTopOnlyField", "viewOutlineBottomOnlyField"):
+            errors.append(f"{missing_k}: skipped because viewOutlineProviderClass unresolved")
 
     btn_attrs_candidates = _narrow_if_ambiguous(
         buckets["netflixButtonAttrsClass"],
@@ -2997,6 +3402,16 @@ def discover_mapping_with_report(
     )
     if btn_view_path is not None:
         bv_txt = read_text(btn_view_path)
+        if btn_attrs_path is not None:
+            if re.search(rf"\b{re.escape(btn_attrs_path.stem)}\b", bv_txt):
+                cross_checks.append(
+                    f"OK netflixButtonViewClass ({symbols['netflixButtonViewClass']}) references netflixButtonAttrsClass ({symbols['netflixButtonAttrsClass']})"
+                )
+            else:
+                errors.append(
+                    f"cross-check[netflixButtonViewClass->netflixButtonAttrsClass]: "
+                    f"{symbols['netflixButtonViewClass']} ({btn_view_path.name}) does not reference {btn_attrs_path.stem}"
+                )
         outline_refs = list(
             dict.fromkeys(
                 re.findall(r"setOutlineProvider\s*\(\s*new\s+([A-Za-z0-9_$]+)\s*\(\s*this\s*\)", bv_txt)
@@ -3008,11 +3423,15 @@ def discover_mapping_with_report(
             if c in java_name_to_path
             and "extends ViewOutlineProvider" in read_text(java_name_to_path[c])
         ]
-        require_unique_file(
+        btn_outline_path, _ = require_unique_file(
             "netflixButtonOutlineClass",
             outline_paths,
             f"ViewOutlineProvider constructed in {btn_view_path.name}.setOutlineProvider(new ...(this))",
         )
+        if btn_outline_path is not None:
+            cross_checks.append(
+                f"OK netflixButtonOutlineClass ({symbols['netflixButtonOutlineClass']}) extends ViewOutlineProvider & constructed by {symbols['netflixButtonViewClass']}"
+            )
 
         drawable_refs = list(
             dict.fromkeys(
@@ -3029,11 +3448,15 @@ def discover_mapping_with_report(
                 or btn_attrs_path.stem in read_text(java_name_to_path[c])
             )
         ]
-        require_unique_file(
+        btn_drawable_path, _ = require_unique_file(
             "netflixButtonDrawableClass",
             drawable_paths,
             f"RippleDrawable constructed in {btn_view_path.name}.setBackground(new ...(...))",
         )
+        if btn_drawable_path is not None:
+            cross_checks.append(
+                f"OK netflixButtonDrawableClass ({symbols['netflixButtonDrawableClass']}) extends RippleDrawable & constructed by {symbols['netflixButtonViewClass']}"
+            )
     else:
         errors.append("netflixButtonOutlineClass: skipped because netflixButtonViewClass unresolved")
         errors.append("netflixButtonDrawableClass: skipped because netflixButtonViewClass unresolved")
@@ -3059,16 +3482,25 @@ def discover_mapping_with_report(
         root / "sources" / "com" / "netflix" / "mediaclient" / "ui" / "player" / "PlayerActivity.java"
     )
     if player_act_path.is_file():
-        symbols["playerActivityClass"] = PLAYER_ACTIVITY_FQN
-        anchors["playerActivityClass"] = "sources/com/netflix/mediaclient/ui/player/PlayerActivity.java"
+        pa_txt = read_text(player_act_path)
+        if re.search(r"\bclass\s+PlayerActivity\b", pa_txt):
+            symbols["playerActivityClass"] = PLAYER_ACTIVITY_FQN
+            anchors["playerActivityClass"] = "sources/com/netflix/mediaclient/ui/player/PlayerActivity.java"
+            resolved_paths["playerActivityClass"] = player_act_path
+        else:
+            errors.append(f"playerActivityClass: {player_act_path} does not declare class PlayerActivity")
     else:
         errors.append(f"playerActivityClass: {player_act_path} not found")
 
-    require_unique_file(
+    overlay_host_path, _ = require_unique_file(
         "playerOverlayHostClass",
         buckets["playerOverlayHostClass"],
         'extends PlayerActivity + LogCompanion("NonMemberPlayerActivity")',
     )
+    if overlay_host_path is not None:
+        cross_checks.append(
+            f"OK playerOverlayHostClass ({symbols['playerOverlayHostClass']}) extends PlayerActivity"
+        )
 
     aux_paths: list[Path] = []
     for ref_path in buckets["playerAuxHostRef"]:
@@ -3169,7 +3601,7 @@ def discover_mapping_with_report(
             f"DEPP container interface with List() referencing {depp_elem_java}",
         )
         if depp_container_path is not None:
-            set_member(
+            dc_children_m = set_member(
                 "deppContainerChildrenMethod",
                 re.findall(
                     r"^\s*(?:public\s+)?List(?:<[^>]*>)?\s+([A-Za-z0-9_$]+)\s*\(\s*\)\s*;",
@@ -3178,6 +3610,12 @@ def discover_mapping_with_report(
                 ),
                 f"List children() method in {depp_container_path.name}",
             )
+            if dc_children_m:
+                cross_checks.append(
+                    f"OK deppContainerInterface ({symbols['deppContainerInterface']}.{dc_children_m}) references deppElementBaseClass ({symbols['deppElementBaseClass']})"
+                )
+        else:
+            errors.append("deppContainerChildrenMethod: skipped because deppContainerInterface unresolved")
 
         skip_pat = re.compile(
             rf"public\s+final\s+boolean\s+([A-Za-z0-9_$]+)\s*\(\s*{re.escape(depp_elem_java)}\s+(\w+)\s*\)\s*\{{\s*"
@@ -3194,7 +3632,7 @@ def discover_mapping_with_report(
         )
         if depp_filter_path is not None:
             skip_matches = skip_pat.findall(read_text(depp_filter_path))
-            set_member(
+            df_skip_m = set_member(
                 "deppFilterSkipMethod",
                 [m[0] for m in skip_matches],
                 f"boolean skip({depp_elem_java}) returning Set.contains(elem.<type>()) in {depp_filter_path.name}",
@@ -3206,11 +3644,16 @@ def discover_mapping_with_report(
                 )
             )
             type_methods = [m[2] for m in skip_matches if m[2] in abstract_str_methods]
-            set_member(
+            de_type_m = set_member(
                 "deppElementTypeMethod",
                 type_methods,
                 f"abstract String type() called by {depp_filter_path.name} on {depp_elem_path.name}",
             )
+            if df_skip_m and de_type_m:
+                cross_checks.append(
+                    f"OK deppFilterRegistryClass ({symbols['deppFilterRegistryClass']}.{df_skip_m}) "
+                    f"calls deppElementBaseClass ({symbols['deppElementBaseClass']}.{de_type_m})"
+                )
         else:
             errors.append("deppFilterSkipMethod: skipped because deppFilterRegistryClass unresolved")
             errors.append("deppElementTypeMethod: skipped because deppFilterRegistryClass unresolved")
@@ -3230,31 +3673,32 @@ def discover_mapping_with_report(
         buckets["pinotSectionDataClass"],
         '"PinotSectionData(__typename=" + ", loggingData=" + "LoggingData(__typename="',
     )
+    pinot_logging_inner_body: str | None = None
     if pinot_sec_path is not None:
         pinot_txt = read_text(pinot_sec_path)
-        inner_decls = list(
-            re.finditer(r"public\s+static\s+final\s+class\s+([A-Za-z0-9_$]+)\s*\{", pinot_txt)
-        )
-        outer_header = pinot_txt[: inner_decls[0].start()] if inner_decls else pinot_txt
+        _, pinot_spans = _get_file_spans(pinot_sec_path)
+        _, pinot_outer_body = _get_outer_span_and_body(pinot_sec_path)
+        logging_inner_hits: list[tuple[dict[str, Any], str]] = []
+        for sp in pinot_spans:
+            if sp["depth"] < 1:
+                continue
+            ibody = _class_own_body(pinot_txt, sp, pinot_spans)
+            if '"LoggingData(__typename="' in ibody and '", feature="' in ibody:
+                logging_inner_hits.append((sp, ibody))
         logging_inner_name: str | None = None
-        logging_inner_body: str | None = None
-        for idx, decl in enumerate(inner_decls):
-            span_end = inner_decls[idx + 1].start() if idx + 1 < len(inner_decls) else len(pinot_txt)
-            body = pinot_txt[decl.start() : span_end]
-            if '"LoggingData(__typename="' in body and '", feature="' in body:
-                logging_inner_name = decl.group(1)
-                logging_inner_body = body
-                break
+        if len(logging_inner_hits) == 1:
+            logging_inner_name = logging_inner_hits[0][0]["simple"]
+            pinot_logging_inner_body = logging_inner_hits[0][1]
 
         logging_field_matches = re.findall(
             r'", loggingData="\);\s*\w+\.append\(this\.([A-Za-z0-9_$]+)\)\s*;',
-            pinot_txt,
+            pinot_outer_body,
         )
         if logging_inner_name is not None:
             typed_logging_fields = set(
                 re.findall(
                     rf"public\s+final\s+{re.escape(logging_inner_name)}\s+([A-Za-z0-9_$]+)\s*;",
-                    outer_header,
+                    pinot_outer_body,
                 )
             )
             if logging_field_matches:
@@ -3264,17 +3708,22 @@ def discover_mapping_with_report(
             else:
                 logging_field_matches = list(typed_logging_fields)
         logging_field_matches = [
-            _resolve_runtime_field_name(outer_header, f) for f in logging_field_matches
+            _resolve_runtime_field_name(pinot_outer_body, f) for f in logging_field_matches
         ]
-        set_member(
+        pinot_log_fld = set_member(
             "pinotSectionLoggingField",
             logging_field_matches,
             f'loggingData field in {pinot_sec_path.name} ("PinotSectionData")',
         )
 
-        if logging_inner_body is not None:
-            ts_idx = logging_inner_body.find("public final String toString()")
-            ts_slice = logging_inner_body[ts_idx:] if ts_idx >= 0 else logging_inner_body
+        if pinot_logging_inner_body is not None:
+            ts_slice = (
+                _extract_method_body(
+                    pinot_logging_inner_body,
+                    r"public\s+(?:final\s+)?String\s+toString\s*\(\s*\)\s*\{",
+                )
+                or pinot_logging_inner_body
+            )
             feature_fields = re.findall(
                 r'", feature="[^;]*?\bthis\.([A-Za-z0-9_$]+)\b',
                 ts_slice,
@@ -3282,22 +3731,26 @@ def discover_mapping_with_report(
             declared_str_fields = set(
                 re.findall(
                     r"public\s+final\s+String\s+([A-Za-z0-9_$]+)\s*;",
-                    logging_inner_body,
+                    pinot_logging_inner_body,
                 )
             )
             feature_fields = [
-                _resolve_runtime_field_name(logging_inner_body, f)
+                _resolve_runtime_field_name(pinot_logging_inner_body, f)
                 for f in feature_fields
                 if f in declared_str_fields
             ]
-            set_member(
+            pinot_feat_fld = set_member(
                 "pinotLoggingFeatureField",
                 feature_fields,
                 f'String feature field in {pinot_sec_path.name}.{logging_inner_name} ("LoggingData")',
             )
+            if pinot_log_fld and pinot_feat_fld:
+                cross_checks.append(
+                    f"OK pinotSectionDataClass ({symbols['pinotSectionDataClass']}.{pinot_log_fld} -> {logging_inner_name}.{pinot_feat_fld})"
+                )
         else:
             errors.append(
-                f'pinotLoggingFeatureField: could not locate LoggingData inner class in {pinot_sec_path.name}'
+                f'pinotLoggingFeatureField: expected 1 LoggingData inner class in {pinot_sec_path.name}, got {len(logging_inner_hits)}'
             )
     else:
         errors.append("pinotSectionLoggingField: skipped because pinotSectionDataClass unresolved")
@@ -3986,17 +4439,6 @@ def discover_mapping_with_report(
             errors.append(f"{missing_k}: skipped because playerFeatureFlagsClass unresolved")
 
     # ---- Group 8: Player QoL Compose State & Event Classes (Netflix 9.94.0+; brace-aware & cross-validated) ----
-    spans_cache: dict[Path, tuple[str, list[dict[str, Any]]]] = {}
-
-    def _get_file_spans(path: Path) -> tuple[str, list[dict[str, Any]]]:
-        cached = spans_cache.get(path)
-        if cached is None:
-            txt = read_text(path)
-            outer_rt = _extract_runtime_class_name(txt, path.stem)
-            cached = (outer_rt, _parse_class_spans(txt, outer_rt))
-            spans_cache[path] = cached
-        return cached
-
     def _references_type_direct_or_1hop(
         own_body: str,
         simple_name: str,
@@ -4405,12 +4847,18 @@ def discover_mapping_with_report(
                     f"{ui_sp['runtime']} ({ui_path.name}) does not reference experience outer {exp_outer_rt} ({exp_path.stem})"
                 )
 
-        # Completeness: when PlayerUiState is present (Netflix 9.94+), missing sibling QoL symbols fail loudly.
+    # Completeness: when ANY QoL symbol is present (Netflix 9.94+), all 14 QoL symbols must resolve.
+    if qol_resolved:
         already_errored_keys = {e.split(":", 1)[0].strip() for e in errors}
+        anchor_qol_key = (
+            "playerUiStateClass"
+            if "playerUiStateClass" in symbols
+            else next(iter(qol_resolved))
+        )
         for qkey in QOL_SYMBOL_KEYS:
             if qkey not in symbols and qkey not in already_errored_keys:
                 errors.append(
-                    f"{qkey}: unresolved while playerUiStateClass ({symbols['playerUiStateClass']}) is present"
+                    f"{qkey}: unresolved while {anchor_qol_key} ({symbols[anchor_qol_key]}) is present"
                 )
 
     # Shared outer-class invariants for inner QoL event/experience groups
@@ -4451,7 +4899,57 @@ def discover_mapping_with_report(
         ),
     )
 
-    # ---- Structural Member-Existence Cross-Validation (every discovered method/field exists on its class) ----
+    # ---- Global Structural Member-Existence & BottomTab Cross-Validation (ALL 32/32 member keys) ----
+    for bt_key in ("bottomTabGamesClass", "bottomTabClipsClass", "bottomTabUpNextClass"):
+        bt_path = resolved_paths.get(bt_key)
+        if bt_path is None:
+            continue
+        bt_txt = read_text(bt_path)
+        if not bt_impl_class_re.search(bt_txt):
+            errors.append(
+                f"cross-check[{bt_key}->BottomTab]: {symbols[bt_key]} ({bt_path.name}) does not implement BottomTab"
+            )
+        elif bt_path in protected_bt_paths:
+            errors.append(
+                f"cross-check[{bt_key}->BottomTab]: {symbols[bt_key]} ({bt_path.name}) is a protected system tab ({protected_bt_paths[bt_path]})"
+            )
+        else:
+            cross_checks.append(
+                f"OK {bt_key} ({symbols[bt_key]}) implements BottomTab and is non-protected"
+            )
+
+    if (
+        "playerFeatureFlagsMomentsField" in symbols
+        and "playerFeatureFlagsAdsMomentsField" in symbols
+        and symbols["playerFeatureFlagsMomentsField"] == symbols["playerFeatureFlagsAdsMomentsField"]
+    ):
+        errors.append(
+            f"cross-check[playerFeatureFlagsFields]: momentsEnabled and isMomentsForAdsPlanEnabled collided on "
+            f"{symbols['playerFeatureFlagsMomentsField']!r}"
+        )
+
+    def _member_declared_in_body(body: str, mem_val: str, mem_kind: str) -> bool:
+        renamed_pat = (
+            rf"/\*\s*JADX INFO:\s*renamed from:\s*{re.escape(mem_val)}\b[^*]*\*/\s*"
+            r"(?:/\*[^*]*\*/\s*)*"
+            r"(?:(?:public|private|protected|static|final|abstract|volatile|transient|synchronized|default)\s+)*"
+            r"(?:/\*\s*synthetic\s*\*/\s*)?[A-Za-z0-9_$.<>]+\s+[A-Za-z0-9_$]+\s*"
+            + (r"\(" if mem_kind == "method" else r"(?:=|;)")
+        )
+        if mem_kind == "method":
+            decl_pat = (
+                r"^\s*(?:(?:public|private|protected|static|final|abstract|synchronized|default)\s+|/\*[^*]*\*/\s*)*"
+                rf"[A-Za-z0-9_$.<>]+\s+{re.escape(mem_val)}\s*\("
+            )
+        else:
+            decl_pat = (
+                r"^\s*(?:(?:public|private|protected|static|final|volatile|transient)\s+|/\*[^*]*\*/\s*)*"
+                rf"[A-Za-z0-9_$.<>]+\s+{re.escape(mem_val)}\s*(?:=|;)"
+            )
+        return bool(
+            re.search(decl_pat, body, re.MULTILINE) or re.search(renamed_pat, body)
+        )
+
     member_to_class_specs: tuple[tuple[str, str, str], ...] = (
         ("vodAdBlockerClass", "vodAdBlockerMethod", "method"),
         ("hawkinsColorClass", "hawkinsColorMethod", "method"),
@@ -4468,6 +4966,7 @@ def discover_mapping_with_report(
         ("composeFontWeightClass", "composeFontWeightValueField", "field"),
         ("composeSnapshotFactoryClass", "composeSnapshotFactoryMethod", "method"),
         ("composeSnapshotStateClass", "composeSnapshotStateMethod", "method"),
+        ("composeSnapshotStateClass", "composeSnapshotStateSetMethod", "method"),
         ("composeCornerClass", "composeCornerMethod", "method"),
         ("composeCornerClass", "composeCornerDpField", "field"),
         ("viewOutlineProviderClass", "viewOutlineRadiusField", "field"),
@@ -4485,22 +4984,36 @@ def discover_mapping_with_report(
         ("playerFeatureFlagsClass", "playerFeatureFlagsMomentsField", "field"),
         ("playerFeatureFlagsClass", "playerFeatureFlagsAdsMomentsField", "field"),
     )
+    verified_member_count = 0
     for cls_key, mem_key, mem_kind in member_to_class_specs:
         cls_path = resolved_paths.get(cls_key)
         mem_val = symbols.get(mem_key)
         if cls_path is None or not mem_val:
             continue
-        cls_txt = read_text(cls_path)
-        renamed_pat = rf"/\*\s*JADX INFO:\s*renamed from:\s*{re.escape(mem_val)}\b"
-        if mem_kind == "method":
-            decl_pat = rf"\b[A-Za-z0-9_$.<>]+\s+{re.escape(mem_val)}\s*\("
+        if mem_key == "pinotLoggingFeatureField" and pinot_logging_inner_body is not None:
+            target_body = pinot_logging_inner_body
         else:
-            decl_pat = rf"\b[A-Za-z0-9_$.<>]+\s+{re.escape(mem_val)}\s*(?:=|;)"
-        if not (re.search(decl_pat, cls_txt) or re.search(renamed_pat, cls_txt)):
+            _, target_body = _get_outer_span_and_body(cls_path)
+        if _member_declared_in_body(target_body, mem_val, mem_kind):
+            verified_member_count += 1
+        else:
             errors.append(
                 f"cross-check[{cls_key}.{mem_key}]: {mem_kind} {mem_val!r} not declared on "
                 f"{symbols.get(cls_key)} ({cls_path.name})"
             )
+    # 32nd member key: bottomTabVisibleMethod on BottomTab.java
+    if "bottomTabVisibleMethod" in symbols and bottom_tab_path.is_file():
+        bt_vis_m = symbols["bottomTabVisibleMethod"]
+        if _member_declared_in_body(bt_iface_txt, bt_vis_m, "method"):
+            verified_member_count += 1
+        else:
+            errors.append(
+                f"cross-check[BottomTab.bottomTabVisibleMethod]: method {bt_vis_m!r} not declared on BottomTab.java"
+            )
+    if verified_member_count > 0:
+        cross_checks.append(
+            f"OK member-existence verified {verified_member_count}/{len(MEMBER_SYMBOL_KEYS)} member declarations on exact class bodies"
+        )
 
     # ---- Resources: playerRootViewId, colors.xml ----
     player_root_id, player_root_anchor = _resolve_player_root_view_id(
@@ -4511,6 +5024,18 @@ def discover_mapping_with_report(
     )
     if not player_root_id:
         errors.append(f"resources.playerRootViewId: {player_root_anchor}")
+    else:
+        public_id_vals = {
+            rid.lower() for (rtype, _), rid in public_map.items() if rtype == "id"
+        }
+        if public_id_vals and player_root_id not in public_id_vals:
+            errors.append(
+                f"cross-check[resources.playerRootViewId]: {player_root_id} not found among public.xml id resources"
+            )
+        elif public_id_vals:
+            cross_checks.append(
+                f"OK resources.playerRootViewId ({player_root_id}) verified in public.xml id resources"
+            )
 
     resolved_colors, color_role_counts = _resolve_color_resources(resources_dir, public_map)
     if not resolved_colors:
@@ -4618,6 +5143,20 @@ def _validate_symbol_values(syms: dict[str, Any]) -> list[str]:
                 )
             else:
                 seen[val] = key
+
+    for fgroup in DISTINCT_SAME_CLASS_FIELD_GROUPS:
+        seen_f: dict[str, str] = {}
+        for key in fgroup:
+            val = syms.get(key)
+            if not isinstance(val, str) or not val:
+                continue
+            prev = seen_f.get(val)
+            if prev is not None:
+                errs.append(
+                    f"symbols.{key} duplicates same-class field symbols.{prev} ({val!r})"
+                )
+            else:
+                seen_f[val] = key
     return errs
 
 

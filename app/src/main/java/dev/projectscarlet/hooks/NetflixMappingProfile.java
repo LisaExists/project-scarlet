@@ -61,6 +61,8 @@ public final class NetflixMappingProfile {
     public static final String SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD = "composeSnapshotFactoryMethod";
     public static final String SYM_COMPOSE_SNAPSHOT_STATE_CLASS = "composeSnapshotStateClass";
     public static final String SYM_COMPOSE_SNAPSHOT_STATE_METHOD = "composeSnapshotStateMethod";
+    /** Optional setter method key when R8 assigns different names to getValue() and setValue(Object). */
+    public static final String SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD = "composeSnapshotStateSetMethod";
 
     // Compose shape, border, and spacing symbol keys
     public static final String SYM_COMPOSE_CORNER_CLASS = "composeCornerClass";

@@ -1356,11 +1356,13 @@ public final class NetflixUiDeclutter {
             );
             String createName = requireSymbol(
                     profile, NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD);
-            String stateMethodName = requireSymbol(
+            String getMethodName = requireSymbol(
                     profile, NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD);
+            String setMethodName = profile.symbol(
+                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD);
             Method createMethod = factoryClass.getDeclaredMethod(createName, Object.class);
-            Method getMethod = stateClass.getDeclaredMethod(stateMethodName);
-            Method setMethod = stateClass.getDeclaredMethod(stateMethodName, Object.class);
+            Method getMethod = stateClass.getDeclaredMethod(getMethodName);
+            Method setMethod = resolveSnapshotStateSetter(stateClass, setMethodName, getMethodName);
             createMethod.setAccessible(true);
             getMethod.setAccessible(true);
             setMethod.setAccessible(true);
@@ -1375,6 +1377,83 @@ public final class NetflixUiDeclutter {
             debugLog(Log.WARN, "Declutter Compose snapshot state init skipped: "
                     + error.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * Resolves {@code SnapshotMutableStateImpl.setValue(Object)}:
+     * <ol>
+     *   <li>Explicit {@code setMethodName} from profile (when R8 splits getter/setter names).</li>
+     *   <li>Legacy {@code getMethodName} (same-name builds where getter and setter share a name).</li>
+     *   <li>Safe structural fallback: unique declared {@code public void <m>(Object)} on
+     *       {@code stateClass}, excluding {@code equals}, bridge, synthetic, and static methods.</li>
+     * </ol>
+     */
+    static Method resolveSnapshotStateSetter(
+            Class<?> stateClass,
+            String setMethodName,
+            String getMethodName
+    ) throws NoSuchMethodException {
+        String trimmedSet = setMethodName != null ? setMethodName.trim() : null;
+        if (trimmedSet != null && !trimmedSet.isEmpty()) {
+            Method explicit = findDeclaredSnapshotSetter(stateClass, trimmedSet);
+            if (explicit != null) {
+                return explicit;
+            }
+        }
+        String trimmedGet = getMethodName != null ? getMethodName.trim() : null;
+        if (trimmedGet != null && !trimmedGet.isEmpty() && !trimmedGet.equals(trimmedSet)) {
+            Method legacy = findDeclaredSnapshotSetter(stateClass, trimmedGet);
+            if (legacy != null) {
+                return legacy;
+            }
+        }
+        Method candidate = null;
+        for (Method method : stateClass.getDeclaredMethods()) {
+            if (method.isBridge() || method.isSynthetic()) {
+                continue;
+            }
+            int mods = method.getModifiers();
+            if (!Modifier.isPublic(mods) || Modifier.isStatic(mods)) {
+                continue;
+            }
+            if ("equals".equals(method.getName())) {
+                continue;
+            }
+            if (method.getReturnType() != void.class) {
+                continue;
+            }
+            Class<?>[] params = method.getParameterTypes();
+            if (params.length != 1 || params[0] != Object.class) {
+                continue;
+            }
+            if (candidate != null) {
+                throw new NoSuchMethodException(
+                        "Ambiguous SnapshotState setter on " + stateClass.getName()
+                                + ": " + candidate.getName() + " vs " + method.getName());
+            }
+            candidate = method;
+        }
+        if (candidate != null) {
+            return candidate;
+        }
+        throw new NoSuchMethodException(
+                "No SnapshotState setter(Object) found on " + stateClass.getName()
+                        + " (tried set=" + trimmedSet + ", get=" + trimmedGet + ")");
+    }
+
+    private static Method findDeclaredSnapshotSetter(Class<?> stateClass, String methodName) {
+        try {
+            Method method = stateClass.getDeclaredMethod(methodName, Object.class);
+            if (!method.isBridge()
+                    && !method.isSynthetic()
+                    && !Modifier.isStatic(method.getModifiers())
+                    && method.getReturnType() == void.class) {
+                return method;
+            }
+        } catch (NoSuchMethodException ignored) {
+            // Fall through to next lookup strategy.
+        }
+        return null;
     }
 
     private void touchSnapshotState() {

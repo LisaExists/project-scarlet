@@ -38,6 +38,7 @@
     "composeSnapshotFactoryMethod": "b",
     "composeSnapshotStateClass": "o.aBD",
     "composeSnapshotStateMethod": "a",
+    "composeSnapshotStateSetMethod": "e",
     "composeCornerClass": "o.Zc",
     "composeCornerMethod": "b",
     "composeCornerDpField": "e",
@@ -94,7 +95,16 @@
     "playerTopBarStateClass": "o.oJi",
     "playerThumbsInputClass": "o.poT",
     "playerContentAdvisoryStateClass": "o.oIE",
-    "playerBrightnessSliderStateClass": "o.oIN"
+    "playerBrightnessSliderStateClass": "o.oIN",
+    "playerBrightnessChangedEventClass": "o.oyU$z",
+    "playerStartedEventClass": "o.oyU$af",
+    "playerSvodExperienceClass": "o.oJm$h",
+    "playerInterrupterExperienceClass": "o.oJm$d",
+    "playerNextEpisodeSeamlessClass": "o.oJm$f$e",
+    "playerSkipCreditsClickEventClass": "o.oFx$i$a",
+    "playerContinueWatchingClickEventClass": "o.oFx$e$a",
+    "playerNextEpisodeClickEventClass": "o.oFx$f$e$c",
+    "playerWatchCreditsClickEventClass": "o.oFx$f$e$j"
   },
   "resources": {
     "playerRootViewId": "0x7f0b00a8",
