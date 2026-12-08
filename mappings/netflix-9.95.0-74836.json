@@ -94,7 +94,16 @@
     "playerTopBarStateClass": "o.oIL",
     "playerThumbsInputClass": "o.pov",
     "playerContentAdvisoryStateClass": "o.oIe",
-    "playerBrightnessSliderStateClass": "o.oIn"
+    "playerBrightnessSliderStateClass": "o.oIn",
+    "playerBrightnessChangedEventClass": "o.oyw$A",
+    "playerStartedEventClass": "o.oyw$ag",
+    "playerSvodExperienceClass": "o.oIP$g",
+    "playerInterrupterExperienceClass": "o.oIP$a",
+    "playerNextEpisodeSeamlessClass": "o.oIP$f$c",
+    "playerSkipCreditsClickEventClass": "o.oFh$j$b",
+    "playerContinueWatchingClickEventClass": "o.oFh$a$e",
+    "playerNextEpisodeClickEventClass": "o.oFh$h$d$a",
+    "playerWatchCreditsClickEventClass": "o.oFh$h$d$g"
   },
   "resources": {
     "playerRootViewId": "0x7f0b00a8",

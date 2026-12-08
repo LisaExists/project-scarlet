@@ -407,6 +407,15 @@ public final class NetflixBuildRegistry {
         symbols.put(NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS, "o.pov");
         symbols.put(NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS, "o.oIe");
         symbols.put(NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS, "o.oIn");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS, "o.oyw$A");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_STARTED_EVENT_CLASS, "o.oyw$ag");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_SVOD_EXPERIENCE_CLASS, "o.oIP$g");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS, "o.oIP$a");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS, "o.oIP$f$c");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS, "o.oFh$j$b");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS, "o.oFh$a$e");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS, "o.oFh$h$d$a");
+        symbols.put(NetflixMappingProfile.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS, "o.oFh$h$d$g");
 
         Map<Integer, String> colors = buildNetflix_9_95_0_74836ColorRoles();
 
