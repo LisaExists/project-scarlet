@@ -167,6 +167,21 @@ SYMBOL_KEY_TO_JAVA_CONST: dict[str, str] = {
     "playerFeatureFlagsClass": "NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS",
     "playerFeatureFlagsMomentsField": "NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD",
     "playerFeatureFlagsAdsMomentsField": "NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD",
+    # Player QoL Compose state & event classes
+    "playerUiStateClass": "NetflixMappingProfile.SYM_PLAYER_UI_STATE_CLASS",
+    "playerTopBarStateClass": "NetflixMappingProfile.SYM_PLAYER_TOP_BAR_STATE_CLASS",
+    "playerThumbsInputClass": "NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS",
+    "playerContentAdvisoryStateClass": "NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS",
+    "playerBrightnessSliderStateClass": "NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS",
+    "playerBrightnessChangedEventClass": "NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS",
+    "playerStartedEventClass": "NetflixMappingProfile.SYM_PLAYER_STARTED_EVENT_CLASS",
+    "playerSvodExperienceClass": "NetflixMappingProfile.SYM_PLAYER_SVOD_EXPERIENCE_CLASS",
+    "playerInterrupterExperienceClass": "NetflixMappingProfile.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS",
+    "playerNextEpisodeSeamlessClass": "NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS",
+    "playerSkipCreditsClickEventClass": "NetflixMappingProfile.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS",
+    "playerContinueWatchingClickEventClass": "NetflixMappingProfile.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS",
+    "playerNextEpisodeClickEventClass": "NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS",
+    "playerWatchCreditsClickEventClass": "NetflixMappingProfile.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS",
 }
 
 
@@ -280,7 +295,7 @@ def render_index_json(profiles: list[tuple[Path, dict[str, Any]]]) -> str:
 def render_generated_java_block(profiles: list[tuple[Path, dict[str, Any]]]) -> str:
     """Render the Java source placed strictly between the GENERATED markers."""
     update_mod = _load_update_module()
-    ordered_symbol_keys: tuple[str, ...] = tuple(update_mod.REQUIRED_SYMBOL_KEYS)
+    ordered_symbol_keys: tuple[str, ...] = tuple(update_mod.ALL_KNOWN_SYMBOL_KEYS)
 
     lines: list[str] = []
     lines.append("    private static List<NetflixMappingProfile> buildBuiltInProfiles() {")

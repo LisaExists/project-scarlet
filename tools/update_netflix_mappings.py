@@ -131,13 +131,15 @@ DECLUTTER_SYMBOL_KEYS: tuple[str, ...] = (
     "playerFeatureFlagsAdsMomentsField",
 )
 
-QOL_SYMBOL_KEYS: tuple[str, ...] = (
-    # Native Player Compose State & Event hooks (Phases 1-3 QoL + Hide Player Thumbs)
+QOL_TOP_LEVEL_SYMBOL_KEYS: tuple[str, ...] = (
     "playerUiStateClass",
     "playerTopBarStateClass",
     "playerThumbsInputClass",
     "playerContentAdvisoryStateClass",
     "playerBrightnessSliderStateClass",
+)
+
+QOL_INNER_SYMBOL_KEYS: tuple[str, ...] = (
     "playerBrightnessChangedEventClass",
     "playerStartedEventClass",
     "playerSvodExperienceClass",
@@ -149,6 +151,8 @@ QOL_SYMBOL_KEYS: tuple[str, ...] = (
     "playerWatchCreditsClickEventClass",
 )
 
+QOL_SYMBOL_KEYS: tuple[str, ...] = QOL_TOP_LEVEL_SYMBOL_KEYS + QOL_INNER_SYMBOL_KEYS
+
 REQUIRED_SYMBOL_KEYS: tuple[str, ...] = CORE_SYMBOL_KEYS + DECLUTTER_SYMBOL_KEYS
 ALL_KNOWN_SYMBOL_KEYS: tuple[str, ...] = REQUIRED_SYMBOL_KEYS + QOL_SYMBOL_KEYS
 
@@ -157,6 +161,44 @@ ALL_KNOWN_SYMBOL_KEYS: tuple[str, ...] = REQUIRED_SYMBOL_KEYS + QOL_SYMBOL_KEYS
 # Omitted from `symbols` when absent in the APK; still validated when present.
 OPTIONAL_ABSENT_SYMBOL_KEYS: frozenset[str] = frozenset(
     {"bottomTabGamesClass", *QOL_SYMBOL_KEYS}
+)
+
+# Symbol keys that represent JVM/DEX runtime class or interface names vs method/field identifiers.
+CLASS_SYMBOL_KEYS: frozenset[str] = frozenset(
+    k for k in ALL_KNOWN_SYMBOL_KEYS if k.endswith(("Class", "Interface"))
+)
+MEMBER_SYMBOL_KEYS: frozenset[str] = frozenset(
+    k for k in ALL_KNOWN_SYMBOL_KEYS if k not in CLASS_SYMBOL_KEYS
+)
+INNER_CLASS_SYMBOL_KEYS: frozenset[str] = frozenset(
+    {"pauseAdEventClass", "composeSpacedByClass", *QOL_INNER_SYMBOL_KEYS}
+)
+DISTINCT_SIBLING_CLASS_GROUPS: tuple[tuple[str, ...], ...] = (
+    (
+        "vodAdBlockerClass",
+        "vodAdSegmentClass",
+        "vodAdPlaygraphClass",
+        "adBreakCallbackClass",
+        "adPlaygraphBrokerClass",
+    ),
+    ("bottomTabGamesClass", "bottomTabClipsClass", "bottomTabUpNextClass"),
+    QOL_TOP_LEVEL_SYMBOL_KEYS,
+    (
+        "pauseAdEventClass",
+        "playerBrightnessChangedEventClass",
+        "playerStartedEventClass",
+    ),
+    (
+        "playerSvodExperienceClass",
+        "playerInterrupterExperienceClass",
+        "playerNextEpisodeSeamlessClass",
+    ),
+    (
+        "playerSkipCreditsClickEventClass",
+        "playerContinueWatchingClickEventClass",
+        "playerNextEpisodeClickEventClass",
+        "playerWatchCreditsClickEventClass",
+    ),
 )
 
 VALID_COLOR_ROLES: frozenset[str] = frozenset(
@@ -244,9 +286,22 @@ JADX_RENAMED_TOP_RE = re.compile(
     r"/\*\s*JADX INFO:\s*renamed from:\s*([A-Za-z0-9_.$]+)"
 )
 TOP_CLASS_DECL_RE = re.compile(
-    r"^(?:public\s+)?(?:abstract\s+)?(?:final\s+)?(?:/\*\s*[^*]*\*/\s*)*"
-    r"(?:class|interface|enum)\s+([A-Za-z0-9_$]+)\b",
+    r"^(?:(?:public|abstract|final|static|sealed|non-sealed|strictfp)[ \t]+|/\*[ \t]*[^*\n]*\*/[ \t]+)*"
+    r"(?:class|interface|enum)[ \t]+([A-Za-z0-9_$]+)\b",
     re.MULTILINE,
+)
+OBFUSCATED_PKG_PREFIX_RE = re.compile(r"^p\d{3,}([A-Za-z])(?:\.|$)")
+JADX_SYNTHETIC_CLASS_SEG_RE = re.compile(
+    r"(?:^|[.$])(?:C|AbstractC|InterfaceC|ActivityC|EnumC|RunnableC|"
+    r"ViewOnClickListenerC|DialogInterfaceOnClickListenerC|FragmentC|ServiceC)\d+[A-Za-z]"
+)
+JAVA_IDENT_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
+RUNTIME_CLASS_RE = re.compile(
+    r"^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+(?:\$[A-Za-z0-9_$]+)*$"
+)
+_TYPE_HEADER_RE = re.compile(
+    r"^(?:(?:public|protected|private|static|final|abstract|strictfp|sealed|non-sealed)\s+)*"
+    r"(class|interface|enum)\s+([A-Za-z0-9_$]+)\b"
 )
 
 
@@ -355,19 +410,24 @@ def _parse_manifest_version(resources_dir: Path) -> tuple[str, int, str]:
     return version_name, version_code, raw_version_name
 
 
+def _normalize_runtime_class_name(name: str) -> str:
+    """Normalize JADX obfuscated package prefixes such as p000o.Foo -> o.Foo."""
+    return re.sub(r"^p\d{3,}([A-Za-z])\.", r"\1.", name.strip())
+
+
 def _extract_runtime_class_name(text: str, java_simple_name: str) -> str:
-    """Extract the runtime DEX class name from a JADX-decompiled package p000o file."""
+    """Extract the runtime DEX class name from a JADX-decompiled package p000o/o file."""
     pkg_match = re.search(r"^\s*package\s+([A-Za-z0-9_.]+);", text, re.MULTILINE)
     pkg = pkg_match.group(1) if pkg_match else "p000o"
     header = text[:1500]
     class_pos = len(header)
     decl_match = TOP_CLASS_DECL_RE.search(text)
     if decl_match:
-        class_pos = decl_match.start()
+        class_pos = decl_match.start(1)
     preamble = text[:class_pos]
-    renamed = JADX_RENAMED_TOP_RE.findall(preamble)
+    renamed = [r for r in JADX_RENAMED_TOP_RE.findall(preamble) if "$" not in r]
     if renamed:
-        return renamed[-1]
+        return _normalize_runtime_class_name(renamed[-1])
     simple = decl_match.group(1) if decl_match else java_simple_name
     normalized_pkg = re.sub(r"^p\d{3,}([A-Za-z])$", r"\1", pkg)
     return f"{normalized_pkg}.{simple}"
@@ -417,33 +477,364 @@ def _find_obfuscated_package_dir(sources_dir: Path) -> Path:
     )
 
 
+def _strip_comments_and_annotations(raw: str) -> str:
+    """Strip Java comments and @Annotation(...) clauses from a type declaration header."""
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        nxt = raw[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            nl = raw.find("\n", i + 2)
+            i = n if nl < 0 else nl + 1
+            out.append(" ")
+            continue
+        if ch == "/" and nxt == "*":
+            end = raw.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            out.append(" ")
+            continue
+        if ch == "@" and i + 1 < n and (raw[i + 1].isalpha() or raw[i + 1] in ("_", "$")):
+            # Do not strip @interface keyword
+            if raw[i : i + 10] == "@interface" and (
+                i + 10 == n or not (raw[i + 10].isalnum() or raw[i + 10] in ("_", "$"))
+            ):
+                out.append(ch)
+                i += 1
+                continue
+            j = i + 1
+            while j < n and (raw[j].isalnum() or raw[j] in ("_", "$", ".")):
+                j += 1
+            k = j
+            while k < n and raw[k].isspace():
+                k += 1
+            if k < n and raw[k] == "(":
+                bal = _extract_balanced_delims(raw, k, "(", ")")
+                i = bal[1] + 1 if bal is not None else k + 1
+            else:
+                i = j
+            out.append(" ")
+            continue
+        out.append(ch)
+        i += 1
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
+def _parse_class_spans(text: str, outer_runtime: str) -> list[dict[str, Any]]:
+    """Parse top-level and nested class/interface/enum spans with brace-aware depth tracking.
+
+    Correctly handles closed sibling inner classes, arbitrary nesting depth (e.g.
+    o.ozj$g$e, o.ovx$h$b$b), multi-comment JADX preambles, @Metadata annotations,
+    and abstract/interface/enum inner types.
+    """
+    spans: list[dict[str, Any]] = []
+    stack: list[dict[str, Any]] = []
+    stmt_start = 0
+    paren_depth = 0
+    in_str = False
+    in_chr = False
+    in_line_comment = False
+    in_block_comment = False
+    escape = False
+    i = 0
+    n = len(text)
+
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_str:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if in_chr:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == "'":
+                in_chr = False
+            i += 1
+            continue
+
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch == "'":
+            in_chr = True
+            i += 1
+            continue
+
+        if ch == "(":
+            paren_depth += 1
+            i += 1
+            continue
+        if ch == ")":
+            paren_depth = max(0, paren_depth - 1)
+            i += 1
+            continue
+
+        if paren_depth > 0:
+            i += 1
+            continue
+
+        if ch == ";":
+            if not stack or stack[-1]["kind"] == "class":
+                stmt_start = i + 1
+            i += 1
+            continue
+
+        if ch == "{":
+            can_be_class = (not stack) or (stack[-1]["kind"] == "class")
+            if can_be_class:
+                raw_header = text[stmt_start:i]
+                cleaned_header = _strip_comments_and_annotations(raw_header)
+                tm = _TYPE_HEADER_RE.match(cleaned_header)
+            else:
+                raw_header = ""
+                tm = None
+
+            if tm is not None:
+                simple = tm.group(2)
+                if not stack:
+                    runtime = outer_runtime
+                    parent_runtime = None
+                    depth = 0
+                else:
+                    parent_runtime = stack[-1]["runtime"]
+                    depth = stack[-1]["depth"] + 1
+                    renamed_hits = JADX_RENAMED_TOP_RE.findall(raw_header)
+                    runtime = f"{parent_runtime}${simple}"
+                    if renamed_hits:
+                        cand_ren = _normalize_runtime_class_name(renamed_hits[-1])
+                        if "$" in cand_ren:
+                            runtime = cand_ren
+                        elif "." not in cand_ren:
+                            runtime = f"{parent_runtime}${cand_ren}"
+                frame: dict[str, Any] = {
+                    "kind": "class",
+                    "runtime": runtime,
+                    "simple": simple,
+                    "parent_runtime": parent_runtime,
+                    "depth": depth,
+                    "header_start": stmt_start,
+                    "body_start": i,
+                    "body_end": n - 1,
+                }
+                stack.append(frame)
+            else:
+                stack.append({"kind": "other", "body_start": i})
+            stmt_start = i + 1
+            i += 1
+            continue
+
+        if ch == "}":
+            if stack:
+                frame = stack.pop()
+                if frame["kind"] == "class":
+                    frame["body_end"] = i
+                    spans.append(frame)
+            if not stack or stack[-1]["kind"] == "class":
+                stmt_start = i + 1
+            i += 1
+            continue
+
+        i += 1
+
+    while stack:
+        frame = stack.pop()
+        if frame["kind"] == "class":
+            frame["body_end"] = n - 1
+            spans.append(frame)
+
+    return spans
+
+
+def _class_own_body(
+    text: str, span: dict[str, Any], all_spans: list[dict[str, Any]]
+) -> str:
+    """Return a class's body slice with direct nested inner-class bodies stripped out."""
+    b_start = span["body_start"]
+    b_end = span["body_end"]
+    child_depth = span["depth"] + 1
+    children = sorted(
+        (
+            ch
+            for ch in all_spans
+            if ch["depth"] == child_depth
+            and ch["header_start"] >= b_start
+            and ch["body_end"] <= b_end
+        ),
+        key=lambda ch: ch["header_start"],
+    )
+    if not children:
+        return text[b_start : b_end + 1]
+    parts: list[str] = []
+    cursor = b_start
+    for ch in children:
+        if ch["header_start"] > cursor:
+            parts.append(text[cursor : ch["header_start"]])
+        parts.append(" ")
+        cursor = max(cursor, ch["body_end"] + 1)
+    if cursor <= b_end:
+        parts.append(text[cursor : b_end + 1])
+    return "".join(parts)
+
+
+def _find_enclosing_class_info(
+    text: str,
+    outer_runtime: str,
+    pos: int,
+    spans: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Return the innermost enclosing class span dict covering offset pos."""
+    if pos < 0 or pos >= len(text):
+        return None
+    if spans is None:
+        spans = _parse_class_spans(text, outer_runtime)
+    containing = [sp for sp in spans if sp["body_start"] <= pos <= sp["body_end"]]
+    if not containing:
+        return None
+    return max(containing, key=lambda sp: sp["depth"])
+
+
 def _extract_inner_runtime_name(
     text: str, outer_runtime: str, marker_substring: str
 ) -> str | None:
-    """Find the inner class containing marker_substring and return its runtime name."""
+    """Find the innermost inner class containing marker_substring and return its runtime name."""
     idx = text.find(marker_substring)
     if idx < 0:
         return None
-    prefix = text[:idx]
-    decls = list(
-        re.finditer(
-            r"(?:/\*\s*JADX INFO:\s*renamed from:\s*([A-Za-z0-9_.$]+)[^*]*\*/\s*)?"
-            r"(?:@Metadata[^\n]*\n\s*)?"
-            r"public\s+(?:static\s+)?(?:final\s+)?class\s+([A-Za-z0-9_$]+)\b",
-            prefix,
-        )
-    )
-    if not decls:
-        return None
-    # Pick the innermost (last) class declaration before the marker, skipping outer class.
-    outer_simple = outer_runtime.rsplit(".", 1)[-1]
-    for match in reversed(decls):
-        renamed, simple = match.group(1), match.group(2)
-        if renamed and "$" in renamed:
-            return renamed
-        if simple != outer_simple and not simple.endswith(outer_simple):
-            return f"{outer_runtime}${simple}"
+    spans = _parse_class_spans(text, outer_runtime)
+    info = _find_enclosing_class_info(text, outer_runtime, idx, spans=spans)
+    if info is not None and info["depth"] >= 1 and info["runtime"] != outer_runtime:
+        return info["runtime"]
     return None
+
+
+def _extract_class_constructors(own_body: str, simple_name: str) -> list[list[str]]:
+    """Return parameter-type lists for constructors of simple_name (preferring non-synthetic)."""
+    non_synth: list[list[str]] = []
+    all_ctors: list[list[str]] = []
+    pat = re.compile(
+        rf"(?:^|[\n;{{])\s*(?:(?:public|protected|private)\s+)?(?:/\*\s*[^*]*\*/\s*)*{re.escape(simple_name)}\s*\("
+    )
+    for m in pat.finditer(own_body):
+        bal = _extract_balanced_delims(own_body, m.end() - 1, "(", ")")
+        if bal is None:
+            continue
+        raw_params = [p.strip() for p in _split_top_level_args(bal[0]) if p.strip()]
+        ptypes: list[str] = []
+        for rp in raw_params:
+            cleaned = re.sub(r"@\w+(?:\([^)]*\))?\s*", "", rp)
+            cleaned = re.sub(r"\bfinal\s+", "", cleaned).strip()
+            parts = cleaned.rsplit(None, 1)
+            if len(parts) == 2:
+                base_type = re.sub(r"<.*>", "", parts[0]).strip()
+                ptypes.append(base_type)
+        all_ctors.append(ptypes)
+        is_default_marker = bool(ptypes) and ptypes[-1].endswith("DefaultConstructorMarker")
+        is_synth = "synthetic" in m.group(0)
+        if not is_default_marker and not is_synth:
+            non_synth.append(ptypes)
+    return non_synth if non_synth else all_ctors
+
+
+_JAVA_STMT_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "return",
+        "throw",
+        "new",
+        "case",
+        "package",
+        "import",
+        "else",
+        "do",
+        "try",
+        "catch",
+        "finally",
+        "if",
+        "for",
+        "while",
+        "switch",
+        "super",
+        "this",
+        "assert",
+    }
+)
+
+
+def _extract_declared_field_types(own_body: str) -> list[str]:
+    """Extract declared field types from a class's own body."""
+    types: list[str] = []
+    for m in re.finditer(
+        r"^\s*(?:(?:public|private|protected|static|final|volatile|transient)\s+|/\*\s*[^*]*\*/\s*)*"
+        r"([A-Za-z0-9_$.<>]+)\s+[A-Za-z0-9_$]+\s*(?:=|;)",
+        own_body,
+        re.MULTILINE,
+    ):
+        raw_t = re.sub(r"<.*>", "", m.group(1)).strip()
+        if not raw_t or raw_t in _JAVA_STMT_KEYWORDS:
+            continue
+        types.append(raw_t)
+    return types
+
+
+def _class_references_type(
+    own_body: str,
+    simple_name: str,
+    target_java_stem: str,
+    target_runtime: str,
+) -> bool:
+    """Return True if a class's own fields or constructors reference target class."""
+    target_tokens = {
+        target_java_stem,
+        target_runtime,
+        target_runtime.rsplit(".", 1)[-1],
+    }
+    target_tokens.discard("")
+
+    def _matches_type(type_expr: str) -> bool:
+        cleaned = type_expr.replace("[]", "").strip()
+        if cleaned in target_tokens:
+            return True
+        tail = cleaned.rsplit(".", 1)[-1]
+        return tail in target_tokens
+
+    for ftype in _extract_declared_field_types(own_body):
+        if _matches_type(ftype):
+            return True
+    for ptypes in _extract_class_constructors(own_body, simple_name):
+        for pt in ptypes:
+            if _matches_type(pt):
+                return True
+    return False
 
 
 def _split_top_level_args(arg_list: str) -> list[str]:
@@ -501,7 +892,9 @@ def _resolve_runtime_field_name(class_text: str, java_field: str) -> str:
     """Resolve a JADX-decompiled field name back to its runtime DEX field name if renamed."""
     m = re.search(
         rf"/\*\s*JADX INFO:\s*renamed from:\s*([A-Za-z0-9_$]+)\b[^*]*\*/\s*"
-        rf"(?:public|private|protected)\s+(?:static\s+)?(?:final\s+)?[A-Za-z0-9_$.<>]+\s+{re.escape(java_field)}\b",
+        rf"(?:/\*[^*]*\*/\s*)*"
+        rf"(?:(?:public|private|protected)\s+)?(?:static\s+)?(?:final\s+)?"
+        rf"(?:/\*\s*synthetic\s*\*/\s*)?[A-Za-z0-9_$.<>]+\s+{re.escape(java_field)}\b",
         class_text,
     )
     return m.group(1) if m else java_field
@@ -1322,6 +1715,21 @@ def _scan_obfuscated_sources(p000o_dir: Path) -> tuple[dict[str, Path], dict[str
         "bottomTabNameSubclasses": [],
         "contentBarBuilderClass": [],
         "playerFeatureFlagsClass": [],
+        # Group 8: Player QoL Compose state & event classes
+        "qolPlayerUiState": [],
+        "qolPlayerTopBarState": [],
+        "qolPlayerThumbsInput": [],
+        "qolPlayerContentAdvisoryState": [],
+        "qolPlayerBrightnessSliderState": [],
+        "qolPlayerBrightnessChangedEvent": [],
+        "qolPlayerStartedEvent": [],
+        "qolPlayerSvodExperience": [],
+        "qolPlayerInterrupterExperience": [],
+        "qolPlayerNextEpisodeSeamless": [],
+        "qolPlayerSkipCreditsClickEvent": [],
+        "qolPlayerContinueWatchingClickEvent": [],
+        "qolPlayerNextEpisodeClickEvent": [],
+        "qolPlayerWatchCreditsClickEvent": [],
     }
 
     with os.scandir(p000o_dir) as it:
@@ -1584,6 +1992,36 @@ def _scan_obfuscated_sources(p000o_dir: Path) -> tuple[dict[str, Path], dict[str
             ):
                 buckets["playerFeatureFlagsClass"].append(path)
 
+            # Group 8: Player QoL Compose state & event classes (Netflix 9.94.0+)
+            if b"PlayerUiState(topBarState=" in raw and b", eventSink=" in raw:
+                buckets["qolPlayerUiState"].append(path)
+            if b"PlayerTopBarState(isVisible=" in raw and b", thumbsButtonsInput=" in raw:
+                buckets["qolPlayerTopBarState"].append(path)
+            if b"ThumbsButtonsInput(topLevelVideoId=" in raw:
+                buckets["qolPlayerThumbsInput"].append(path)
+            if b"ContentAdvisoryState(videoId=" in raw and b", isAdvisoryDisabled=" in raw:
+                buckets["qolPlayerContentAdvisoryState"].append(path)
+            if b"PlayerBrightnessSliderState(value=" in raw:
+                buckets["qolPlayerBrightnessSliderState"].append(path)
+            if b"PlayerBrightnessChangedEvent(newBrightnessValue=" in raw:
+                buckets["qolPlayerBrightnessChangedEvent"].append(path)
+            if b"PlayerStarted(playbackItem=" in raw and b", brightnessValue=" in raw:
+                buckets["qolPlayerStartedEvent"].append(path)
+            if b"Svod(skipCreditsType=" in raw and b", isSkipCreditsVisible=" in raw:
+                buckets["qolPlayerSvodExperience"].append(path)
+            if b"Interrupter(isPlayFromBeginningButtonVisible=" in raw:
+                buckets["qolPlayerInterrupterExperience"].append(path)
+            if b"NextEpisodeSeamless(backgroundImageUrl=" in raw and b", thumbsButtonsInput=" in raw:
+                buckets["qolPlayerNextEpisodeSeamless"].append(path)
+            if b"OnSkipCreditsButtonClick(skipCreditsType=" in raw:
+                buckets["qolPlayerSkipCreditsClickEvent"].append(path)
+            if b'"OnContinueWatchingClick"' in raw:
+                buckets["qolPlayerContinueWatchingClickEvent"].append(path)
+            if b'"OnNextEpisodeButtonClick"' in raw:
+                buckets["qolPlayerNextEpisodeClickEvent"].append(path)
+            if b'"OnWatchCreditsButtonClick"' in raw:
+                buckets["qolPlayerWatchCreditsClickEvent"].append(path)
+
     return java_name_to_path, buckets
 
 
@@ -1634,6 +2072,8 @@ def discover_mapping_with_report(
     symbols: dict[str, str] = {}
     anchors: dict[str, str] = {}
     errors: list[str] = []
+    resolved_paths: dict[str, Path] = {}
+    cross_checks: list[str] = []
 
     def require_unique_file(key: str, paths: list[Path], anchor_desc: str) -> tuple[Path | None, str | None]:
         if len(paths) == 1:
@@ -1641,6 +2081,7 @@ def discover_mapping_with_report(
             runtime = _extract_runtime_class_name(read_text(p), p.stem)
             symbols[key] = runtime
             anchors[key] = f"{anchor_desc} ({p.name})"
+            resolved_paths[key] = p
             return p, runtime
         if len(paths) == 0:
             errors.append(f"{key}: 0 candidates matched anchor [{anchor_desc}]")
@@ -1886,6 +2327,7 @@ def discover_mapping_with_report(
         )
         if pe_inner:
             symbols["pauseAdEventClass"] = pe_inner
+            resolved_paths["pauseAdEventClass"] = pe_path
             anchors["pauseAdEventClass"] = (
                 f'Inner class containing "PlayerPaused(pauseAdsPlayerData=" ({pe_path.name})'
             )
@@ -2244,19 +2686,25 @@ def discover_mapping_with_report(
     if ts_path is not None:
         ts_txt = read_text(ts_path)
         ts_java = ts_path.stem
-        span_matches = re.findall(
-            r'", alpha="\);\s*[A-Za-z0-9_$]+\s+\w+\s*=\s*this\.([A-Za-z0-9_$]+)\s*;',
-            ts_txt,
-        )
+        span_matches = [
+            _resolve_runtime_field_name(ts_txt, f)
+            for f in re.findall(
+                r'", alpha="\);\s*[A-Za-z0-9_$]+\s+\w+\s*=\s*this\.([A-Za-z0-9_$]+)\s*;',
+                ts_txt,
+            )
+        ]
         set_member(
             "composeTextStyleSpanField",
             span_matches,
             f'SpanStyle field read after ", alpha=" in {ts_path.name}.toString()',
         )
-        para_matches = re.findall(
-            r'", textAlign="\);\s*[A-Za-z0-9_$]+\s+\w+\s*=\s*this\.([A-Za-z0-9_$]+)\s*;',
-            ts_txt,
-        )
+        para_matches = [
+            _resolve_runtime_field_name(ts_txt, f)
+            for f in re.findall(
+                r'", textAlign="\);\s*[A-Za-z0-9_$]+\s+\w+\s*=\s*this\.([A-Za-z0-9_$]+)\s*;',
+                ts_txt,
+            )
+        ]
         set_member(
             "composeTextStyleParaField",
             para_matches,
@@ -2279,7 +2727,10 @@ def discover_mapping_with_report(
         fw_txt = read_text(fw_path)
         set_member(
             "composeFontWeightValueField",
-            re.findall(r"public\s+final\s+int\s+([A-Za-z0-9_$]+)\s*;", fw_txt),
+            [
+                _resolve_runtime_field_name(fw_txt, f)
+                for f in re.findall(r"public\s+final\s+int\s+([A-Za-z0-9_$]+)\s*;", fw_txt)
+            ],
             f"public final int weight field in {fw_path.name}",
         )
 
@@ -2346,7 +2797,10 @@ def discover_mapping_with_report(
         )
         set_member(
             "composeCornerDpField",
-            re.findall(r"public\s+final\s+float\s+([A-Za-z0-9_$]+)\s*;", c_txt),
+            [
+                _resolve_runtime_field_name(c_txt, f)
+                for f in re.findall(r"public\s+final\s+float\s+([A-Za-z0-9_$]+)\s*;", c_txt)
+            ],
             f"public final float dp field in {corner_path.name}",
         )
 
@@ -2408,6 +2862,7 @@ def discover_mapping_with_report(
         )
         if arr_inner:
             symbols["composeSpacedByClass"] = arr_inner
+            resolved_paths["composeSpacedByClass"] = arr_path
             anchors["composeSpacedByClass"] = (
                 f'Inner class containing "Arrangement#spacedAligned(" ({arr_path.name})'
             )
@@ -2494,26 +2949,35 @@ def discover_mapping_with_report(
         op_txt = read_text(outline_prov_path)
         set_member(
             "viewOutlineRadiusField",
-            re.findall(
-                r"private\s+(?:/\*\s*synthetic\s*\*/\s+)?int\s+([A-Za-z0-9_$]+)\s*;",
-                op_txt,
-            ),
+            [
+                _resolve_runtime_field_name(op_txt, f)
+                for f in re.findall(
+                    r"private\s+(?:/\*\s*synthetic\s*\*/\s+)?int\s+([A-Za-z0-9_$]+)\s*;",
+                    op_txt,
+                )
+            ],
             f"int radius field in {outline_prov_path.name}",
         )
         set_member(
             "viewOutlineTopOnlyField",
-            re.findall(
-                r"private\s+(?:/\*\s*synthetic\s*\*/\s+)?boolean\s+([A-Za-z0-9_$]+)\s*;",
-                op_txt,
-            ),
+            [
+                _resolve_runtime_field_name(op_txt, f)
+                for f in re.findall(
+                    r"private\s+(?:/\*\s*synthetic\s*\*/\s+)?boolean\s+([A-Za-z0-9_$]+)\s*;",
+                    op_txt,
+                )
+            ],
             f"boolean clipBottom/topOnly field in {outline_prov_path.name}",
         )
         set_member(
             "viewOutlineBottomOnlyField",
-            re.findall(
-                r"private\s+Rect\s+([A-Za-z0-9_$]+)\s*=\s*new\s+Rect\s*\(\s*\)\s*;",
-                op_txt,
-            ),
+            [
+                _resolve_runtime_field_name(op_txt, f)
+                for f in re.findall(
+                    r"private\s+Rect\s+([A-Za-z0-9_$]+)\s*=\s*new\s+Rect\s*\(\s*\)\s*;",
+                    op_txt,
+                )
+            ],
             f"Rect outline bounds field in {outline_prov_path.name}",
         )
 
@@ -3470,26 +3934,48 @@ def discover_mapping_with_report(
         if "isMomentsForAdsPlanEnabled" in ts_label_map:
             ts_ads_moments.append(ts_label_map["isMomentsForAdsPlanEnabled"])
 
-        moments_agreed = (
-            ([f for f in ctor_moments if f in ts_moments] or ts_moments)
-            if (ctor_moments and ts_moments)
-            else (ctor_moments or ts_moments)
-        )
-        ads_moments_agreed = (
-            ([f for f in ctor_ads_moments if f in ts_ads_moments] or ts_ads_moments)
-            if (ctor_ads_moments and ts_ads_moments)
-            else (ctor_ads_moments or ts_ads_moments)
-        )
-        set_member(
-            "playerFeatureFlagsMomentsField",
-            moments_agreed,
-            f"momentsEnabled boolean field in {pff_path.name} (builder->ctor + toString cross-check)",
-        )
-        set_member(
-            "playerFeatureFlagsAdsMomentsField",
-            ads_moments_agreed,
-            f"isMomentsForAdsPlanEnabled boolean field in {pff_path.name} (builder->ctor + toString cross-check)",
-        )
+        ctor_m_unique = list(dict.fromkeys(ctor_moments))
+        ts_m_unique = list(dict.fromkeys(ts_moments))
+        if ctor_m_unique and ts_m_unique:
+            moments_overlap = [f for f in ctor_m_unique if f in ts_m_unique]
+            if not moments_overlap:
+                errors.append(
+                    f"playerFeatureFlagsMomentsField: constructor flow ({ctor_m_unique}) "
+                    f"disagrees with toString() ({ts_m_unique}) in {pff_path.name}"
+                )
+                moments_agreed: list[str] = []
+            else:
+                moments_agreed = moments_overlap
+        else:
+            moments_agreed = ctor_m_unique or ts_m_unique
+
+        ctor_a_unique = list(dict.fromkeys(ctor_ads_moments))
+        ts_a_unique = list(dict.fromkeys(ts_ads_moments))
+        if ctor_a_unique and ts_a_unique:
+            ads_overlap = [f for f in ctor_a_unique if f in ts_a_unique]
+            if not ads_overlap:
+                errors.append(
+                    f"playerFeatureFlagsAdsMomentsField: constructor flow ({ctor_a_unique}) "
+                    f"disagrees with toString() ({ts_a_unique}) in {pff_path.name}"
+                )
+                ads_moments_agreed: list[str] = []
+            else:
+                ads_moments_agreed = ads_overlap
+        else:
+            ads_moments_agreed = ctor_a_unique or ts_a_unique
+
+        if moments_agreed or not (ctor_m_unique and ts_m_unique):
+            set_member(
+                "playerFeatureFlagsMomentsField",
+                moments_agreed,
+                f"momentsEnabled boolean field in {pff_path.name} (builder->ctor + toString cross-check)",
+            )
+        if ads_moments_agreed or not (ctor_a_unique and ts_a_unique):
+            set_member(
+                "playerFeatureFlagsAdsMomentsField",
+                ads_moments_agreed,
+                f"isMomentsForAdsPlanEnabled boolean field in {pff_path.name} (builder->ctor + toString cross-check)",
+            )
     else:
         for missing_k in (
             "playerFeatureFlagsBuilderClass",
@@ -3499,36 +3985,522 @@ def discover_mapping_with_report(
         ):
             errors.append(f"{missing_k}: skipped because playerFeatureFlagsClass unresolved")
 
-    # ---- Optional Player QoL Compose state & event anchors (best-effort; never fail older builds) ----
-    qol_anchor_specs = (
-        ("playerUiStateClass", "PlayerUiState(topBarState=", ", eventSink="),
-        ("playerTopBarStateClass", "PlayerTopBarState(isVisible=", ", thumbsButtonsInput="),
-        ("playerThumbsInputClass", "ThumbsButtonsInput(topLevelVideoId=", ""),
-        ("playerContentAdvisoryStateClass", "ContentAdvisoryState(videoId=", ", isAdvisoryDisabled="),
-        ("playerBrightnessSliderStateClass", "PlayerBrightnessSliderState(value=", ""),
-        ("playerBrightnessChangedEventClass", "PlayerBrightnessChangedEvent(newBrightnessValue=", ""),
-        ("playerStartedEventClass", "PlayerStarted(playbackItem=", ", brightnessValue="),
-        ("playerSvodExperienceClass", "Svod(skipCreditsType=", ", isSkipCreditsVisible="),
-        ("playerInterrupterExperienceClass", "Interrupter(isPlayFromBeginningButtonVisible=", ""),
-        ("playerNextEpisodeSeamlessClass", "NextEpisodeSeamless(backgroundImageUrl=", ", thumbsButtonsInput="),
-        ("playerSkipCreditsClickEventClass", "OnSkipCreditsButtonClick(skipCreditsType=", ""),
-        ("playerContinueWatchingClickEventClass", '"OnContinueWatchingClick"', ""),
-        ("playerNextEpisodeClickEventClass", '"OnNextEpisodeButtonClick"', ""),
-        ("playerWatchCreditsClickEventClass", '"OnWatchCreditsButtonClick"', ""),
-    )
-    for qkey, anchor1, anchor2 in qol_anchor_specs:
-        for java_name, src_path in java_name_to_path.items():
-            try:
-                text = src_path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if anchor1 in text and (not anchor2 or anchor2 in text):
-                # Prefer exact inner/outer class matching the toString literal
-                if "$" not in java_name and f'"{anchor1}' not in text and anchor1 not in text:
+    # ---- Group 8: Player QoL Compose State & Event Classes (Netflix 9.94.0+; brace-aware & cross-validated) ----
+    spans_cache: dict[Path, tuple[str, list[dict[str, Any]]]] = {}
+
+    def _get_file_spans(path: Path) -> tuple[str, list[dict[str, Any]]]:
+        cached = spans_cache.get(path)
+        if cached is None:
+            txt = read_text(path)
+            outer_rt = _extract_runtime_class_name(txt, path.stem)
+            cached = (outer_rt, _parse_class_spans(txt, outer_rt))
+            spans_cache[path] = cached
+        return cached
+
+    def _references_type_direct_or_1hop(
+        own_body: str,
+        simple_name: str,
+        target_java_stem: str,
+        target_runtime: str,
+    ) -> bool:
+        if _class_references_type(own_body, simple_name, target_java_stem, target_runtime):
+            return True
+        for ftype in _extract_declared_field_types(own_body):
+            f_stem = ftype.rsplit(".", 1)[-1]
+            fpath = java_name_to_path.get(f_stem)
+            if fpath is not None and fpath.is_file():
+                ftxt = read_text(fpath)
+                if _class_references_type(ftxt, f_stem, target_java_stem, target_runtime):
+                    return True
+        return False
+
+    def _resolve_qol_symbol(
+        qkey: str,
+        bucket_key: str,
+        anchor1: str,
+        anchor2: str,
+        *,
+        expect_inner: bool,
+        strict_tostring: bool = False,
+        struct_pred=None,
+        narrow_preds: tuple = (),
+    ) -> tuple[Path, dict[str, Any], str, str] | None:
+        raw_files = buckets[bucket_key]
+        if not raw_files:
+            return None
+        matches: list[tuple[Path, dict[str, Any], str, str]] = []
+        for cand in raw_files:
+            txt = read_text(cand)
+            outer_rt, all_spans = _get_file_spans(cand)
+            for sp in all_spans:
+                if expect_inner and sp["depth"] < 1:
                     continue
-                symbols[qkey] = java_name
-                anchors[qkey] = f"toString anchor {anchor1!r} in {src_path.name}"
+                if not expect_inner and sp["depth"] != 0:
+                    continue
+                own_body = _class_own_body(txt, sp, all_spans)
+                ts_body = _extract_method_body(
+                    own_body,
+                    r"public\s+(?:final\s+)?String\s+toString\s*\(\s*\)\s*\{",
+                )
+                if strict_tostring:
+                    if ts_body is None or anchor1 not in ts_body:
+                        continue
+                else:
+                    if ts_body is not None:
+                        if anchor1 not in ts_body or (anchor2 and anchor2 not in ts_body):
+                            continue
+                    else:
+                        if (
+                            "toString(" not in own_body
+                            or anchor1 not in own_body
+                            or (anchor2 and anchor2 not in own_body)
+                        ):
+                            continue
+                if struct_pred is not None:
+                    ctors = _extract_class_constructors(own_body, sp["simple"])
+                    if not struct_pred(own_body, sp, ctors):
+                        continue
+                matches.append((cand, sp, own_body, outer_rt))
+
+        for npred in narrow_preds:
+            if len(matches) <= 1:
                 break
+            filtered = [m for m in matches if npred(m)]
+            if filtered:
+                matches = filtered
+
+        if len(matches) == 1:
+            cand, sp, own_body, outer_rt = matches[0]
+            symbols[qkey] = sp["runtime"]
+            resolved_paths[qkey] = cand
+            kind_label = f"inner(depth={sp['depth']})" if expect_inner else "top-level"
+            anchors[qkey] = f"toString {anchor1!r} [{kind_label}] ({cand.name})"
+            return matches[0]
+        if len(matches) == 0:
+            names = ", ".join(sorted(p.name for p in raw_files[:6]))
+            errors.append(
+                f"{qkey}: {len(raw_files)} file(s) ({names}) contained {anchor1!r} "
+                f"but 0 passed {'inner' if expect_inner else 'top-level'} toString & structural checks"
+            )
+            return None
+        cand_desc = ", ".join(sorted(f"{m[1]['runtime']}@{m[0].name}" for m in matches[:8]))
+        errors.append(
+            f"{qkey}: ambiguous ({len(matches)} candidates: {cand_desc}) for toString anchor {anchor1!r}"
+        )
+        return None
+
+    qol_resolved: dict[str, tuple[Path, dict[str, Any], str, str]] = {}
+
+    def _record_qol(qkey: str, res: tuple[Path, dict[str, Any], str, str] | None) -> None:
+        if res is not None:
+            qol_resolved[qkey] = res
+
+    # 1. ThumbsButtonsInput (referenced by PlayerTopBarState & NextEpisodeSeamless)
+    _record_qol(
+        "playerThumbsInputClass",
+        _resolve_qol_symbol(
+            "playerThumbsInputClass",
+            "qolPlayerThumbsInput",
+            "ThumbsButtonsInput(topLevelVideoId=",
+            "",
+            expect_inner=False,
+        ),
+    )
+
+    thumbs_entry = qol_resolved.get("playerThumbsInputClass")
+    thumbs_narrow = (
+        (
+            lambda m: _class_references_type(
+                m[2], m[1]["simple"], thumbs_entry[0].stem, thumbs_entry[1]["runtime"]
+            ),
+        )
+        if thumbs_entry is not None
+        else ()
+    )
+
+    # 2. PlayerTopBarState
+    _record_qol(
+        "playerTopBarStateClass",
+        _resolve_qol_symbol(
+            "playerTopBarStateClass",
+            "qolPlayerTopBarState",
+            "PlayerTopBarState(isVisible=",
+            ", thumbsButtonsInput=",
+            expect_inner=False,
+            narrow_preds=thumbs_narrow,
+        ),
+    )
+
+    # 3. ContentAdvisoryState (>=4-arg ctor with Map + boolean)
+    _record_qol(
+        "playerContentAdvisoryStateClass",
+        _resolve_qol_symbol(
+            "playerContentAdvisoryStateClass",
+            "qolPlayerContentAdvisoryState",
+            "ContentAdvisoryState(videoId=",
+            ", isAdvisoryDisabled=",
+            expect_inner=False,
+            struct_pred=lambda body, sp, ctors: any(
+                len(ptypes) >= 4
+                and "boolean" in ptypes
+                and any(pt == "Map" or pt.endswith(".Map") for pt in ptypes)
+                for ptypes in ctors
+            ),
+        ),
+    )
+
+    # 4. PlayerBrightnessSliderState (ctor starting with float)
+    _record_qol(
+        "playerBrightnessSliderStateClass",
+        _resolve_qol_symbol(
+            "playerBrightnessSliderStateClass",
+            "qolPlayerBrightnessSliderState",
+            "PlayerBrightnessSliderState(value=",
+            "",
+            expect_inner=False,
+            struct_pred=lambda body, sp, ctors: any(
+                len(ptypes) >= 1 and ptypes[0] == "float" for ptypes in ctors
+            ),
+        ),
+    )
+
+    # 5 & 6. PlayerBrightnessChangedEvent & PlayerStarted (inner subclasses of PlayerEvent / pauseAdEventClass outer)
+    pe_narrow = ((lambda m: m[0] == pe_path,),) if pe_path is not None else ()
+    _record_qol(
+        "playerBrightnessChangedEventClass",
+        _resolve_qol_symbol(
+            "playerBrightnessChangedEventClass",
+            "qolPlayerBrightnessChangedEvent",
+            "PlayerBrightnessChangedEvent(newBrightnessValue=",
+            "",
+            expect_inner=True,
+            struct_pred=lambda body, sp, ctors: any(
+                len(ptypes) == 1 and ptypes[0] == "float" for ptypes in ctors
+            ),
+            narrow_preds=pe_narrow,
+        ),
+    )
+    _record_qol(
+        "playerStartedEventClass",
+        _resolve_qol_symbol(
+            "playerStartedEventClass",
+            "qolPlayerStartedEvent",
+            "PlayerStarted(playbackItem=",
+            ", brightnessValue=",
+            expect_inner=True,
+            struct_pred=lambda body, sp, ctors: any("float" in ptypes for ptypes in ctors),
+            narrow_preds=pe_narrow,
+        ),
+    )
+
+    # 7, 8, 9. Experience inner classes (Svod, Interrupter, NextEpisodeSeamless)
+    _record_qol(
+        "playerSvodExperienceClass",
+        _resolve_qol_symbol(
+            "playerSvodExperienceClass",
+            "qolPlayerSvodExperience",
+            "Svod(skipCreditsType=",
+            ", isSkipCreditsVisible=",
+            expect_inner=True,
+        ),
+    )
+    svod_entry = qol_resolved.get("playerSvodExperienceClass")
+    exp_outer_narrow = ((lambda m: m[0] == svod_entry[0],),) if svod_entry is not None else ()
+    _record_qol(
+        "playerInterrupterExperienceClass",
+        _resolve_qol_symbol(
+            "playerInterrupterExperienceClass",
+            "qolPlayerInterrupterExperience",
+            "Interrupter(isPlayFromBeginningButtonVisible=",
+            "",
+            expect_inner=True,
+            narrow_preds=exp_outer_narrow,
+        ),
+    )
+    _record_qol(
+        "playerNextEpisodeSeamlessClass",
+        _resolve_qol_symbol(
+            "playerNextEpisodeSeamlessClass",
+            "qolPlayerNextEpisodeSeamless",
+            "NextEpisodeSeamless(backgroundImageUrl=",
+            ", thumbsButtonsInput=",
+            expect_inner=True,
+            narrow_preds=exp_outer_narrow + thumbs_narrow,
+        ),
+    )
+
+    # 10-13. Click event inner classes (OnSkipCreditsButtonClick + 3 singleton click events)
+    _record_qol(
+        "playerSkipCreditsClickEventClass",
+        _resolve_qol_symbol(
+            "playerSkipCreditsClickEventClass",
+            "qolPlayerSkipCreditsClickEvent",
+            "OnSkipCreditsButtonClick(skipCreditsType=",
+            "",
+            expect_inner=True,
+            struct_pred=lambda body, sp, ctors: any(len(ptypes) == 1 for ptypes in ctors),
+        ),
+    )
+    skip_click_entry = qol_resolved.get("playerSkipCreditsClickEventClass")
+    click_outer_narrow = (
+        ((lambda m: m[0] == skip_click_entry[0],),) if skip_click_entry is not None else ()
+    )
+    for click_key, click_bucket, click_lit in (
+        ("playerContinueWatchingClickEventClass", "qolPlayerContinueWatchingClickEvent", '"OnContinueWatchingClick"'),
+        ("playerNextEpisodeClickEventClass", "qolPlayerNextEpisodeClickEvent", '"OnNextEpisodeButtonClick"'),
+        ("playerWatchCreditsClickEventClass", "qolPlayerWatchCreditsClickEvent", '"OnWatchCreditsButtonClick"'),
+    ):
+        _record_qol(
+            click_key,
+            _resolve_qol_symbol(
+                click_key,
+                click_bucket,
+                click_lit,
+                "",
+                expect_inner=True,
+                strict_tostring=True,
+                narrow_preds=click_outer_narrow,
+            ),
+        )
+
+    # 14. PlayerUiState (>=10-arg ctor, references PlayerTopBarState)
+    top_bar_entry = qol_resolved.get("playerTopBarStateClass")
+    ui_narrow = (
+        (
+            lambda m: _class_references_type(
+                m[2], m[1]["simple"], top_bar_entry[0].stem, top_bar_entry[1]["runtime"]
+            ),
+        )
+        if top_bar_entry is not None
+        else ()
+    )
+    _record_qol(
+        "playerUiStateClass",
+        _resolve_qol_symbol(
+            "playerUiStateClass",
+            "qolPlayerUiState",
+            "PlayerUiState(topBarState=",
+            ", eventSink=",
+            expect_inner=False,
+            struct_pred=lambda body, sp, ctors: any(len(ptypes) >= 10 for ptypes in ctors),
+            narrow_preds=ui_narrow,
+        ),
+    )
+
+    # ---- Structural Cross-Validation across QoL symbols ----
+    if "playerTopBarStateClass" in qol_resolved:
+        tb_path, tb_sp, tb_body, _ = qol_resolved["playerTopBarStateClass"]
+        if "playerThumbsInputClass" not in qol_resolved:
+            errors.append(
+                f"cross-check[playerTopBarStateClass->playerThumbsInputClass]: "
+                f"playerTopBarStateClass ({tb_sp['runtime']}) resolved without playerThumbsInputClass"
+            )
+        else:
+            th_path, th_sp, _, _ = qol_resolved["playerThumbsInputClass"]
+            if _class_references_type(tb_body, tb_sp["simple"], th_path.stem, th_sp["runtime"]):
+                cross_checks.append(
+                    f"OK playerTopBarStateClass ({tb_sp['runtime']}) references playerThumbsInputClass ({th_sp['runtime']})"
+                )
+            else:
+                errors.append(
+                    f"cross-check[playerTopBarStateClass->playerThumbsInputClass]: "
+                    f"{tb_sp['runtime']} ({tb_path.name}) does not declare a field or constructor param "
+                    f"of type {th_sp['runtime']} ({th_path.stem})"
+                )
+
+    if "playerNextEpisodeSeamlessClass" in qol_resolved:
+        ns_path, ns_sp, ns_body, _ = qol_resolved["playerNextEpisodeSeamlessClass"]
+        if "playerThumbsInputClass" not in qol_resolved:
+            errors.append(
+                f"cross-check[playerNextEpisodeSeamlessClass->playerThumbsInputClass]: "
+                f"playerNextEpisodeSeamlessClass ({ns_sp['runtime']}) resolved without playerThumbsInputClass"
+            )
+        else:
+            th_path, th_sp, _, _ = qol_resolved["playerThumbsInputClass"]
+            if _class_references_type(ns_body, ns_sp["simple"], th_path.stem, th_sp["runtime"]):
+                cross_checks.append(
+                    f"OK playerNextEpisodeSeamlessClass ({ns_sp['runtime']}) references playerThumbsInputClass ({th_sp['runtime']})"
+                )
+            else:
+                errors.append(
+                    f"cross-check[playerNextEpisodeSeamlessClass->playerThumbsInputClass]: "
+                    f"{ns_sp['runtime']} ({ns_path.name}) does not declare a field or constructor param "
+                    f"of type {th_sp['runtime']} ({th_path.stem})"
+                )
+
+    if "playerUiStateClass" in qol_resolved:
+        ui_path, ui_sp, ui_body, _ = qol_resolved["playerUiStateClass"]
+        if "playerTopBarStateClass" in qol_resolved:
+            tb_path, tb_sp, _, _ = qol_resolved["playerTopBarStateClass"]
+            if _class_references_type(ui_body, ui_sp["simple"], tb_path.stem, tb_sp["runtime"]):
+                cross_checks.append(
+                    f"OK playerUiStateClass ({ui_sp['runtime']}) references playerTopBarStateClass ({tb_sp['runtime']})"
+                )
+            else:
+                errors.append(
+                    f"cross-check[playerUiStateClass->playerTopBarStateClass]: "
+                    f"{ui_sp['runtime']} ({ui_path.name}) does not reference {tb_sp['runtime']} ({tb_path.stem})"
+                )
+
+        if "playerContentAdvisoryStateClass" in qol_resolved:
+            adv_path, adv_sp, adv_body, _ = qol_resolved["playerContentAdvisoryStateClass"]
+            adv_model_types = [
+                ft
+                for ft in _extract_declared_field_types(adv_body)
+                if ft not in _JAVA_PRIMITIVES
+                and ft != "String"
+                and not ft.endswith(".String")
+                and ft != "Map"
+                and not ft.endswith(".Map")
+            ]
+            adv_linked = _references_type_direct_or_1hop(
+                ui_body, ui_sp["simple"], adv_path.stem, adv_sp["runtime"]
+            ) or any(
+                _class_references_type(ui_body, ui_sp["simple"], mt.rsplit(".", 1)[-1], mt)
+                for mt in adv_model_types
+            )
+            if adv_linked:
+                cross_checks.append(
+                    f"OK playerUiStateClass ({ui_sp['runtime']}) links to playerContentAdvisoryStateClass ({adv_sp['runtime']})"
+                )
+            else:
+                errors.append(
+                    f"cross-check[playerUiStateClass->playerContentAdvisoryStateClass]: "
+                    f"{ui_sp['runtime']} ({ui_path.name}) does not reference {adv_sp['runtime']} "
+                    f"or its advisory model types {adv_model_types}"
+                )
+
+        if "playerBrightnessSliderStateClass" in qol_resolved:
+            bs_path, bs_sp, _, _ = qol_resolved["playerBrightnessSliderStateClass"]
+            if _references_type_direct_or_1hop(
+                ui_body, ui_sp["simple"], bs_path.stem, bs_sp["runtime"]
+            ):
+                cross_checks.append(
+                    f"OK playerUiStateClass ({ui_sp['runtime']}) links to playerBrightnessSliderStateClass ({bs_sp['runtime']})"
+                )
+            else:
+                errors.append(
+                    f"cross-check[playerUiStateClass->playerBrightnessSliderStateClass]: "
+                    f"{ui_sp['runtime']} ({ui_path.name}) does not reference {bs_sp['runtime']} ({bs_path.stem}) directly or via 1-hop state field"
+                )
+
+        exp_present = [
+            qol_resolved[k]
+            for k in (
+                "playerSvodExperienceClass",
+                "playerInterrupterExperienceClass",
+                "playerNextEpisodeSeamlessClass",
+            )
+            if k in qol_resolved
+        ]
+        if exp_present:
+            exp_path, _, _, exp_outer_rt = exp_present[0]
+            if _class_references_type(ui_body, ui_sp["simple"], exp_path.stem, exp_outer_rt):
+                cross_checks.append(
+                    f"OK playerUiStateClass ({ui_sp['runtime']}) references PlayerExperience outer ({exp_outer_rt})"
+                )
+            else:
+                errors.append(
+                    f"cross-check[playerUiStateClass->PlayerExperience]: "
+                    f"{ui_sp['runtime']} ({ui_path.name}) does not reference experience outer {exp_outer_rt} ({exp_path.stem})"
+                )
+
+        # Completeness: when PlayerUiState is present (Netflix 9.94+), missing sibling QoL symbols fail loudly.
+        already_errored_keys = {e.split(":", 1)[0].strip() for e in errors}
+        for qkey in QOL_SYMBOL_KEYS:
+            if qkey not in symbols and qkey not in already_errored_keys:
+                errors.append(
+                    f"{qkey}: unresolved while playerUiStateClass ({symbols['playerUiStateClass']}) is present"
+                )
+
+    # Shared outer-class invariants for inner QoL event/experience groups
+    def _check_shared_outer(group_label: str, keys: tuple[str, ...]) -> None:
+        present = [(k, symbols[k]) for k in keys if k in symbols and "$" in symbols[k]]
+        if len(present) < 2:
+            return
+        outers = {val.split("$", 1)[0] for _, val in present}
+        if len(outers) == 1:
+            cross_checks.append(
+                f"OK {group_label} share outer class {next(iter(outers))} ({len(present)} classes)"
+            )
+        else:
+            details = ", ".join(f"{k}={v}" for k, v in present)
+            errors.append(
+                f"cross-check[{group_label}]: expected shared outer class, got multiple ({details})"
+            )
+
+    _check_shared_outer(
+        "PlayerEvent",
+        ("pauseAdEventClass", "playerBrightnessChangedEventClass", "playerStartedEventClass"),
+    )
+    _check_shared_outer(
+        "PlayerExperience",
+        (
+            "playerSvodExperienceClass",
+            "playerInterrupterExperienceClass",
+            "playerNextEpisodeSeamlessClass",
+        ),
+    )
+    _check_shared_outer(
+        "PlayerClickEvents",
+        (
+            "playerSkipCreditsClickEventClass",
+            "playerContinueWatchingClickEventClass",
+            "playerNextEpisodeClickEventClass",
+            "playerWatchCreditsClickEventClass",
+        ),
+    )
+
+    # ---- Structural Member-Existence Cross-Validation (every discovered method/field exists on its class) ----
+    member_to_class_specs: tuple[tuple[str, str, str], ...] = (
+        ("vodAdBlockerClass", "vodAdBlockerMethod", "method"),
+        ("hawkinsColorClass", "hawkinsColorMethod", "method"),
+        ("hawkinsColorMapClass", "hawkinsColorMapMethod", "method"),
+        ("hawkinsViewColorClass", "hawkinsViewColorMethodSingle", "method"),
+        ("hawkinsViewColorClass", "hawkinsViewColorMethodMulti", "method"),
+        ("hawkinsDimenClass", "hawkinsDimenComposeMethod", "method"),
+        ("hawkinsDimenClass", "hawkinsDimenViewMethod", "method"),
+        ("hawkinsTypographyClass", "hawkinsTypographyMethod", "method"),
+        ("hawkinsViewTypographyClass", "hawkinsViewTypographyMethod", "method"),
+        ("composeTextStyleClass", "composeTextStyleSpanField", "field"),
+        ("composeTextStyleClass", "composeTextStyleParaField", "field"),
+        ("composeTextStyleClass", "composeTextStyleCopyMethod", "method"),
+        ("composeFontWeightClass", "composeFontWeightValueField", "field"),
+        ("composeSnapshotFactoryClass", "composeSnapshotFactoryMethod", "method"),
+        ("composeSnapshotStateClass", "composeSnapshotStateMethod", "method"),
+        ("composeCornerClass", "composeCornerMethod", "method"),
+        ("composeCornerClass", "composeCornerDpField", "field"),
+        ("viewOutlineProviderClass", "viewOutlineRadiusField", "field"),
+        ("viewOutlineProviderClass", "viewOutlineTopOnlyField", "field"),
+        ("viewOutlineProviderClass", "viewOutlineBottomOnlyField", "field"),
+        ("deppElementBaseClass", "deppElementTypeMethod", "method"),
+        ("deppElementBaseClass", "deppElementDataMethod", "method"),
+        ("deppContainerInterface", "deppContainerChildrenMethod", "method"),
+        ("deppFilterRegistryClass", "deppFilterSkipMethod", "method"),
+        ("pinotSectionDataClass", "pinotSectionLoggingField", "field"),
+        ("pinotSectionDataClass", "pinotLoggingFeatureField", "field"),
+        ("contentBarBuilderClass", "contentBarBuilderMethod", "method"),
+        ("momentsFeaturesClass", "momentsFeaturesEnabledMethod", "method"),
+        ("playerFeatureFlagsBuilderClass", "playerFeatureFlagsBuilderMethod", "method"),
+        ("playerFeatureFlagsClass", "playerFeatureFlagsMomentsField", "field"),
+        ("playerFeatureFlagsClass", "playerFeatureFlagsAdsMomentsField", "field"),
+    )
+    for cls_key, mem_key, mem_kind in member_to_class_specs:
+        cls_path = resolved_paths.get(cls_key)
+        mem_val = symbols.get(mem_key)
+        if cls_path is None or not mem_val:
+            continue
+        cls_txt = read_text(cls_path)
+        renamed_pat = rf"/\*\s*JADX INFO:\s*renamed from:\s*{re.escape(mem_val)}\b"
+        if mem_kind == "method":
+            decl_pat = rf"\b[A-Za-z0-9_$.<>]+\s+{re.escape(mem_val)}\s*\("
+        else:
+            decl_pat = rf"\b[A-Za-z0-9_$.<>]+\s+{re.escape(mem_val)}\s*(?:=|;)"
+        if not (re.search(decl_pat, cls_txt) or re.search(renamed_pat, cls_txt)):
+            errors.append(
+                f"cross-check[{cls_key}.{mem_key}]: {mem_kind} {mem_val!r} not declared on "
+                f"{symbols.get(cls_key)} ({cls_path.name})"
+            )
 
     # ---- Resources: playerRootViewId, colors.xml ----
     player_root_id, player_root_anchor = _resolve_player_root_view_id(
@@ -3545,6 +4517,10 @@ def discover_mapping_with_report(
         errors.append("resources.colors: 0 color resources resolved")
 
     ordered_symbols = {k: symbols[k] for k in ALL_KNOWN_SYMBOL_KEYS if k in symbols}
+    for sym_err in _validate_symbol_values(ordered_symbols):
+        if sym_err not in errors:
+            errors.append(sym_err)
+
     mapping: dict[str, Any] = {
         "schemaVersion": SCHEMA_VERSION,
         "versionName": version_name,
@@ -3565,7 +4541,10 @@ def discover_mapping_with_report(
         "scannedObfuscatedFiles": len(java_name_to_path),
         "resolvedSymbolCount": len(ordered_symbols),
         "requiredSymbolCount": len(REQUIRED_SYMBOL_KEYS),
+        "qolResolvedCount": sum(1 for k in QOL_SYMBOL_KEYS if k in ordered_symbols),
+        "qolTotalCount": len(QOL_SYMBOL_KEYS),
         "symbolAnchors": anchors,
+        "crossChecks": cross_checks,
         "playerRootViewIdAnchor": player_root_anchor,
         "colorCount": len(resolved_colors),
         "colorRoleCounts": color_role_counts,
@@ -3591,6 +4570,55 @@ def discover_mapping(
         joined = "\n  - ".join(report["errors"])
         raise RuntimeError(f"Mapping discovery failed:\n  - {joined}")
     return mapping
+
+
+def _validate_symbol_values(syms: dict[str, Any]) -> list[str]:
+    """Validate format, runtime DEX class normalization, inner-$ nesting, and sibling uniqueness."""
+    errs: list[str] = []
+    for key, val in syms.items():
+        if key not in ALL_KNOWN_SYMBOL_KEYS:
+            continue
+        if not isinstance(val, str) or not val.strip() or val != val.strip():
+            errs.append(f"symbols.{key} must be a non-empty trimmed string, got {val!r}")
+            continue
+        if key in CLASS_SYMBOL_KEYS:
+            if "." not in val or not RUNTIME_CLASS_RE.match(val):
+                errs.append(
+                    f"symbols.{key} must be a fully-qualified runtime DEX class name (e.g. 'o.abc'), got {val!r}"
+                )
+            if OBFUSCATED_PKG_PREFIX_RE.match(val):
+                errs.append(
+                    f"symbols.{key} uses JADX synthetic package prefix (expected 'o.'): {val!r}"
+                )
+            if JADX_SYNTHETIC_CLASS_SEG_RE.search(val):
+                errs.append(
+                    f"symbols.{key} uses JADX case-insensitive-FS synthetic class name: {val!r}"
+                )
+            if key in INNER_CLASS_SYMBOL_KEYS:
+                if "$" not in val or any(not seg for seg in val.split("$")):
+                    errs.append(
+                        f"symbols.{key} must be a nested inner runtime class containing '$', got {val!r}"
+                    )
+        elif key in MEMBER_SYMBOL_KEYS:
+            if not JAVA_IDENT_RE.match(val):
+                errs.append(
+                    f"symbols.{key} must be a valid Java identifier, got {val!r}"
+                )
+
+    for group in DISTINCT_SIBLING_CLASS_GROUPS:
+        seen: dict[str, str] = {}
+        for key in group:
+            val = syms.get(key)
+            if not isinstance(val, str) or not val:
+                continue
+            prev = seen.get(val)
+            if prev is not None:
+                errs.append(
+                    f"symbols.{key} duplicates sibling symbols.{prev} ({val!r})"
+                )
+            else:
+                seen[val] = key
+    return errs
 
 
 def validate_mapping(mapping: dict[str, Any], *, require_sha256: bool = True) -> list[str]:
@@ -3633,6 +4661,7 @@ def validate_mapping(mapping: dict[str, Any], *, require_sha256: bool = True) ->
         unknown_syms = sorted(set(syms.keys()) - set(ALL_KNOWN_SYMBOL_KEYS))
         if unknown_syms:
             errs.append(f"symbols contains unknown keys: {', '.join(unknown_syms)}")
+        errs.extend(_validate_symbol_values(syms))
 
     res = mapping.get("resources")
     if not isinstance(res, dict):
@@ -3722,6 +4751,22 @@ def _print_report(mapping: dict[str, Any], report: dict[str, Any]) -> None:
             print(f"  [SKIP] {key:36s} = <absent>                                       | {anchors.get(key, '')}")
         else:
             print(f"  [FAIL] {key:36s} = <unresolved>")
+
+    qol_resolved_count = report.get(
+        "qolResolvedCount", sum(1 for k in QOL_SYMBOL_KEYS if k in syms)
+    )
+    print(f"\nQoL Symbols ({qol_resolved_count}/{len(QOL_SYMBOL_KEYS)}):")
+    for key in QOL_SYMBOL_KEYS:
+        val = syms.get(key)
+        if val is not None:
+            print(f"  [OK]   {key:36s} = {val:46s} | {anchors.get(key, '')}")
+        else:
+            print(f"  [SKIP] {key:36s} = <absent>")
+
+    if report.get("crossChecks"):
+        print(f"\nCross-Checks ({len(report['crossChecks'])}):")
+        for chk in report["crossChecks"]:
+            print(f"  * {chk}")
 
     res = mapping["resources"]
     print("\nResources:")

@@ -9,6 +9,9 @@ import dev.projectscarlet.ScarletConfig;
 
 import org.junit.Test;
 
+import java.lang.reflect.Constructor;
+import java.util.List;
+
 /**
  * Pure-JVM JUnit 4 unit tests for {@link NetflixQolEngine} (Phases 1–3 QoL policies).
  */
@@ -189,5 +192,97 @@ public final class NetflixQolEngineTest {
         assertTrue(thumbsHidden.hidePlayerThumbs);
         assertTrue(thumbsHidden.anyEnabled());
         assertEquals(1, thumbsHidden.activeFeatureCount());
+    }
+
+    private interface FakeThumbsApi {}
+
+    private static final class FakeThumbsInput implements FakeThumbsApi {}
+
+    private interface FakeEventSink {
+        Object invoke(Object event);
+    }
+
+    private static final class DefaultConstructorMarker {}
+
+    @SuppressWarnings("unused")
+    private static final class FakeTopBarState {
+        public FakeTopBarState(boolean visible, FakeThumbsInput thumbs) {}
+
+        public FakeTopBarState(
+                boolean visible,
+                FakeThumbsInput thumbs,
+                int defaultMask,
+                DefaultConstructorMarker marker
+        ) {}
+    }
+
+    @SuppressWarnings("unused")
+    private static final class FakePlayerUiState {
+        public FakePlayerUiState(
+                FakeTopBarState topBar,
+                String a,
+                String b,
+                String c,
+                String d,
+                String e,
+                String f,
+                String g,
+                String h,
+                FakeEventSink eventSink
+        ) {}
+
+        public FakePlayerUiState(
+                FakeTopBarState topBar,
+                String a,
+                String b,
+                String c,
+                String d,
+                String e,
+                String f,
+                String g,
+                String h,
+                FakeEventSink eventSink,
+                int defaultMask,
+                DefaultConstructorMarker marker
+        ) {}
+    }
+
+    @Test
+    public void reflectionHelpersSkipDefaultConstructorMarkerAndResolveSinkAndThumbsParams() {
+        List<Constructor<?>> topBarCtors =
+                NetflixQolEngine.selectPrimaryConstructors(FakeTopBarState.class);
+        assertEquals(1, topBarCtors.size());
+        assertEquals(2, topBarCtors.get(0).getParameterCount());
+        assertFalse(NetflixQolEngine.isKotlinDefaultSyntheticConstructor(topBarCtors.get(0)));
+
+        for (Constructor<?> ctor : FakeTopBarState.class.getDeclaredConstructors()) {
+            if (ctor.getParameterCount() == 4) {
+                assertTrue(NetflixQolEngine.isKotlinDefaultSyntheticConstructor(ctor));
+            }
+        }
+
+        // Exact type match and interface/supertype fallback
+        assertEquals(1, NetflixQolEngine.findParamIndexByType(
+                topBarCtors.get(0).getParameterTypes(), FakeThumbsInput.class));
+        assertEquals(1, NetflixQolEngine.findParamIndexByType(
+                new Class<?>[]{boolean.class, FakeThumbsApi.class}, FakeThumbsInput.class));
+        assertEquals(-1, NetflixQolEngine.findParamIndexByType(
+                new Class<?>[]{boolean.class, Object.class}, FakeThumbsInput.class));
+
+        // PlayerUiState skips synthetic DefaultConstructorMarker overload and resolves eventSink
+        List<Constructor<?>> uiCtors =
+                NetflixQolEngine.selectPrimaryConstructors(FakePlayerUiState.class);
+        assertEquals(1, uiCtors.size());
+        assertEquals(10, uiCtors.get(0).getParameterCount());
+        assertEquals(9, NetflixQolEngine.resolveEventSinkParamIndex(
+                uiCtors.get(0).getParameterTypes()));
+
+        // Even if given the 12-arg synthetic signature directly, sink index must still be 9 (not 11!)
+        for (Constructor<?> ctor : FakePlayerUiState.class.getDeclaredConstructors()) {
+            if (ctor.getParameterCount() == 12) {
+                assertEquals(9, NetflixQolEngine.resolveEventSinkParamIndex(
+                        ctor.getParameterTypes()));
+            }
+        }
     }
 }

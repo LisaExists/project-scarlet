@@ -1407,20 +1407,28 @@ public final class NetflixQolEngine {
         try {
             Class<?> uiStateClass = Class.forName(uiStateName, false, classLoader);
             final Class<?> svodClass = loadOptionalClass(
+                    NetflixMappingProfile.SYM_PLAYER_SVOD_EXPERIENCE_CLASS,
                     profile.symbol(NetflixMappingProfile.SYM_PLAYER_SVOD_EXPERIENCE_CLASS));
             final Class<?> interrupterClass = loadOptionalClass(
+                    NetflixMappingProfile.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS,
                     profile.symbol(NetflixMappingProfile.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS));
             final Class<?> nextEpSeamlessClass = loadOptionalClass(
+                    NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS,
                     profile.symbol(NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS));
             final Class<?> skipClickEventClass = loadOptionalClass(
+                    NetflixMappingProfile.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS,
                     profile.symbol(NetflixMappingProfile.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS));
             final Class<?> continueClickEventClass = loadOptionalClass(
+                    NetflixMappingProfile.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS,
                     profile.symbol(NetflixMappingProfile.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS));
             final Class<?> nextEpClickEventClass = loadOptionalClass(
+                    NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS,
                     profile.symbol(NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS));
             final Class<?> watchCreditsClickEventClass = loadOptionalClass(
+                    NetflixMappingProfile.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS,
                     profile.symbol(NetflixMappingProfile.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS));
             final Class<?> advisoryStateClass = loadOptionalClass(
+                    NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS,
                     profile.symbol(NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS));
             final Class<?> advisoryModelClass = resolveAdvisoryModelType(advisoryStateClass);
 
@@ -1430,13 +1438,18 @@ public final class NetflixQolEngine {
                             0, nextEpSeamlessClass.getName().lastIndexOf('$') + 1)
                     : null;
 
-            for (Constructor<?> ctor : uiStateClass.getDeclaredConstructors()) {
+            int hookedCtors = 0;
+            for (Constructor<?> ctor : selectPrimaryConstructors(uiStateClass)) {
                 final Class<?>[] ptypes = ctor.getParameterTypes();
                 if (ptypes.length < 10) {
                     continue;
                 }
                 final int advisoryParamIdx = findParamIndexByType(ptypes, advisoryModelClass);
-                final int sinkParamIdx = ptypes.length - 1;
+                final int sinkParamIdx = resolveEventSinkParamIndex(ptypes);
+                if (sinkParamIdx < 0) {
+                    continue;
+                }
+                hookedCtors++;
                 pending.add(module.hook(ctor).intercept(chain -> {
                     Config current = config;
                     List<Object> argList = chain.getArgs();
@@ -1496,8 +1509,11 @@ public final class NetflixQolEngine {
                     return mutatedArgs != null ? chain.proceed(mutatedArgs) : chain.proceed();
                 }));
             }
+            if (hookedCtors == 0) {
+                debugLog(Log.WARN, "PlayerUiState matched 0 primary constructors on " + uiStateName);
+            }
         } catch (Throwable error) {
-            debugLog(Log.WARN, "PlayerUiState automation hook skipped: "
+            debugLog(Log.WARN, "PlayerUiState automation hook skipped for " + uiStateName + ": "
                     + error.getClass().getSimpleName());
         }
     }
@@ -1648,26 +1664,36 @@ public final class NetflixQolEngine {
             List<XposedInterface.HookHandle> pending,
             NetflixMappingProfile profile
     ) {
+        String thumbsName = profile.symbol(NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS);
         Class<?> thumbsInputClass = loadOptionalClass(
-                profile.symbol(NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS));
+                NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS, thumbsName);
         if (thumbsInputClass == null) {
+            if (thumbsName == null || thumbsName.isEmpty()) {
+                debugLog(Log.WARN, "hidePlayerThumbs skipped: profile omits "
+                        + NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS);
+            }
             return;
         }
         String[] targetKeys = new String[]{
                 NetflixMappingProfile.SYM_PLAYER_TOP_BAR_STATE_CLASS,
                 NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS
         };
+        int totalHooked = 0;
         for (String key : targetKeys) {
-            Class<?> targetClass = loadOptionalClass(profile.symbol(key));
+            String targetName = profile.symbol(key);
+            Class<?> targetClass = loadOptionalClass(key, targetName);
             if (targetClass == null) {
                 continue;
             }
-            for (Constructor<?> ctor : targetClass.getDeclaredConstructors()) {
+            int hookedForTarget = 0;
+            for (Constructor<?> ctor : selectPrimaryConstructors(targetClass)) {
                 final int thumbsParamIdx = findParamIndexByType(
                         ctor.getParameterTypes(), thumbsInputClass);
                 if (thumbsParamIdx < 0) {
                     continue;
                 }
+                hookedForTarget++;
+                totalHooked++;
                 pending.add(module.hook(ctor).intercept(chain -> {
                     Config current = config;
                     List<Object> argList = chain.getArgs();
@@ -1685,6 +1711,14 @@ public final class NetflixQolEngine {
                     return chain.proceed();
                 }));
             }
+            if (hookedForTarget == 0) {
+                debugLog(Log.WARN, "hidePlayerThumbs found 0 constructors taking "
+                        + thumbsInputClass.getName() + " on " + key + "=" + targetName);
+            }
+        }
+        if (totalHooked == 0) {
+            debugLog(Log.WARN, "hidePlayerThumbs installed 0 hooks for profile "
+                    + profile.versionName + " (" + profile.versionCode + ")");
         }
     }
 
@@ -1721,14 +1755,17 @@ public final class NetflixQolEngine {
         }
 
         // 2. Compose ContentAdvisoryState(videoId, unifiedEntityId, advisories, isAdvisoryDisabled, advisoryToDisplay)
+        String advisoryStateName = profile.symbol(NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS);
         Class<?> advisoryStateClass = loadOptionalClass(
-                profile.symbol(NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS));
+                NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS, advisoryStateName);
         if (advisoryStateClass != null) {
-            for (Constructor<?> ctor : advisoryStateClass.getDeclaredConstructors()) {
+            int hookedAdvisory = 0;
+            for (Constructor<?> ctor : selectPrimaryConstructors(advisoryStateClass)) {
                 final Class<?>[] ptypes = ctor.getParameterTypes();
                 if (ptypes.length < 4) {
                     continue;
                 }
+                hookedAdvisory++;
                 pending.add(module.hook(ctor).intercept(chain -> {
                     Config current = config;
                     List<Object> argList = chain.getArgs();
@@ -1749,6 +1786,9 @@ public final class NetflixQolEngine {
                     return chain.proceed();
                 }));
             }
+            if (hookedAdvisory == 0) {
+                debugLog(Log.WARN, "ContentAdvisoryState matched 0 constructors on " + advisoryStateName);
+            }
         }
     }
 
@@ -1757,11 +1797,14 @@ public final class NetflixQolEngine {
             NetflixMappingProfile profile
     ) {
         // 1. Capture manual slider changes immediately from PlayerBrightnessChangedEvent(float)
+        String changedEventName = profile.symbol(NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS);
         Class<?> changedEventClass = loadOptionalClass(
-                profile.symbol(NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS));
+                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS, changedEventName);
         if (changedEventClass != null) {
-            for (Constructor<?> ctor : changedEventClass.getDeclaredConstructors()) {
+            int hookedChanged = 0;
+            for (Constructor<?> ctor : selectPrimaryConstructors(changedEventClass)) {
                 if (ctor.getParameterCount() == 1 && ctor.getParameterTypes()[0] == float.class) {
+                    hookedChanged++;
                     pending.add(module.hook(ctor).intercept(chain -> {
                         Config current = config;
                         List<Object> argList = chain.getArgs();
@@ -1781,13 +1824,19 @@ public final class NetflixQolEngine {
                     }));
                 }
             }
+            if (hookedChanged == 0) {
+                debugLog(Log.WARN, "PlayerBrightnessChangedEvent matched 0 (float) constructors on "
+                        + changedEventName);
+            }
         }
 
         // 2. Inject remembered brightness into PlayerStarted(..., brightnessValue, playbackSpeed, ...)
+        String playerStartedName = profile.symbol(NetflixMappingProfile.SYM_PLAYER_STARTED_EVENT_CLASS);
         Class<?> playerStartedClass = loadOptionalClass(
-                profile.symbol(NetflixMappingProfile.SYM_PLAYER_STARTED_EVENT_CLASS));
+                NetflixMappingProfile.SYM_PLAYER_STARTED_EVENT_CLASS, playerStartedName);
         if (playerStartedClass != null) {
-            for (Constructor<?> ctor : playerStartedClass.getDeclaredConstructors()) {
+            int hookedStarted = 0;
+            for (Constructor<?> ctor : selectPrimaryConstructors(playerStartedClass)) {
                 final Class<?>[] ptypes = ctor.getParameterTypes();
                 int firstFloatIdx = -1;
                 for (int i = 0; i < ptypes.length; i++) {
@@ -1799,6 +1848,7 @@ public final class NetflixQolEngine {
                 if (firstFloatIdx < 0) {
                     continue;
                 }
+                hookedStarted++;
                 final int brightnessIdx = firstFloatIdx;
                 pending.add(module.hook(ctor).intercept(chain -> {
                     Config current = config;
@@ -1822,15 +1872,21 @@ public final class NetflixQolEngine {
                     return chain.proceed();
                 }));
             }
+            if (hookedStarted == 0) {
+                debugLog(Log.WARN, "PlayerStarted matched 0 float constructors on " + playerStartedName);
+            }
         }
 
         // 3. Keep Compose PlayerBrightnessSliderState(value, visible, enabled) synced during restore window
+        String sliderStateName = profile.symbol(NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS);
         Class<?> sliderStateClass = loadOptionalClass(
-                profile.symbol(NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS));
+                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS, sliderStateName);
         if (sliderStateClass != null) {
-            for (Constructor<?> ctor : sliderStateClass.getDeclaredConstructors()) {
+            int hookedSlider = 0;
+            for (Constructor<?> ctor : selectPrimaryConstructors(sliderStateClass)) {
                 final Class<?>[] ptypes = ctor.getParameterTypes();
                 if (ptypes.length >= 1 && ptypes[0] == float.class) {
+                    hookedSlider++;
                     pending.add(module.hook(ctor).intercept(chain -> {
                         Config current = config;
                         List<Object> argList = chain.getArgs();
@@ -1853,6 +1909,10 @@ public final class NetflixQolEngine {
                     }));
                 }
             }
+            if (hookedSlider == 0) {
+                debugLog(Log.WARN, "PlayerBrightnessSliderState matched 0 constructors on "
+                        + sliderStateName);
+            }
         }
     }
 
@@ -1866,23 +1926,101 @@ public final class NetflixQolEngine {
         }
     }
 
-    private Class<?> loadOptionalClass(String className) {
+    private Class<?> loadOptionalClass(String symbolKey, String className) {
         if (className == null || className.isEmpty()) {
             return null;
         }
         try {
             return Class.forName(className, false, classLoader);
-        } catch (Throwable ignored) {
+        } catch (Throwable error) {
+            debugLog(Log.WARN, "QoL symbol " + symbolKey + "=" + className
+                    + " failed to load: " + error.getClass().getSimpleName());
             return null;
         }
     }
 
-    private static int findParamIndexByType(Class<?>[] ptypes, Class<?> targetType) {
+    static boolean isKotlinDefaultSyntheticConstructor(Constructor<?> ctor) {
+        if (ctor == null || ctor.isSynthetic()) {
+            return true;
+        }
+        Class<?>[] ptypes = ctor.getParameterTypes();
+        if (ptypes.length > 0) {
+            String lastName = ptypes[ptypes.length - 1].getName();
+            if (lastName.endsWith("DefaultConstructorMarker")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static List<Constructor<?>> selectPrimaryConstructors(Class<?> targetClass) {
+        if (targetClass == null) {
+            return Collections.emptyList();
+        }
+        Constructor<?>[] declared = targetClass.getDeclaredConstructors();
+        List<Constructor<?>> primary = new ArrayList<>();
+        List<Constructor<?>> nonMarker = new ArrayList<>();
+        for (Constructor<?> ctor : declared) {
+            Class<?>[] ptypes = ctor.getParameterTypes();
+            boolean hasDefaultMarker = ptypes.length > 0
+                    && ptypes[ptypes.length - 1].getName().endsWith("DefaultConstructorMarker");
+            if (!hasDefaultMarker) {
+                nonMarker.add(ctor);
+                if (!ctor.isSynthetic()) {
+                    primary.add(ctor);
+                }
+            }
+        }
+        return !primary.isEmpty() ? primary : nonMarker;
+    }
+
+    static int resolveEventSinkParamIndex(Class<?>[] ptypes) {
+        if (ptypes == null || ptypes.length == 0) {
+            return -1;
+        }
+        int end = ptypes.length - 1;
+        if (ptypes[end].getName().endsWith("DefaultConstructorMarker")) {
+            end--;
+            while (end >= 0 && ptypes[end] == int.class) {
+                end--;
+            }
+        }
+        // Prefer the last Kotlin Function1-like parameter (1-arg (Object) method)
+        for (int i = end; i >= 0; i--) {
+            Class<?> pt = ptypes[i];
+            if (pt.isPrimitive() || pt == Object.class || pt == String.class
+                    || Map.class.isAssignableFrom(pt) || List.class.isAssignableFrom(pt)) {
+                continue;
+            }
+            for (Method m : pt.getMethods()) {
+                if (m.getParameterCount() == 1
+                        && m.getParameterTypes()[0] == Object.class
+                        && !"equals".equals(m.getName())) {
+                    return i;
+                }
+            }
+        }
+        for (int i = end; i >= 0; i--) {
+            if (!ptypes[i].isPrimitive()) {
+                return i;
+            }
+        }
+        return end;
+    }
+
+    static int findParamIndexByType(Class<?>[] ptypes, Class<?> targetType) {
         if (ptypes == null || targetType == null) {
             return -1;
         }
         for (int i = 0; i < ptypes.length; i++) {
             if (ptypes[i] == targetType) {
+                return i;
+            }
+        }
+        for (int i = 0; i < ptypes.length; i++) {
+            if (ptypes[i] != Object.class
+                    && !ptypes[i].isPrimitive()
+                    && ptypes[i].isAssignableFrom(targetType)) {
                 return i;
             }
         }

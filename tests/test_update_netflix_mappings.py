@@ -1003,6 +1003,459 @@ class UpdateNetflixMappingsTests(unittest.TestCase):
         self.assertEqual("t", m3.get("momentsEnabled"))
         self.assertEqual("k", m3.get("isMomentsForAdsPlanEnabled"))
 
+    def test_validate_mapping_rejects_jadx_synthetic_names_missing_pkg_missing_inner_and_duplicates(self) -> None:
+        # 1. Missing package dot (e.g. raw JADX stem "oIE" or "C32468oJk")
+        for bad_cls in ("oIE", "C32468oJk", "p000o.oJk", "o.C32468oJk", "o.AbstractC34209oyU", "o.InterfaceC32470oJm"):
+            with self.subTest(bad_top_level=bad_cls):
+                mutated = copy.deepcopy(self.canonical)
+                mutated["symbols"]["playerUiStateClass"] = bad_cls
+                errors = tool.validate_mapping(mutated)
+                self.assertTrue(
+                    any("playerUiStateClass" in err for err in errors),
+                    f"Expected validation rejection for {bad_cls!r}, got {errors}",
+                )
+
+        # 2. Inner-class symbols must contain '$' and must not use JADX synthetic inner names
+        for inner_key, bad_val in (
+            ("pauseAdEventClass", "o.oyU"),
+            ("composeSpacedByClass", "o.Qg"),
+            ("playerNextEpisodeSeamlessClass", "o.oJm"),
+            ("playerSkipCreditsClickEventClass", "o.oFx"),
+            ("playerNextEpisodeClickEventClass", "o.ovx$h$b$C0123b"),
+        ):
+            with self.subTest(inner_key=inner_key, bad_val=bad_val):
+                mutated = copy.deepcopy(self.canonical)
+                mutated["symbols"][inner_key] = bad_val
+                errors = tool.validate_mapping(mutated)
+                self.assertTrue(
+                    any(inner_key in err for err in errors),
+                    f"Expected inner-class validation error for {inner_key}={bad_val!r}, got {errors}",
+                )
+
+        # 3. Duplicate sibling classes must be rejected
+        for k1, k2, dup_val in (
+            ("playerSvodExperienceClass", "playerInterrupterExperienceClass", "o.oJm$a"),
+            ("playerBrightnessChangedEventClass", "playerStartedEventClass", "o.oyU$c"),
+            ("playerContinueWatchingClickEventClass", "playerNextEpisodeClickEventClass", "o.oFx$b$a"),
+            ("playerUiStateClass", "playerTopBarStateClass", "o.oJk"),
+        ):
+            with self.subTest(dup_pair=(k1, k2)):
+                mutated = copy.deepcopy(self.canonical)
+                mutated["symbols"][k1] = dup_val
+                mutated["symbols"][k2] = dup_val
+                errors = tool.validate_mapping(mutated)
+                self.assertTrue(
+                    any("duplicates sibling" in err for err in errors),
+                    f"Expected duplicate sibling error for {k1}/{k2}, got {errors}",
+                )
+
+        # 4. Member symbols must be valid simple Java identifiers
+        for member_key, bad_member in (
+            ("vodAdBlockerMethod", "o.a"),
+            ("playerFeatureFlagsMomentsField", "bad field"),
+        ):
+            with self.subTest(member_key=member_key, bad_member=bad_member):
+                mutated = copy.deepcopy(self.canonical)
+                mutated["symbols"][member_key] = bad_member
+                errors = tool.validate_mapping(mutated)
+                self.assertTrue(
+                    any(member_key in err for err in errors),
+                    f"Expected identifier error for {member_key}={bad_member!r}, got {errors}",
+                )
+
+        # 5. Partial 5-top-level QoL profile (cleaned 9.95.0) and full 14-QoL profile (9.94.0) are valid
+        partial_qol = copy.deepcopy(self.canonical)
+        partial_qol["symbols"].update(
+            {
+                "playerUiStateClass": "o.oJk",
+                "playerTopBarStateClass": "o.oJi",
+                "playerThumbsInputClass": "o.poT",
+                "playerContentAdvisoryStateClass": "o.oIE",
+                "playerBrightnessSliderStateClass": "o.oIN",
+            }
+        )
+        self.assertEqual([], tool.validate_mapping(partial_qol))
+
+        for profile_path in sorted((REPO_ROOT / "mappings").glob("netflix-*.json")):
+            with self.subTest(repo_profile=profile_path.name):
+                data = json.loads(profile_path.read_text(encoding="utf-8"))
+                self.assertEqual([], tool.validate_mapping(data, require_sha256=True))
+
+    def test_parse_class_spans_handles_closed_siblings_annotations_and_multi_level_nesting(self) -> None:
+        src = (
+            "package p000o;\n"
+            "/* JADX INFO: renamed from: o.oFx, reason: case insensitive filesystem */\n"
+            "/* JADX INFO: loaded from: classes4.dex */\n"
+            '@Metadata(d1 = {"\\u0000", "nested {braces}"}, mv = {2, 1, 0})\n'
+            "public abstract class AbstractC32373oFx {\n"
+            "    public static final class ClosedSibling {\n"
+            "        public final String toString() { return \"Closed\"; }\n"
+            "    }\n"
+            "    public static abstract class h extends AbstractC32373oFx {\n"
+            "        public static abstract class b extends h {\n"
+            "            /* JADX INFO: renamed from: o.oFx$h$b$b */\n"
+            "            /* JADX INFO: loaded from: classes4.dex */\n"
+            '            @Metadata(d1 = {"a", "b"})\n'
+            "            public static final class C0123b extends b {\n"
+            '                public final String toString() { return "OnNextEpisodeButtonClick"; }\n'
+            "            }\n"
+            "            public static final class i extends b {\n"
+            '                public final String toString() { return "OnWatchCreditsButtonClick"; }\n'
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            '    public String outerOnly() { return "OuterAfterClosed"; }\n'
+            "}\n"
+        )
+        outer_rt = tool._extract_runtime_class_name(src, "AbstractC32373oFx")
+        self.assertEqual("o.oFx", outer_rt)
+        self.assertEqual(
+            "o.oFx$h$b$b",
+            tool._extract_inner_runtime_name(src, outer_rt, '"OnNextEpisodeButtonClick"'),
+        )
+        self.assertEqual(
+            "o.oFx$h$b$i",
+            tool._extract_inner_runtime_name(src, outer_rt, '"OnWatchCreditsButtonClick"'),
+        )
+        # Marker in outer class AFTER a closed sibling inner class must NOT be attributed to ClosedSibling
+        self.assertIsNone(
+            tool._extract_inner_runtime_name(src, outer_rt, '"OuterAfterClosed"')
+        )
+
+    @staticmethod
+    def _write_minimal_manifest_and_resources(root: Path) -> Path:
+        p000o = root / "sources" / "p000o"
+        values = root / "resources" / "res" / "values"
+        p000o.mkdir(parents=True, exist_ok=True)
+        values.mkdir(parents=True, exist_ok=True)
+        (root / "resources" / "AndroidManifest.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
+            '    android:versionCode="74917"\n'
+            '    android:versionName="9.95.0 build 3 74917"\n'
+            '    package="com.netflix.mediaclient" />\n',
+            encoding="utf-8",
+        )
+        (values / "public.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n<resources />\n',
+            encoding="utf-8",
+        )
+        (values / "colors.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n<resources />\n',
+            encoding="utf-8",
+        )
+        return p000o
+
+    def test_qol_discovery_resolves_all_14_nested_and_renamed_runtime_classes_and_cross_validates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            p000o = self._write_minimal_manifest_and_resources(root)
+
+            # 1. ThumbsButtonsInput (JADX renamed C35812poT -> o.poT)
+            (p000o / "C35812poT.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.poT, reason: case insensitive filesystem */\n"
+                "public final class C35812poT {\n"
+                "    public final String a;\n"
+                "    public C35812poT(String str) { this.a = str; }\n"
+                '    public final String toString() { return "ThumbsButtonsInput(topLevelVideoId=" + this.a + ")"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+
+            # 2. PlayerTopBarState (C32466oJi -> o.oJi) referencing C35812poT
+            (p000o / "C32466oJi.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.oJi, reason: case insensitive filesystem */\n"
+                "public final class C32466oJi {\n"
+                "    public final boolean a;\n"
+                "    public final C35812poT b;\n"
+                "    public C32466oJi(boolean z, C35812poT thumbs) { this.a = z; this.b = thumbs; }\n"
+                '    public final String toString() { return "PlayerTopBarState(isVisible=" + this.a + ", thumbsButtonsInput=" + this.b + ")"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+
+            # 3. ContentAdvisoryState (oIE -> o.oIE) with Map, boolean, and advisory model field
+            (p000o / "oIE.java").write_text(
+                "package p000o;\n"
+                "import java.util.Map;\n"
+                "public final class oIE {\n"
+                "    public final String a;\n"
+                "    public final String b;\n"
+                "    public final Map c;\n"
+                "    public final boolean d;\n"
+                "    public final C32400oIA e;\n"
+                "    public oIE(String s1, String s2, Map map, boolean z, C32400oIA model) {\n"
+                "        this.a = s1; this.b = s2; this.c = map; this.d = z; this.e = model;\n"
+                "    }\n"
+                '    public final String toString() { return "ContentAdvisoryState(videoId=" + this.a + ", isAdvisoryDisabled=" + this.d + ")"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+
+            # 4. PlayerBrightnessSliderState (oIN -> o.oIN) with float first param
+            (p000o / "oIN.java").write_text(
+                "package p000o;\n"
+                "public final class oIN {\n"
+                "    public final float a;\n"
+                "    public final boolean b;\n"
+                "    public oIN(float f, boolean z) { this.a = f; this.b = z; }\n"
+                '    public final String toString() { return "PlayerBrightnessSliderState(value=" + this.a + ")"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+
+            # 5. PlayerEvent outer class (AbstractC34209oyU -> o.oyU) with pauseAdEventClass + brightness + started
+            (p000o / "AbstractC34209oyU.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.oyU, reason: case insensitive filesystem */\n"
+                "public abstract class AbstractC34209oyU {\n"
+                "    public static final class ClosedA extends AbstractC34209oyU {\n"
+                '        public String toString() { return "Other"; }\n'
+                "    }\n"
+                "    /* JADX INFO: renamed from: o.oyU$U */\n"
+                "    public static final class U extends AbstractC34209oyU {\n"
+                '        public final String toString() { return "PlayerPaused(pauseAdsPlayerData=" + e + ")"; }\n'
+                "    }\n"
+                "    public static final class C extends AbstractC34209oyU {\n"
+                "        public final float a;\n"
+                "        public C(float f) { this.a = f; }\n"
+                '        public final String toString() { return "PlayerBrightnessChangedEvent(newBrightnessValue=" + this.a + ")"; }\n'
+                "    }\n"
+                "    public static final class ag extends AbstractC34209oyU {\n"
+                "        public final Object a;\n"
+                "        public final float b;\n"
+                "        public ag(Object item, float f) { this.a = item; this.b = f; }\n"
+                '        public final String toString() { return "PlayerStarted(playbackItem=" + this.a + ", brightnessValue=" + this.b + ")"; }\n'
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            # 6. PlayerExperience outer interface (InterfaceC32470oJm -> o.oJm) with depth-1 & depth-2 inners
+            (p000o / "InterfaceC32470oJm.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.oJm, reason: case insensitive filesystem */\n"
+                "public interface InterfaceC32470oJm {\n"
+                "    public static final class i implements InterfaceC32470oJm {\n"
+                '        public final String toString() { return "Svod(skipCreditsType=" + a + ", isSkipCreditsVisible=" + b + ")"; }\n'
+                "    }\n"
+                "    public static final class e implements InterfaceC32470oJm {\n"
+                '        public final String toString() { return "Interrupter(isPlayFromBeginningButtonVisible=" + a + ")"; }\n'
+                "    }\n"
+                "    public interface g extends InterfaceC32470oJm {\n"
+                "        public static final class e implements g {\n"
+                "            public final String a;\n"
+                "            public final C35812poT b;\n"
+                "            public e(String bg, C35812poT thumbs) { this.a = bg; this.b = thumbs; }\n"
+                '            public final String toString() { return "NextEpisodeSeamless(backgroundImageUrl=" + this.a + ", thumbsButtonsInput=" + this.b + ")"; }\n'
+                "        }\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            # 7. PlayerClickEvents outer abstract class (AbstractC32373oFx -> o.oFx) with depth 2-3 inners
+            (p000o / "AbstractC32373oFx.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.oFx, reason: case insensitive filesystem */\n"
+                "public abstract class AbstractC32373oFx {\n"
+                "    public static abstract class f extends AbstractC32373oFx {\n"
+                "        public static final class d extends f {\n"
+                "            public final Object a;\n"
+                "            public d(Object skipType) { this.a = skipType; }\n"
+                '            public final String toString() { return "OnSkipCreditsButtonClick(skipCreditsType=" + this.a + ")"; }\n'
+                "        }\n"
+                "    }\n"
+                "    public static abstract class c extends AbstractC32373oFx {\n"
+                "        public static final class a extends c {\n"
+                "            public static final a d = new a();\n"
+                '            public final String toString() { return "OnContinueWatchingClick"; }\n'
+                "        }\n"
+                "    }\n"
+                "    public static abstract class h extends AbstractC32373oFx {\n"
+                "        public static abstract class b extends h {\n"
+                "            /* JADX INFO: renamed from: o.oFx$h$b$b */\n"
+                "            public static final class C0001b extends b {\n"
+                "                public static final C0001b d = new C0001b();\n"
+                '                public final String toString() { return "OnNextEpisodeButtonClick"; }\n'
+                "            }\n"
+                "            public static final class i extends b {\n"
+                "                public static final i a = new i();\n"
+                '                public final String toString() { return "OnWatchCreditsButtonClick"; }\n'
+                "            }\n"
+                "        }\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            # Decoy file referencing "OnContinueWatchingClick" outside toString() — must be ignored
+            (p000o / "C99998decoy.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.dec */\n"
+                "public final class C99998decoy {\n"
+                "    public static final class Inner {\n"
+                '        public void log() { String s = "OnContinueWatchingClick"; }\n'
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            # 8. PlayerUiState (C32468oJk -> o.oJk) referencing TopBar, AdvisoryModel, BrightnessSlider, Experience
+            (p000o / "C32468oJk.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.oJk, reason: case insensitive filesystem */\n"
+                "public final class C32468oJk {\n"
+                "    public final C32466oJi a;\n"
+                "    public final C32400oIA b;\n"
+                "    public final oIN c;\n"
+                "    public final InterfaceC32470oJm d;\n"
+                "    public C32468oJk(C32466oJi topBar, C32400oIA adv, oIN bright, InterfaceC32470oJm exp,\n"
+                "                     boolean f1, boolean f2, int f3, String f4, Object f5, Object sink) {\n"
+                "        this.a = topBar; this.b = adv; this.c = bright; this.d = exp;\n"
+                "    }\n"
+                '    public final String toString() { return "PlayerUiState(topBarState=" + this.a + ", eventSink=" + null + ")"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+
+            mapping, report = tool.discover_mapping_with_report(root)
+            syms = mapping["symbols"]
+            expected_qol = {
+                "playerUiStateClass": "o.oJk",
+                "playerTopBarStateClass": "o.oJi",
+                "playerThumbsInputClass": "o.poT",
+                "playerContentAdvisoryStateClass": "o.oIE",
+                "playerBrightnessSliderStateClass": "o.oIN",
+                "playerBrightnessChangedEventClass": "o.oyU$C",
+                "playerStartedEventClass": "o.oyU$ag",
+                "playerSvodExperienceClass": "o.oJm$i",
+                "playerInterrupterExperienceClass": "o.oJm$e",
+                "playerNextEpisodeSeamlessClass": "o.oJm$g$e",
+                "playerSkipCreditsClickEventClass": "o.oFx$f$d",
+                "playerContinueWatchingClickEventClass": "o.oFx$c$a",
+                "playerNextEpisodeClickEventClass": "o.oFx$h$b$b",
+                "playerWatchCreditsClickEventClass": "o.oFx$h$b$i",
+            }
+            for key, expected_val in expected_qol.items():
+                with self.subTest(qol_symbol=key):
+                    self.assertEqual(expected_val, syms.get(key))
+
+            self.assertEqual(14, report["qolResolvedCount"])
+            qol_and_xcheck_errs = [
+                e
+                for e in report["errors"]
+                if e.startswith(("player", "cross-check[", "symbols."))
+                and not e.startswith(
+                    (
+                        "playerActivityClass:",
+                        "playerOverlayHostClass:",
+                        "playerAuxHostClass:",
+                        "playerVideoSurfaceClass:",
+                        "playerVideoCanvasClass:",
+                        "playerFeatureFlags",
+                    )
+                )
+            ]
+            self.assertEqual([], qol_and_xcheck_errs)
+            self.assertTrue(
+                any("playerTopBarStateClass (o.oJi) references playerThumbsInputClass (o.poT)" in c for c in report["crossChecks"]),
+                f"Expected thumbs cross-check confirmation in {report['crossChecks']}",
+            )
+            self.assertTrue(
+                any("playerNextEpisodeSeamlessClass (o.oJm$g$e) references playerThumbsInputClass (o.poT)" in c for c in report["crossChecks"]),
+                f"Expected seamless thumbs cross-check confirmation in {report['crossChecks']}",
+            )
+
+    def test_qol_cross_validation_fails_loudly_on_thumbs_mismatch_ambiguity_or_missing_sibling(self) -> None:
+        # Case A: PlayerTopBarState does NOT declare a field/ctor param of type playerThumbsInputClass
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            p000o = self._write_minimal_manifest_and_resources(root)
+            (p000o / "C35812poT.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.poT */\n"
+                "public final class C35812poT {\n"
+                '    public final String toString() { return "ThumbsButtonsInput(topLevelVideoId=1)"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (p000o / "C32466oJi.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.oJi */\n"
+                "public final class C32466oJi {\n"
+                "    public final String wrongType;\n"
+                "    public C32466oJi(boolean z, String s) { this.wrongType = s; }\n"
+                '    public final String toString() { return "PlayerTopBarState(isVisible=true, thumbsButtonsInput=" + this.wrongType + ")"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            _, report = tool.discover_mapping_with_report(root)
+            self.assertTrue(
+                any("cross-check[playerTopBarStateClass->playerThumbsInputClass]" in e for e in report["errors"]),
+                f"Expected thumbs cross-check error, got {report['errors']}",
+            )
+
+        # Case B: Ambiguous ThumbsButtonsInput candidates must error instead of silent first-match-wins
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            p000o = self._write_minimal_manifest_and_resources(root)
+            for stem, rt in (("C10001aaA", "o.aaA"), ("C10002bbB", "o.bbB")):
+                (p000o / f"{stem}.java").write_text(
+                    "package p000o;\n"
+                    f"/* JADX INFO: renamed from: {rt} */\n"
+                    f"public final class {stem} {{\n"
+                    '    public final String toString() { return "ThumbsButtonsInput(topLevelVideoId=1)"; }\n'
+                    "}\n",
+                    encoding="utf-8",
+                )
+            _, report = tool.discover_mapping_with_report(root)
+            self.assertTrue(
+                any(e.startswith("playerThumbsInputClass: ambiguous") for e in report["errors"]),
+                f"Expected ambiguity error for playerThumbsInputClass, got {report['errors']}",
+            )
+
+        # Case C: PlayerUiState present while sibling QoL symbols are missing must error loudly
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            p000o = self._write_minimal_manifest_and_resources(root)
+            (p000o / "C32468oJk.java").write_text(
+                "package p000o;\n"
+                "/* JADX INFO: renamed from: o.oJk */\n"
+                "public final class C32468oJk {\n"
+                "    public C32468oJk(Object a, Object b, Object c, Object d, Object e,\n"
+                "                     Object f, Object g, Object h, Object i, Object sink) {}\n"
+                '    public final String toString() { return "PlayerUiState(topBarState=null, eventSink=null)"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            _, report = tool.discover_mapping_with_report(root)
+            self.assertTrue(
+                any(e.startswith("playerThumbsInputClass: unresolved while playerUiStateClass") for e in report["errors"]),
+                f"Expected missing QoL sibling error, got {report['errors']}",
+            )
+
+    def test_update_netflix_mappings_workflow_auto_merge_configuration(self) -> None:
+        workflow_path = REPO_ROOT / ".github" / "workflows" / "update-netflix-mappings.yml"
+        yml = workflow_path.read_text(encoding="utf-8")
+        for expected_snippet in (
+            "contents: write",
+            "pull-requests: write",
+            "actions: write",
+            "auto_merge:",
+            "AUTO_MERGE:",
+            "secrets.AUTO_MERGE_TOKEN || secrets.GITHUB_TOKEN",
+            'gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --delete-branch',
+            'gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash --delete-branch',
+            'gh workflow run android-build.yml --repo "$REPO" --ref main',
+            "PlayerUiState(topBarState=",
+            "ThumbsButtonsInput(topLevelVideoId=",
+        ):
+            with self.subTest(snippet=expected_snippet):
+                self.assertIn(expected_snippet, yml)
+
 
 class SyncNetflixRegistryTests(unittest.TestCase):
     """Unit tests for tools/sync_netflix_registry.py."""
@@ -1026,6 +1479,11 @@ class SyncNetflixRegistryTests(unittest.TestCase):
         self.assertFalse(result["indexChanged"])
         self.assertFalse(result["javaChanged"])
         self.assertEqual(0, sync_tool.main(["--check"]))
+        registry_text = REGISTRY_JAVA_PATH.read_text(encoding="utf-8")
+        self.assertIn("NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS", registry_text)
+        self.assertIn("NetflixMappingProfile.SYM_PLAYER_TOP_BAR_STATE_CLASS", registry_text)
+        self.assertNotIn('symbols.put("playerThumbsInputClass"', registry_text)
+        self.assertNotIn('symbols.put("playerUiStateClass"', registry_text)
 
     def test_multi_profile_sync_orders_newest_first_and_preserves_older_profile(self) -> None:
         profile_993 = copy.deepcopy(self.canonical)

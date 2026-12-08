@@ -28,10 +28,15 @@ on:
         description: "Open or update a Pull Request when mappings/ or NetflixBuildRegistry.java change"
         type: boolean
         default: true
+      auto_merge:
+        description: "Automatically merge the Pull Request into main after all verification checks pass"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 concurrency:
   group: update-netflix-mappings
@@ -49,6 +54,7 @@ jobs:
       APK_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.apk_url || '' }}
       FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_update }}
       OPEN_PR: ${{ github.event_name != 'workflow_dispatch' || inputs.open_pr }}
+      AUTO_MERGE: ${{ github.event_name != 'workflow_dispatch' || inputs.auto_merge }}
     steps:
       - name: Check out Project Scarlet
         uses: actions/checkout@v4
@@ -257,7 +263,12 @@ jobs:
               "PlaylistVideoView" \
               "BottomTab.Name.Games" \
               "contentMenu" \
-              "PlayerFeatureFlags(brightnessControlsSupported="; do
+              "PlayerFeatureFlags(brightnessControlsSupported=" \
+              "PlayerUiState(topBarState=" \
+              "PlayerTopBarState(isVisible=" \
+              "ThumbsButtonsInput(topLevelVideoId=" \
+              "NextEpisodeSeamless(backgroundImageUrl=" \
+              "OnSkipCreditsButtonClick(skipCreditsType="; do
               echo "--- needle: $needle ---"
               grep -rn --include="*.java" -F "$needle" "${DECOMPILED_DIR}/sources" | head -n 5 || true
             done
@@ -338,11 +349,12 @@ jobs:
         if: steps.check_mapped.outputs.should_continue == 'true'
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
-      - name: Open or update Pull Request
+      - name: Open, update, and auto-merge Pull Request
         if: steps.check_mapped.outputs.should_continue == 'true'
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_CUSTOM_AUTO_MERGE_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN != '' }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -393,7 +405,7 @@ jobs:
           - **APK Source**: \`${RESOLVED_APK_SOURCE}\`
 
           ### Automated Verification
-          - \`tools/update_netflix_mappings.py --verify ${MAPPED_FILE} --dry-run\` passed (100% match)
+          - \`tools/update_netflix_mappings.py --verify ${MAPPED_FILE} --dry-run\` passed (100% match + structural cross-checks)
           - \`tools/sync_netflix_registry.py --check\` passed
           - \`python3 -m unittest discover -s tests -v\` passed
           - \`gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon\` passed
@@ -403,10 +415,12 @@ jobs:
           )"
 
           EXISTING_PR="$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number // empty' || true)"
+          PR_NUMBER=""
           PR_URL=""
           if [[ -n "$EXISTING_PR" ]]; then
-            gh pr edit "$EXISTING_PR" --repo "$REPO" --title "$PR_TITLE" --body "$PR_BODY"
-            PR_URL="$(gh pr view "$EXISTING_PR" --repo "$REPO" --json url --jq '.url')"
+            PR_NUMBER="$EXISTING_PR"
+            gh pr edit "$PR_NUMBER" --repo "$REPO" --title "$PR_TITLE" --body "$PR_BODY"
+            PR_URL="$(gh pr view "$PR_NUMBER" --repo "$REPO" --json url --jq '.url')"
           else
             set +e
             PR_OUT="$(gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "$PR_TITLE" --body "$PR_BODY" 2>&1)"
@@ -414,6 +428,10 @@ jobs:
             set -e
             if [[ "$PR_RC" -eq 0 ]]; then
               PR_URL="$PR_OUT"
+              PR_NUMBER="$(gh pr view "$BRANCH" --repo "$REPO" --json number --jq '.number // empty' || true)"
+              if [[ -z "$PR_NUMBER" ]]; then
+                PR_NUMBER="$(echo "$PR_URL" | sed -n 's|.*/pull/\([0-9][0-9]*\).*|\1|p')"
+              fi
             elif echo "$PR_OUT" | grep -qi "not permitted to create or approve pull requests"; then
               echo "::warning::Branch ${BRANCH} pushed, but GitHub Actions is not permitted to create PRs. Enable 'Allow GitHub Actions to create and approve pull requests' in Settings -> Actions -> General, or open the PR manually."
               PR_URL="https://github.com/${REPO}/pull/new/${BRANCH}"
@@ -423,13 +441,65 @@ jobs:
             fi
           fi
 
+          MERGE_STATUS="Skipped (PR not created)"
+          if [[ -n "$PR_NUMBER" ]]; then
+            if [[ "$AUTO_MERGE" != "true" ]]; then
+              MERGE_STATUS="Skipped (auto_merge=false)"
+            else
+              set +e
+              MERGE_OUT="$(gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --delete-branch 2>&1)"
+              MERGE_RC=$?
+              if [[ "$MERGE_RC" -ne 0 ]] && echo "$MERGE_OUT" | grep -qi "squash"; then
+                MERGE_OUT="$(gh pr merge "$PR_NUMBER" --repo "$REPO" --merge --delete-branch 2>&1)"
+                MERGE_RC=$?
+              fi
+              set -e
+
+              if [[ "$MERGE_RC" -eq 0 ]]; then
+                MERGE_STATUS="Merged immediately into \`main\`"
+                echo "Merged PR #${PR_NUMBER} into main."
+                # Merging with GITHUB_TOKEN does not trigger push-based workflows; dispatch android-build.yml
+                # best-effort so a new prerelease APK is built automatically with the updated mapping.
+                if [[ "$HAS_CUSTOM_AUTO_MERGE_TOKEN" != "true" ]]; then
+                  if gh workflow run android-build.yml --repo "$REPO" --ref main; then
+                    MERGE_STATUS="${MERGE_STATUS} (dispatched \`android-build.yml\`)"
+                  else
+                    echo "::warning::PR #${PR_NUMBER} merged, but dispatching android-build.yml failed; trigger it manually if needed."
+                  fi
+                fi
+              else
+                echo "Immediate merge did not complete (${MERGE_OUT}); falling back to auto-merge..."
+                set +e
+                AUTO_OUT="$(gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash --delete-branch 2>&1)"
+                AUTO_RC=$?
+                if [[ "$AUTO_RC" -ne 0 ]] && echo "$AUTO_OUT" | grep -qi "squash"; then
+                  AUTO_OUT="$(gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --merge --delete-branch 2>&1)"
+                  AUTO_RC=$?
+                fi
+                set -e
+
+                if [[ "$AUTO_RC" -eq 0 ]]; then
+                  MERGE_STATUS="Auto-merge enabled (waiting on required checks)"
+                  echo "Enabled auto-merge for PR #${PR_NUMBER}."
+                elif echo "${MERGE_OUT} ${AUTO_OUT}" | grep -qiE "auto merge is not allowed|auto-merge is not enabled|not permitted|review|protected branch|base branch policy|branch protection"; then
+                  echo "::warning::PR #${PR_NUMBER} created, but auto-merge was blocked by repository policy: ${AUTO_OUT}. Enable 'Allow auto-merge' in Settings -> General (or configure AUTO_MERGE_TOKEN secret) to merge automatically."
+                  MERGE_STATUS="Pending manual merge (blocked by repository policy)"
+                else
+                  echo "$AUTO_OUT" >&2
+                  exit "$AUTO_RC"
+                fi
+              fi
+            fi
+          fi
+
           {
-            echo "## Netflix Mapping Updater — PR Ready"
+            echo "## Netflix Mapping Updater — ${MERGE_STATUS}"
             echo ""
             echo "- **Version**: \`${MAPPED_VERSION_NAME}\` (\`${MAPPED_VERSION_CODE}\`)"
             echo "- **classes4.dex SHA-256**: \`${CLASSES4_SHA256}\`"
             echo "- **Symbols / Colors**: ${MAPPED_SYMBOL_COUNT} symbols, ${MAPPED_COLOR_COUNT} color IDs"
             echo "- **Pull Request**: ${PR_URL}"
+            echo "- **Auto-Merge**: ${MERGE_STATUS}"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Ensure temporary APK and decompiled files are always cleaned up
