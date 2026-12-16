@@ -66,7 +66,6 @@ public final class ScarletModule extends XposedModule {
             preferenceListener = (preferences, key) -> {
                 if (key == null
                         || ScarletConfig.PREF_DEBUG_LOGGING.equals(key)
-                        || ScarletConfig.PREF_CUSTOM_MAPPING_JSON.equals(key)
                         || ScarletConfig.PREF_OBSERVE_AD_BREAK_CALLBACKS.equals(key)
                         || ScarletConfig.PREF_OBSERVE_AD_PLAYGRAPH.equals(key)
                         || ScarletConfig.PREF_BLOCK_VIDEO_ADS.equals(key)
