@@ -6,9 +6,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -23,9 +21,6 @@ import java.util.Map;
  * and runtime-target-independent behavior.
  */
 public final class AdBlockerBehaviorTest {
-
-    @Rule
-    public final TemporaryFolder tempFolder = new TemporaryFolder();
 
     /** Synthetic stand-in for Netflix's {@code o.jCc} (manifest AdBreak). */
     private static final class FakeAdBreak {
