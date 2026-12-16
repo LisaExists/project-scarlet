@@ -557,6 +557,7 @@ public final class NetflixQolEngine {
     private volatile boolean debugLogging;
     private volatile Config config = Config.EMPTY;
     private volatile NetflixMappingProfile mappingProfile;
+    private volatile NetflixRuntimeTargets runtimeTargets;
     private volatile boolean profileExplicitlySet;
     private volatile WeakReference<Activity> resumedActivityRef = new WeakReference<>(null);
     private volatile boolean playerScanActive;
@@ -626,6 +627,13 @@ public final class NetflixQolEngine {
         this.mappingProfile = profile;
         this.profileExplicitlySet = true;
         if (enabled && profile != null) {
+            reconcileHooks();
+        }
+    }
+
+    synchronized void setRuntimeTargets(NetflixRuntimeTargets targets) {
+        this.runtimeTargets = targets;
+        if (enabled) {
             reconcileHooks();
         }
     }
@@ -2495,13 +2503,11 @@ public final class NetflixQolEngine {
     }
 
     private boolean isVideoPlayerActivity(Activity activity) {
-        if (activity == null) {
-            return false;
-        }
-        return NetflixThemeEngine.isVideoPlayerClassName(
-                activity.getClass().getName(), currentProfileOrDefault());
+        if (activity == null) return false;
+        NetflixRuntimeTargets targets = runtimeTargets;
+        return targets != null && NetflixThemeEngine.isVideoPlayerClassName(
+                activity.getClass().getName(), targets);
     }
-
     private boolean isVideoPlayerContext(Context context) {
         Activity activity = unwrapActivity(context);
         if (activity != null) {

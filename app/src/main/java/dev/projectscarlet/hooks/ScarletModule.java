@@ -155,6 +155,9 @@ public final class ScarletModule extends XposedModule {
                 if (themeEngine != null) {
                     themeEngine.setRuntimeTargets(discovery.targets);
                 }
+                if (qolEngine != null) {
+                    qolEngine.setRuntimeTargets(discovery.targets);
+                }
                 setProfileOnAllHooks(resolvedProfile);
                 if (!discovery.fromCache) {
                     preferences.edit()

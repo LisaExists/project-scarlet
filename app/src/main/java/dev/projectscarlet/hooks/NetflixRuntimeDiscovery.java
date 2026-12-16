@@ -739,9 +739,9 @@ public final class NetflixRuntimeDiscovery {
                         && p[2] == float.class && p[3] == float.class));
 
         // ViewOutlineProvider targets, found by class relationship and field layout.
-        Class<?> outlineProvider = classes.get(NetflixMappingProfile.SYM_VIEW_OUTLINE_PROVIDER_CLASS);
+        Class<?> mappedOutlineProvider = classes.get(NetflixMappingProfile.SYM_VIEW_OUTLINE_PROVIDER_CLASS);
         putMethod(symbols, methods, "viewOutlineGetOutlineMethod",
-                findUniqueDeclaredMethod(outlineProvider, m -> m.getReturnType() == void.class
+                findUniqueDeclaredMethod(mappedOutlineProvider, m -> m.getReturnType() == void.class
                         && java.util.Arrays.equals(m.getParameterTypes(),
                                 new Class<?>[]{android.view.View.class, android.graphics.Outline.class})));
 
