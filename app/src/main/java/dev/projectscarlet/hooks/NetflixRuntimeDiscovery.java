@@ -4,13 +4,17 @@ import org.luckypray.dexkit.DexKitBridge;
 import org.luckypray.dexkit.query.FindClass;
 import org.luckypray.dexkit.query.FindMethod;
 import org.luckypray.dexkit.query.matchers.ClassMatcher;
+import org.luckypray.dexkit.query.matchers.FieldMatcher;
+import org.luckypray.dexkit.query.matchers.FieldsMatcher;
 import org.luckypray.dexkit.query.matchers.MethodMatcher;
+import org.luckypray.dexkit.query.matchers.MethodsMatcher;
 import org.luckypray.dexkit.result.MethodData;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.security.MessageDigest;
 import org.json.JSONObject;
 
@@ -312,7 +316,91 @@ public final class NetflixRuntimeDiscovery {
         putKnownClass(classLoader, "com.netflix.mediaclient.ui.player.PlayerActivity",
                 NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS, symbols, resolvedClasses);
 
+        // Structural-only Android/Compose targets. These do not expose reliable descriptive
+        // string constants, so match their superclass and complete member shapes instead.
+        putUniqueClassByMatcher(bridge, classLoader,
+                "composeSnapshotFactoryClass", symbols, resolvedClasses,
+                ClassMatcher.create().methods(MethodsMatcher.create().add(
+                        MethodMatcher.create()
+                                .modifiers(Modifier.PUBLIC | Modifier.STATIC)
+                                .returnType("androidx.compose.runtime.ParcelableSnapshotMutableState")
+                                .paramTypes("java.lang.Object"))));
+
+        putUniqueClassByMatcher(bridge, classLoader,
+                "viewOutlineProviderClass", symbols, resolvedClasses,
+                ClassMatcher.create()
+                        .superClass("android.view.ViewOutlineProvider")
+                        .methods(MethodsMatcher.create().add(
+                                MethodMatcher.create().returnType("void")
+                                        .paramTypes("android.view.View", "android.graphics.Outline")))
+                        .fields(FieldsMatcher.create()
+                                .add(FieldMatcher.create().type("int"))
+                                .add(FieldMatcher.create().type("boolean"))
+                                .add(FieldMatcher.create().type("android.graphics.Rect"))));
+
+        putUniqueClassByMatcher(bridge, classLoader,
+                "epoxySpacingDecoratorClass", symbols, resolvedClasses,
+                ClassMatcher.create()
+                        .superClass("androidx.recyclerview.widget.RecyclerView$ItemDecoration")
+                        .methods(MethodsMatcher.create().add(
+                                MethodMatcher.create().name("getItemOffsets")
+                                        .returnType("void")
+                                        .paramTypes("android.graphics.Rect", "android.view.View",
+                                                "androidx.recyclerview.widget.RecyclerView",
+                                                "androidx.recyclerview.widget.RecyclerView$State"))));
+
+        putKnownClass(classLoader,
+                "com.netflix.android.widgetry.widget.tabs.BottomTab",
+                "bottomTabInterface", symbols, resolvedClasses);
+
+        Class<?> flagsClass = resolvedClasses.get(
+                NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS);
+        if (flagsClass != null) {
+            putUniqueClassByMatcher(bridge, classLoader,
+                    NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS, symbols,
+                    resolvedClasses,
+                    ClassMatcher.create().methods(MethodsMatcher.create().add(
+                            MethodMatcher.create().modifiers(Modifier.PUBLIC)
+                                    .returnType(flagsClass.getName()).paramTypes())));
+        }
+
+        Class<?> borderNodeClass = resolvedClasses.get(
+                NetflixMappingProfile.SYM_COMPOSE_BORDER_NODE_CLASS);
+        if (borderNodeClass != null) {
+            // The border-modifier implementation is the unique Netflix/Compose class that
+            // constructs the discovered BorderModifierNodeElement from a Modifier factory.
+            putUniqueClassByMatcher(bridge, classLoader,
+                    NetflixMappingProfile.SYM_COMPOSE_BORDER_MOD_CLASS, symbols, resolvedClasses,
+                    ClassMatcher.create().methods(MethodsMatcher.create().add(
+                            MethodMatcher.create().returnType("androidx.compose.ui.Modifier")
+                                    .usingStrings("BorderModifierNodeElement"))));
+        }
+
+        // AdBreak payload objects are not reliably named in Kotlin data-class renderings.
+        // Match the broker's payload shape: one long location, one List, and one boolean flag.
+        putUniqueClassByMatcher(bridge, classLoader, "adPlaygraphBreakClass", symbols,
+                resolvedClasses, ClassMatcher.create().fields(FieldsMatcher.create()
+                        .add(FieldMatcher.create().type("long"))
+                        .add(FieldMatcher.create().type("java.util.List"))
+                        .add(FieldMatcher.create().type("boolean"))));
+
         return symbols;
+    }
+
+    private static void putUniqueClassByMatcher(DexKitBridge bridge, ClassLoader classLoader,
+                                                   String symbol, Map<String, String> out,
+                                                   Map<String, Class<?>> resolvedClasses,
+                                                   ClassMatcher matcher) {
+        try {
+            var matches = bridge.findClass(FindClass.create().matcher(matcher));
+            if (matches == null || matches.size() != 1) return;
+            String name = matches.get(0).getName();
+            Class<?> resolved = Class.forName(name, false, classLoader);
+            out.put(symbol, name);
+            resolvedClasses.put(symbol, resolved);
+        } catch (Throwable ignored) {
+            // Structural candidates must be unique and loadable through Netflix's class loader.
+        }
     }
 
     private static void putUniqueClassByStrings(DexKitBridge bridge, ClassLoader classLoader,

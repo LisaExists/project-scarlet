@@ -1126,6 +1126,11 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
             with self.subTest(runtime_anchor=semantic_anchor):
                 self.assertIn(semantic_anchor, resolver)
         self.assertIn("ClassMatcher.create().usingStrings(anchors)", resolver)
+        self.assertIn("putUniqueClassByMatcher", resolver)
+        self.assertIn('superClass("android.view.ViewOutlineProvider")', resolver)
+        self.assertIn('superClass("androidx.recyclerview.widget.RecyclerView$ItemDecoration")', resolver)
+        self.assertIn('com.netflix.android.widgetry.widget.tabs.BottomTab', resolver)
+        self.assertIn('androidx.compose.runtime.ParcelableSnapshotMutableState', resolver)
         self.assertIn("setRuntimeIngestMethod(discovery.vodIngestMethod)", self.scarlet_module)
         self.assertIn("setRuntimePausedEventClass(discovery.resolvedClasses.get(", self.scarlet_module)
         self.assertIn("runtimePausedEventClass", self.pause_blocker)
