@@ -84,7 +84,7 @@ public final class NetflixRuntimeDiscovery {
     }
 
     public static Result resolve(String apkPath, ClassLoader classLoader,
-                                 String classes4Sha256, String cachedFingerprint,
+                                 String cachedFingerprint,
                                  String cachedProfileJson) {
         String fingerprint = sha256File(apkPath);
         if (fingerprint == null) {
