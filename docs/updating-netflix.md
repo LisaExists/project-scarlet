@@ -1,6 +1,6 @@
 # Netflix Runtime Discovery
 
-Project Scarlet resolves Netflix implementation targets from the installed APK at runtime with DexKit. There is no release-specific mapping JSON, built-in obfuscated-name registry, or classes4.dex compatibility gate.
+Project Scarlet resolves Netflix implementation targets from the installed APK at runtime with DexKit. There is no release-specific mapping JSON, built-in obfuscated-name registry, or classes4.dex compatibility gate. The resolver is intentionally conservative: features whose full target contract cannot be uniquely established remain disabled rather than falling back to an old profile.
 
 ## Runtime lifecycle
 
