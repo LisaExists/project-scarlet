@@ -5,7 +5,7 @@
 [![Android Module Build](https://github.com/LisaExists/project-scarlet/actions/workflows/android-build.yml/badge.svg)](https://github.com/LisaExists/scarlet/actions/workflows/android-build.yml)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![libxposed API 102](https://img.shields.io/badge/libxposed-API%20102-B3261E)
-![Netflix 9.93.0 / 9.94.0](https://img.shields.io/badge/Netflix-9.93.0%20%7C%209.94.0-E50914?logo=netflix&logoColor=white)
+![Runtime Discovery](https://img.shields.io/badge/Netflix-runtime%20discovery-E50914?logo=netflix&logoColor=white)
 
 Project Scarlet is an Xposed (`libxposed` API 102) module for the official Netflix Android app. It lets you block ads, automate tedious playback prompts, strip out UI clutter, customize subtitles, and re-theme the entire app — all from a clean Material 3 Manager app.
 
@@ -47,8 +47,8 @@ Turn off any combination of clutter without leaving awkward blank spaces behind:
 
 ### Manager App
 - Organized into 5 tabs (**Home**, **AdBlock**, **Playback**, **Declutter**, **Themes**) with quick presets and instant in-app search.
-- **Backup & Restore** — Export and import all settings, saved themes, and custom mappings as a single `.scarlet.json` file.
-- **One-Tap Mapping Updates** — Pull newer Netflix build mappings straight from GitHub without reinstalling the app.
+- **Backup & Restore** — Export and import settings and saved themes as a single `.scarlet.json` file.
+- **Runtime Discovery Status** — View the installed APK fingerprint and whether semantic target discovery has completed.
 
 ---
 
@@ -65,18 +65,16 @@ Turn off any combination of clutter without leaving awkward blank spaces behind:
 1. Grab the latest APK from [GitHub Releases](https://github.com/LisaExists/project-scarlet/releases) and install it.
 2. Open **LSPosed / Vector Manager**, enable **Project Scarlet**, select **only Netflix (`com.netflix.mediaclient`)** in its scope, and tap **Apply**.
    > **Vector tip:** Project Scarlet locks its allowed scope to Netflix only (`staticScope=true`), but Vector still asks you to manually check Netflix and tap **Apply** once.
-3. Open **Project Scarlet** and confirm the status card shows **Module Active** with a matched Netflix build.
+3. Open **Project Scarlet** and confirm the status card shows **Module Active** and runtime-discovery status.
 4. Toggle on the features you want, then tap **App Info → Force Stop** and reopen Netflix.
 
 ---
 
 ## When Netflix Updates
 
-Netflix obfuscates its app differently on every release. Rather than guessing and crashing your app, Project Scarlet verifies your installed Netflix build first — if it doesn't recognize a new version, it safely stays out of the way.
+Netflix obfuscates its app differently on every release. Project Scarlet fingerprints the installed APK and discovers hook targets from semantic DEX evidence and structural signatures. An APK update invalidates the previous cache and triggers a fresh discovery pass automatically. If a target is missing or ambiguous, the affected feature remains disabled rather than using a stale mapping.
 
-When a new Netflix update drops:
-1. Open **Project Scarlet** and tap **Check for Mapping Updates** to download the latest mapping directly from GitHub (no APK rebuild needed).
-2. If the new build isn't mapped yet, you can trigger the automated GitHub workflow or generate a mapping JSON locally — see [docs/updating-netflix.md](docs/updating-netflix.md).
+There is no per-release mapping JSON, registry sync, or manual mapping update step. See [the runtime discovery guide](docs/updating-netflix.md) for the resolver lifecycle and extension process.
 
 ---
 
@@ -94,7 +92,7 @@ When a new Netflix update drops:
 Want to dig into how theming works, map a new Netflix build, or compile Project Scarlet yourself?
 
 - **[Theme System & Developer Guide](docs/theming.md)** — Token schema, CSS variable syntax, Live Preview architecture, and letterboxing rules.
-- **[Updating to Newer Netflix Versions](docs/updating-netflix.md)** — Automated CI updater, local `update_netflix_mappings.py` workflow, and hot-importing JSON mappings.
+- **[Netflix Runtime Discovery](docs/updating-netflix.md)** — DexKit discovery, APK fingerprint cache, structural validation, and adding semantic resolvers.
 - **[Netflix 9.93.0 Investigation Notes](docs/investigation/initial-netflix-ad-analysis.md)** — Initial static analysis log.
 
 <details>
@@ -115,15 +113,10 @@ python3 -m unittest discover -s tests -v
 gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 ```
 
-### Generate & Sync a New Netflix Mapping
+### Runtime discovery tests
 ```bash
-python3 tools/update_netflix_mappings.py \
-  decompiled/netflix-<version> \
-  --apk /path/to/netflix-<version>.apk \
-  --output-dir mappings \
-  --sync-registry
-
-python3 tools/sync_netflix_registry.py --check
+python3 -m unittest discover -s tests -v
+gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 ```
 
 </details>
