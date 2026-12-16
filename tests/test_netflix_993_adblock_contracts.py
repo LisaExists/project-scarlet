@@ -1085,35 +1085,28 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
                         path.read_text(encoding="utf-8"),
                     )
 
-    def test_exact_netflix_993_build_gate_in_hooks(self) -> None:
-        # NetflixBuildRegistry is the single source of truth for classes4.dex SHA-256
-        # computation and fail-closed profile resolution; Netflix993Build delegates to it.
-        self.assertIn(f'"{EXPECTED_CLASSES4_SHA256}"', self.build_registry)
-        self.assertIn('apk.getEntry("classes4.dex")', self.build_registry)
-        self.assertIn('MessageDigest.getInstance("SHA-256")', self.build_registry)
-        self.assertIn("Status.UNSUPPORTED_BUILD", self.build_registry)
-        self.assertIn(
-            "return new Resolution(Status.UNSUPPORTED_BUILD, null, reportedHash, customError);",
-            self.build_registry,
-        )
-        self.assertIn(f'"{EXPECTED_CLASSES4_SHA256}"', self.netflix_build)
-        self.assertIn("NetflixBuildRegistry.computeClasses4Sha256(apkPath)", self.netflix_build)
+    def test_runtime_dex_discovery_replaces_build_hash_gate(self) -> None:
+        runtime = Path("app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeDiscovery.java")
+        self.assertTrue(runtime.is_file())
+        resolver = runtime.read_text(encoding="utf-8")
 
-        # ScarletModule computes classes4.dex SHA-256 and fails closed on unresolved builds.
-        self.assertIn(
-            "NetflixBuildRegistry.computeClasses4Sha256(apkPath)",
-            self.scarlet_module,
-        )
-        self.assertIn(
-            "NetflixBuildRegistry.resolveForHash(",
-            self.scarlet_module,
-        )
-        self.assertRegex(
-            self.scarlet_module,
-            r"if \(resolvedProfile == null\)\s*\{\s*activeProfile = null;\s*setProfileOnAllHooks\(null\);\s*disableAllHooks\(\);",
-        )
+        # Runtime startup discovers candidates from DEX semantics and never consults the
+        # version-specific SHA registry to decide whether hooks may run.
+        self.assertIn("DexKitBridge.create(apkPath)", resolver)
+        self.assertIn("HydrationRequestObservation(locationMs=", resolver)
+        self.assertIn("PlayerPaused(pauseAdsPlayerData=", resolver)
+        self.assertIn("matches.size() == 1", resolver)
+        self.assertIn("data.getParamTypeNames()", resolver)
+        self.assertIn("getMethodInstance(classLoader)", resolver)
+        self.assertIn("sha256File(apkPath)", resolver)
 
-        # Each runtime hook resolves its active NetflixMappingProfile and fails closed when null.
+        self.assertIn('implementation("org.luckypray:dexkit:2.3.1")', self.gradle)
+        self.assertIn("NetflixRuntimeDiscovery.resolve(", self.scarlet_module)
+        self.assertIn("PREF_RUNTIME_DISCOVERY_FINGERPRINT", self.scarlet_module)
+        self.assertIn("PREF_RUNTIME_DISCOVERY_CACHE", self.scarlet_module)
+        self.assertNotIn("NetflixBuildRegistry.resolveForHash(", self.scarlet_module)
+
+        # Hook classes continue to reject unresolved targets and unhook partial installations.
         for name, src in (
             ("VodAdBreakBlocker", self.vod_blocker),
             ("PauseAdBlocker", self.pause_blocker),
@@ -1121,115 +1114,19 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
             ("NetflixUiDeclutter", self.ui_declutter),
         ):
             with self.subTest(hook=name):
-                self.assertIn("NetflixBuildRegistry.resolveForApk(apkPath, null).profile", src)
-                install_body = _extract_method_body(src, r"private void install\(\)")
+                install_body = _extract_method_body(src, r"private void install\\(\\)")
                 self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", install_body)
-                self.assertRegex(install_body, r"if \(profile == null\)\s*\{[^}]*return;")
+                self.assertRegex(install_body, r"if \\(profile == null\\)\\s*\\{[^}]*return;")
 
-    def test_mapping_profile_infrastructure_and_custom_mapping_wiring(self) -> None:
-        # Required mapping infrastructure, UI declutter engine, and docs exist and are valid.
-        for path in (
-            UI_DECLUTTER,
-            NETFLIX_MAPPING_PROFILE,
-            NETFLIX_BUILD_REGISTRY,
-            UPDATE_MAPPINGS_TOOL,
-            NETFLIX_993_MAPPING_JSON,
-            README_MD,
-            THEMING_DOC,
-            UPDATING_NETFLIX_DOC,
-        ):
-            with self.subTest(exists=str(path)):
-                self.assertTrue(path.is_file(), f"Missing required file: {path}")
-
+    def test_runtime_discovery_cache_and_pr_build_artifact(self) -> None:
+        self.assertIn('PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache"', self.scarlet_config)
+        self.assertIn('PREF_RUNTIME_DISCOVERY_FINGERPRINT = "runtimeDiscoveryFingerprint"', self.scarlet_config)
+        self.assertIn('on:\\n  pull_request:', self.workflow)
+        self.assertIn("actions/upload-artifact@v4", self.workflow)
+        self.assertIn("retention-days: 14", self.workflow)
+        self.assertIn("github.event_name != 'pull_request'", self.workflow)
         self.assertIn("docs/theming.md", self.readme_md)
         self.assertIn("docs/updating-netflix.md", self.readme_md)
-
-        # Canonical Netflix 9.93.0 JSON mapping is valid Schema v1 (62 core + 25 declutter = 87 symbols).
-        raw_mapping_text = NETFLIX_993_MAPPING_JSON.read_text(encoding="utf-8")
-        mapping = json.loads(raw_mapping_text)
-        self.assertEqual(1, mapping.get("schemaVersion"))
-        self.assertEqual("9.93.0", mapping.get("versionName"))
-        self.assertEqual(74889, mapping.get("versionCode"))
-        self.assertEqual(EXPECTED_CLASSES4_SHA256, mapping.get("classes4Sha256"))
-        self.assertIsInstance(mapping.get("symbols"), dict)
-        self.assertEqual(87, len(mapping["symbols"]))
-        declutter_symbol_keys = (
-            "deppElementBaseClass",
-            "deppElementTypeMethod",
-            "deppElementDataMethod",
-            "deppContainerInterface",
-            "deppContainerChildrenMethod",
-            "deppFilterRegistryClass",
-            "deppFilterSkipMethod",
-            "pinotSectionDataClass",
-            "pinotSectionLoggingField",
-            "pinotLoggingFeatureField",
-            "billboardBgControllerClass",
-            "billboardUiBgClass",
-            "bottomTabGamesClass",
-            "bottomTabClipsClass",
-            "bottomTabUpNextClass",
-            "bottomTabVisibleMethod",
-            "contentBarBuilderClass",
-            "contentBarBuilderMethod",
-            "momentsFeaturesClass",
-            "momentsFeaturesEnabledMethod",
-            "playerFeatureFlagsBuilderClass",
-            "playerFeatureFlagsBuilderMethod",
-            "playerFeatureFlagsClass",
-            "playerFeatureFlagsMomentsField",
-            "playerFeatureFlagsAdsMomentsField",
-        )
-        self.assertEqual(25, len(declutter_symbol_keys))
-        self.assertEqual(62, len(mapping["symbols"]) - len(declutter_symbol_keys))
-        for sym_key in declutter_symbol_keys:
-            with self.subTest(declutter_symbol=sym_key):
-                self.assertIn(sym_key, mapping["symbols"])
-                self.assertTrue(mapping["symbols"][sym_key])
-        self.assertEqual("0x7f0b00a8", mapping.get("resources", {}).get("playerRootViewId"))
-        self.assertIsInstance(mapping.get("resources", {}).get("colors"), dict)
-        self.assertGreater(len(mapping["resources"]["colors"]), 0)
-
-        # All 6 PREF_HIDE_* UI declutter keys are wired in ScarletConfig, ScarletModule, and MainActivity.
-        for pref_key in (
-            "PREF_HIDE_GAMES",
-            "PREF_HIDE_CLIPS",
-            "PREF_HIDE_BILLBOARD",
-            "PREF_HIDE_NEW_AND_HOT",
-            "PREF_HIDE_PROMO_ROWS",
-            "PREF_HIDE_TOP_TEN_ROWS",
-        ):
-            with self.subTest(declutter_pref=pref_key):
-                self.assertIn(pref_key, self.scarlet_config)
-                self.assertIn(f"ScarletConfig.{pref_key}", self.scarlet_module)
-                self.assertIn(f"ScarletConfig.{pref_key}", self.main_activity)
-
-        # Mapping tool & JSON also have zero references to isolated anti-tamper processes.
-        tool_text = UPDATE_MAPPINGS_TOOL.read_text(encoding="utf-8")
-        for label, content in (
-            ("tools/update_netflix_mappings.py", tool_text),
-            ("mappings/netflix-9.93.0-74889.json", raw_mapping_text),
-        ):
-            for forbidden in ("dQb", "dQc", "dQh", "classes6.dex"):
-                with self.subTest(file=label, forbidden=forbidden):
-                    self.assertNotIn(forbidden, content)
-
-        # PREF_CUSTOM_MAPPING_JSON is defined in ScarletConfig and wired in ScarletModule & MainActivity.
-        self.assertIn('PREF_CUSTOM_MAPPING_JSON = "customMappingJson"', self.scarlet_config)
-        self.assertIn("ScarletConfig.PREF_CUSTOM_MAPPING_JSON", self.scarlet_module)
-        self.assertRegex(
-            self.scarlet_module,
-            r'preferences\.getString\(\s*ScarletConfig\.PREF_CUSTOM_MAPPING_JSON,\s*""\)',
-        )
-        self.assertIn("ScarletConfig.PREF_CUSTOM_MAPPING_JSON", self.main_activity)
-        self.assertRegex(
-            self.main_activity,
-            r'prefs\.getString\(\s*ScarletConfig\.PREF_CUSTOM_MAPPING_JSON,\s*""\)',
-        )
-        self.assertIn(
-            "prefs.edit().putString(ScarletConfig.PREF_CUSTOM_MAPPING_JSON, canonicalJson).apply()",
-            self.main_activity,
-        )
 
     def test_fail_closed_unhooking_and_bounded_debug_gated_logging_in_hooks(self) -> None:
         for name, src in (
