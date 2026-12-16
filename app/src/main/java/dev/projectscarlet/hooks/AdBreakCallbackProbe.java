@@ -33,8 +33,8 @@ final class AdBreakCallbackProbe {
     private final List<XposedInterface.HookHandle> handles = new ArrayList<>();
 
     private volatile boolean enabled;
-    private volatile NetflixRuntimeTargets mappingProfile;
-    private volatile boolean profileExplicitlySet;
+    private volatile NetflixRuntimeTargets runtimeTargets;
+    private volatile boolean runtimeTargetsExplicitlySet;
     private boolean installed;
     private Field callbackField;
     private Class<?> callbackBase;
@@ -57,18 +57,18 @@ final class AdBreakCallbackProbe {
             ClassLoader classLoader,
             String apkPath,
             NetflixRuntimeTargets profile,
-            boolean profileExplicitlySet
+            boolean runtimeTargetsExplicitlySet
     ) {
         this.module = module;
         this.classLoader = classLoader;
         this.apkPath = apkPath;
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = profileExplicitlySet;
+        this.runtimeTargets = profile;
+        this.runtimeTargetsExplicitlySet = runtimeTargetsExplicitlySet;
     }
 
     synchronized void setRuntimeTargets(NetflixRuntimeTargets profile) {
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = true;
+        this.runtimeTargets = profile;
+        this.runtimeTargetsExplicitlySet = true;
         if (enabled && !installed && profile != null) {
             install();
         }
@@ -95,28 +95,28 @@ final class AdBreakCallbackProbe {
         installed = false;
     }
 
-    private NetflixRuntimeTargets resolveActiveProfile() {
-        NetflixRuntimeTargets current = mappingProfile;
+    private NetflixRuntimeTargets resolveRuntimeTargets() {
+        NetflixRuntimeTargets current = runtimeTargets;
         if (current != null) {
             return current;
         }
-        if (profileExplicitlySet) {
+        if (runtimeTargetsExplicitlySet) {
             return null;
         }
         return null;
     }
 
     private void install() {
-        NetflixRuntimeTargets profile = resolveActiveProfile();
+        NetflixRuntimeTargets profile = resolveRuntimeTargets();
         if (profile == null) {
             safeLog(Log.WARN,
-                    "Observer refused: Netflix build has no verified mapping profile.");
+                    "Observer refused: Netflix build has no validated runtime targets.");
             return;
         }
 
         List<XposedInterface.HookHandle> pending = new ArrayList<>();
         try {
-            // Observe the profile-mapped adBreakCallbackClass Runnable dispatch when present.
+            // Observe the runtime-discovered adBreakCallbackClass Runnable dispatch when present.
             String callbackRunnableName = profile.getSymbol(
                     NetflixRuntimeSymbols.SYM_AD_BREAK_CALLBACK_CLASS);
             if (callbackRunnableName != null && !callbackRunnableName.isEmpty()) {
