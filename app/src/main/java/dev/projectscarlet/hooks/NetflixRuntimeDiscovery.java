@@ -34,8 +34,7 @@ import java.util.function.Predicate;
  * <p>Unlike the former build registry, this resolver never compares an installed DEX hash
  * against a version-specific allow-list. Stable semantic evidence (string constants and
  * method structure) is used to locate candidates, and ambiguous matches are rejected.
- * The resulting profile is a compatibility adapter for existing hook components; it contains
- * names discovered from the current APK, not names copied from a release mapping.
+ * The resulting target set contains names and live reflected objects discovered from the current APK.
  */
 public final class NetflixRuntimeDiscovery {
     private static final String VOD_INGEST_ANCHOR =
@@ -85,7 +84,7 @@ public final class NetflixRuntimeDiscovery {
 
     public static Result resolve(String apkPath, ClassLoader classLoader,
                                  String cachedFingerprint,
-                                 String cachedProfileJson) {
+                                 String cachedSymbolsJson) {
         String fingerprint = sha256File(apkPath);
         if (fingerprint == null) {
             return new Result(null, null, null, null,
@@ -93,8 +92,8 @@ public final class NetflixRuntimeDiscovery {
         }
 
         if (fingerprint.equalsIgnoreCase(cachedFingerprint)
-                && cachedProfileJson != null && !cachedProfileJson.isEmpty()) {
-            Map<String, String> cachedSymbols = parseCache(cachedProfileJson);
+                && cachedSymbolsJson != null && !cachedSymbolsJson.isEmpty()) {
+            Map<String, String> cachedSymbols = parseCache(cachedSymbolsJson);
             Map<String, Class<?>> cachedClasses =
                     cachedSymbols == null ? null : resolveCachedClasses(cachedSymbols, classLoader);
             if (cachedSymbols != null && cachedClasses != null) {
@@ -112,7 +111,7 @@ public final class NetflixRuntimeDiscovery {
                             cachedClasses, cachedMethods, cachedFields, cachedConstructors,
                             cachedSymbols, Collections.emptyMap(), 0);
                     return new Result(cachedVodMethod, cachedClasses, targets,
-                            fingerprint, null, true, cachedProfileJson);
+                            fingerprint, null, true, cachedSymbolsJson);
                 }
             }
         }
