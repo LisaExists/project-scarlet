@@ -135,7 +135,6 @@ public final class ScarletModule extends XposedModule {
             NetflixRuntimeDiscovery.Result discovery = NetflixRuntimeDiscovery.resolve(
                     detectedApkPath,
                     targetClassLoader,
-                    null,
                     preferences.getString(ScarletConfig.PREF_RUNTIME_DISCOVERY_FINGERPRINT, ""),
                     preferences.getString(ScarletConfig.PREF_RUNTIME_DISCOVERY_CACHE, "")
             );
