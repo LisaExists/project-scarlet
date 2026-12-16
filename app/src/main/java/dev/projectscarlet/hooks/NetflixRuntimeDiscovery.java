@@ -92,7 +92,7 @@ public final class NetflixRuntimeDiscovery {
             if (!symbols.containsKey(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS)
                     && !symbols.containsKey(NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS)) {
                 return new Result(null, fingerprint,
-                        "No unique supported ad targets were found in the installed DEX.", false);
+                        "No unique supported ad targets were found in the installed DEX.", false, null);
             }
 
             NetflixMappingProfile profile = createProfile(
@@ -102,7 +102,7 @@ public final class NetflixRuntimeDiscovery {
             String detail = error.getMessage();
             return new Result(null, fingerprint,
                     "Runtime DEX discovery failed: " + (detail == null
-                            ? error.getClass().getSimpleName() : detail), false);
+                            ? error.getClass().getSimpleName() : detail), false, null);
         }
     }
 
