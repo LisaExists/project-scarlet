@@ -623,16 +623,7 @@ public final class NetflixQolEngine {
         this.debugLogging = debugLogging;
     }
 
-    synchronized void setRuntimeTargets(NetflixRuntimeTargets profile) {
-        this.runtimeTargets = profile;
-        this.runtimeTargetsExplicitlySet = true;
-        if (enabled && profile != null) {
-            reconcileHooks();
-        }
-    }
-
     synchronized void setRuntimeTargets(NetflixRuntimeTargets targets) {
-        this.runtimeTargets = targets;
         this.runtimeTargets = targets;
         this.runtimeTargetsExplicitlySet = true;
         if (enabled) {
