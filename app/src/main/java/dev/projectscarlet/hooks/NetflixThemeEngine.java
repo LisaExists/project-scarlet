@@ -63,7 +63,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Runtime custom theme engine for Netflix 9.93.0 across Jetpack Compose (Hawkins &amp; Pinot)
+ * Runtime custom theme engine for Netflix across Jetpack Compose (Hawkins &amp; Pinot)
  * and Android Views/Epoxy/Resources.
  *
  * <p>Covers:
@@ -90,7 +90,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * </ul>
  *
  * <p>Never touches DRM, Widevine, playback pipelines, or anti-tamper code. Fails closed
- * on unknown Netflix builds or core reflection signature mismatches.
+ * when runtime targets are missing or core reflection signatures do not match.
  */
 public final class NetflixThemeEngine {
     private static final String TAG = "ProjectScarlet";
@@ -108,71 +108,7 @@ public final class NetflixThemeEngine {
     private static final float GRADIENT_PILL_GUARD_PX = 999.0f;
     private static final float COMPOSE_CIRCLE_GUARD_DP = 9999.0f;
 
-    // Core Hawkins classes (classes2.dex)
-    static final String TOKEN_CLASS = "com.netflix.hawkins.consumer.tokens.Token";
-    static final String TOKEN_COLOR_CLASS = "com.netflix.hawkins.consumer.tokens.Token$a";
-    static final String TOKEN_DIMEN_CLASS = "com.netflix.hawkins.consumer.tokens.Token$c";
-    static final String TOKEN_TYPOGRAPHY_CLASS = "com.netflix.hawkins.consumer.tokens.Token$d";
-    static final String APPEARANCE_CLASS = "com.netflix.hawkins.consumer.tokens.Appearance";
-    static final String COMPOSE_RESOLVER_CLASS = "o.fDg";
-    static final String COMPOSE_COLOR_MAP_BUILDER_CLASS = "o.fDf";
-    static final String COMPOSE_FUNCTION3_CLASS = "o.pcc";
-    static final String COMPOSE_COMPOSER_CLASS = "o.avO";
-    static final String VIEW_RESOLVER_CLASS = "o.fRG";
-    static final String TOKEN_NAME_METHOD = "d";
-    static final String COMPOSE_RESOLVE_METHOD = "e";
-    static final String VIEW_RESOLVE_DARK_METHOD = "a";
-    static final String VIEW_RESOLVE_APPEARANCE_METHOD = "e";
-
-    // Letterboxing protection targets (classes3.dex / classes4.dex / classes6.dex)
-    static final String PLAYER_ACTIVITY_CLASS = "com.netflix.mediaclient.ui.player.PlayerActivity";
-    static final String NON_MEMBER_PLAYER_ACTIVITY_CLASS = "o.ngu";
-    static final String LIGHTBOX_ACTIVITY_CLASS = "o.mao";
-    static final String NETFLIX_ACTIVITY_CLASS =
-            "com.netflix.mediaclient.android.activity.NetflixActivity";
-    static final String PLAYLIST_VIDEO_VIEW_CLASS = "o.jfT";
-    static final String SIMPLE_VIDEO_VIEW_CLASS = "o.jfX";
-    static final int PLAYER_FRAGMENT_ROOT_ID = 0x7f0b00a8;
-    static final int PLAYLIST_VIDEO_VIEW_ID = 0x7f0b05f3;
     static final int LETTERBOX_COLOR = 0xFF000000;
-
-    // Verified Compose primitive & Hawkins targets (classes.dex / classes2.dex / classes5.dex)
-    static final String COMPOSE_DIMEN_RESOLVER_CLASS = "o.fDl";
-    static final String COMPOSE_DP_CORNER_SIZE_CLASS = "o.Wr";
-    static final String COMPOSE_DENSITY_CLASS = "o.bbi";
-    static final String COMPOSE_ROUNDED_SHAPE_FACTORY_CLASS = "o.Wx";
-    static final String COMPOSE_BORDER_ELEMENT_CLASS = "o.Gl";
-    static final String COMPOSE_BORDER_FACTORY_CLASS = "o.Ge";
-    static final String COMPOSE_BORDER_STROKE_FACTORY_CLASS = "o.Gj";
-    static final String COMPOSE_MODIFIER_CLASS = "o.aDv";
-    static final String COMPOSE_BRUSH_CLASS = "o.aGX";
-    static final String COMPOSE_SHAPE_CLASS = "o.aHO";
-    static final String COMPOSE_ARRANGEMENT_SPACED_CLASS = "o.NA$i";
-    static final String COMPOSE_ARRANGEMENT_ALIGN_CLASS = "o.NA$f";
-    static final String COMPOSE_PADDING_ELEMENT_CLASS = "o.OT";
-    static final String COMPOSE_FUNCTION1_CLASS = "o.pbN";
-    static final String COMPOSE_PADDING_VALUES_CLASS = "o.Pa";
-
-    // Verified Android View & Epoxy targets (classes.dex / classes2.dex / classes3.dex)
-    static final String VIEW_OUTLINE_PROVIDER_DSM_CLASS = "o.dSM";
-    static final String VIEW_OUTLINE_PROVIDER_GTY_CLASS = "o.gTY";
-    static final String VIEW_OUTLINE_PROVIDER_GUO_CLASS = "o.gUO";
-    static final String VIEW_IMAGE_BORDER_DRAWABLE_CLASS = "o.gUi";
-    static final String BUTTON_DRAWABLE_CLASS = "o.gTJ";
-    static final String BUTTON_ATTRIBUTES_CLASS = "o.gTG";
-    static final String BUTTON_VIEW_CLASS = "o.gTZ";
-    static final String EPOXY_SPACING_DECORATOR_CLASS = "o.bXm";
-    static final String RECYCLER_VIEW_CLASS = "androidx.recyclerview.widget.RecyclerView";
-    static final String NETFLIX_TEXT_VIEW_CLASS = "o.gTW";
-
-    // Typography & Snapshot targets
-    static final String COMPOSE_TYPOGRAPHY_RESOLVER_CLASS = "o.fDL";
-    static final String COMPOSE_TEXT_STYLE_CLASS = "o.aXn";
-    static final String COMPOSE_FONT_WEIGHT_CLASS = "o.aYK";
-    static final String COMPOSE_FONT_FAMILY_CLASS = "o.aYy";
-    static final String VIEW_TYPOGRAPHY_RESOLVER_CLASS = "o.fRJ";
-    static final String SNAPSHOT_STATE_FACTORY_CLASS = "o.ayz";
-    static final String SNAPSHOT_STATE_CLASS = "o.ayw";
 
     private static final int MAX_LOG_EVENTS = 200;
 
@@ -3508,9 +3444,7 @@ public final class NetflixThemeEngine {
                     continue;
                 }
                 m.setAccessible(true);
-                if (TOKEN_NAME_METHOD.equals(name)
-                        || "getName".equals(name)
-                        || "name".equals(name)) {
+                if ("getName".equals(name) || "name".equals(name)) {
                     preferredMethods.add(m);
                 } else {
                     otherMethods.add(m);
