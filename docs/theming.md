@@ -4,6 +4,9 @@ This document describes the architecture, data model, CSS parser, Netflix 9.93.0
 
 > **Scope & Build Pinning**: All runtime hooks are strictly scoped to `com.netflix.mediaclient` `9.93.0` (build `74889`, `classes4.dex` SHA-256 `46240b89fcc0924457f4776784edc176b4c9f092d371e52f370734e573601d76`), disabled by default, quiet by default, and **fail closed** on unknown builds or core reflection mismatches.
 
+
+> **Runtime migration status (December 2026):** The legacy 9.93.0 mappings described below are historical implementation details and test fixtures, not a current runtime compatibility guarantee. The DexKit migration now resolves selected ad-blocking and playgraph targets directly from the installed APK. Theme/Hawkins methods, player UI classes, and AAPT2 resource IDs do not yet have runtime resolvers on this branch, so those theme hooks must remain fail-closed until that separate discovery work is complete. See [Netflix Runtime Discovery](updating-netflix.md) for the current resolver lifecycle and supported target set.
+
 ---
 
 ## Table of Contents
