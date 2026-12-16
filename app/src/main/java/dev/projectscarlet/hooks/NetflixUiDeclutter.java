@@ -569,7 +569,7 @@ public final class NetflixUiDeclutter {
     synchronized void setRuntimeTargets(NetflixRuntimeTargets profile) {
         this.runtimeTargets = profile;
         this.runtimeTargetsExplicitlySet = true;
-        if (installed && (profile == null || !profile != installedTargets)) {
+        if (installed && (profile == null || profile != installedTargets)) {
             unhookAll(true);
         }
         if (enabled && !installed && profile != null) {
