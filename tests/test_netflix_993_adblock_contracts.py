@@ -1160,8 +1160,8 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
             with self.subTest(legacy_registry_fallback=path):
                 self.assertNotIn("NetflixBuildRegistry", hook_src)
 
-        # Ad hooks consume executable objects directly; remaining engines are still
-        # on the compatibility adapter and keep their fail-closed profile check.
+        # Every active engine consumes the immutable runtime target set. No legacy
+        # mapping profile or registry remains in production hook code.
         for name, src in (
             ("VodAdBreakBlocker", self.vod_blocker),
             ("PauseAdBlocker", self.pause_blocker),
@@ -1171,14 +1171,12 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
                 install_body = _extract_method_body(src, r"private void install\(\)")
                 self.assertNotIn("NetflixMappingProfile", install_body)
                 self.assertIn("module.hook(", install_body)
-                self.assertIn("DexKit", install_body)
 
-        # Theme engine consumes live runtime objects; UI/QoL are the remaining adapters.
         theme_install = _extract_method_body(self.theme_engine, r"private void install\(\)")
         self.assertIn("NetflixRuntimeTargets targets = runtimeTargets", theme_install)
         self.assertIn("targets.getMethodTarget(", theme_install)
-        self.assertNotIn("NetflixMappingProfile profile = resolveActiveProfile();", theme_install)
-        self.assertNotIn("currentProfileOrDefault()", self.theme_engine)
+        self.assertNotIn("NetflixMappingProfile", self.theme_engine)
+        self.assertNotIn("NetflixBuildRegistry", self.theme_engine)
         self.assertNotIn("APP_COLOR_RES_PREFIX", self.theme_engine)
         self.assertNotIn("playerRootViewId", self.theme_engine)
         self.assertIn("isNetflixColorResource", self.theme_engine)
@@ -1187,13 +1185,17 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertNotIn('getStaticFieldValue(fontFamilyClass, "c")', self.theme_engine)
 
         ui_install = _extract_method_body(self.ui_declutter, r"private void install\(\)")
-        self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", ui_install)
+        self.assertIn("NetflixRuntimeTargets profile = resolveActiveProfile();", ui_install)
         self.assertRegex(ui_install, r"if \(profile == null\)\s*\{[^}]*return;")
+        self.assertIn("profile.hasDeclutterSymbols()", ui_install)
 
         qol_src = (HOOKS_DIR / "NetflixQolEngine.java").read_text(encoding="utf-8")
         reconcile_body = _extract_method_body(qol_src, r"private synchronized void reconcileHooks\(\)")
-        self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", reconcile_body)
+        self.assertIn("NetflixRuntimeTargets profile = resolveActiveProfile();", reconcile_body)
         self.assertIn("if (profile == null ||", reconcile_body)
+        for hook in (self.theme_engine, self.ui_declutter, qol_src):
+            self.assertNotIn("NetflixMappingProfile", hook)
+            self.assertNotIn("NetflixBuildRegistry", hook)
 
     def test_runtime_discovery_cache_and_pr_build_artifact(self) -> None:
         self.assertIn('PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache"', self.scarlet_config)
@@ -1357,79 +1359,34 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("__pycache__/", gitignore_lines)
         self.assertIn("*.log", gitignore_lines)
 
-        # Registry sync, APK fetcher, index.json, and updater workflow exist and are valid.
-        for path in (
-            SYNC_REGISTRY_TOOL,
-            FETCH_APK_TOOL,
-            MAPPINGS_INDEX_JSON,
-            UPDATE_MAPPINGS_WORKFLOW,
-            ANDROID_BUILD_WORKFLOW,
-        ):
-            with self.subTest(exists=str(path)):
-                self.assertTrue(path.is_file(), f"Missing required automation file: {path}")
+        # Runtime discovery replaces the versioned registry/update pipeline.
+        self.assertTrue(FETCH_APK_TOOL.is_file())
+        self.assertTrue(ANDROID_BUILD_WORKFLOW.is_file())
+        self.assertFalse(SYNC_REGISTRY_TOOL.exists())
+        self.assertFalse(MAPPINGS_INDEX_JSON.exists())
+        self.assertFalse(UPDATE_MAPPINGS_WORKFLOW.exists())
+        self.assertFalse(Path("tools/update_netflix_mappings.py").exists())
+        self.assertFalse(Path("app/src/main/java/dev/projectscarlet/hooks/NetflixBuildRegistry.java").exists())
+        self.assertFalse(Path("app/src/main/java/dev/projectscarlet/hooks/NetflixMappingProfile.java").exists())
 
-        index_data = json.loads(MAPPINGS_INDEX_JSON.read_text(encoding="utf-8"))
-        self.assertEqual(1, index_data.get("schemaVersion"))
-        profiles = index_data.get("profiles")
-        self.assertIsInstance(profiles, list)
-        self.assertGreaterEqual(len(profiles), 1)
-        latest = profiles[0]
-        self.assertEqual(latest.get("versionName"), index_data.get("latestVersionName"))
-        self.assertEqual(latest.get("versionCode"), index_data.get("latestVersionCode"))
-        self.assertEqual(latest.get("classes4Sha256"), index_data.get("latestClasses4Sha256"))
-        for entry in profiles:
-            self.assertGreaterEqual(entry.get("symbolCount", 0), 86)
-            self.assertLessEqual(entry.get("symbolCount", 0), 101)
-            self.assertGreater(entry.get("colorCount", 0), 0)
-        profile_993 = next(
-            (p for p in profiles if p.get("file") == "netflix-9.93.0-74889.json"),
-            None,
-        )
-        self.assertIsNotNone(profile_993, "Canonical netflix-9.93.0-74889.json missing from mappings/index.json")
-        self.assertEqual("9.93.0", profile_993.get("versionName"))
-        self.assertEqual(74889, profile_993.get("versionCode"))
-        self.assertEqual(EXPECTED_CLASSES4_SHA256, profile_993.get("classes4Sha256"))
-        self.assertEqual(87, profile_993.get("symbolCount"))
-        self.assertEqual(164, profile_993.get("colorCount"))
-
-        updater_yml = UPDATE_MAPPINGS_WORKFLOW.read_text(encoding="utf-8")
-        for expected_snippet in (
-            "workflow_dispatch:",
-            "schedule:",
-            "tools/fetch_netflix_apk.py",
-            "tools/update_netflix_mappings.py",
-            "tools/sync_netflix_registry.py --check",
-            "sha256sum --check",
-            "python3 -m unittest discover -s tests -v",
-            ":app:testDebugUnitTest :app:assembleDebug",
-        ):
-            with self.subTest(updater_snippet=expected_snippet):
-                self.assertIn(expected_snippet, updater_yml)
-
-        # android-build.yml still runs Python tests, JVM unit tests, debug APK assembly, and prerelease publishing.
         android_yml = ANDROID_BUILD_WORKFLOW.read_text(encoding="utf-8")
         for expected_snippet in (
             "tests/test_netflix_993_playgraph_signatures.py",
             "tests/test_netflix_993_adblock_contracts.py",
-            "tests/test_update_netflix_mappings.py",
             ":app:testDebugUnitTest",
             ":app:assembleDebug",
-            "gh release create",
-            "--prerelease",
+            "actions/upload-artifact@v4",
         ):
             with self.subTest(android_build_snippet=expected_snippet):
                 self.assertIn(expected_snippet, android_yml)
 
-        # Automation tools and workflows never reference isolated processes.
-        for label, path in (
-            ("tools/sync_netflix_registry.py", SYNC_REGISTRY_TOOL),
-            ("tools/fetch_netflix_apk.py", FETCH_APK_TOOL),
-            (".github/workflows/update-netflix-mappings.yml", UPDATE_MAPPINGS_WORKFLOW),
-        ):
+        # Runtime analysis automation must not reintroduce a version/hash mapping registry.
+        for path in Path(".github/workflows").glob("*.yml"):
             content = path.read_text(encoding="utf-8")
-            for forbidden in ("dQb", "dQc", "dQh", "classes6.dex"):
-                with self.subTest(file=label, forbidden=forbidden):
-                    self.assertNotIn(forbidden, content)
+            with self.subTest(workflow=str(path)):
+                self.assertNotIn("update_netflix_mappings.py", content)
+                self.assertNotIn("sync_netflix_registry.py", content)
+
 
 
 if __name__ == "__main__":
