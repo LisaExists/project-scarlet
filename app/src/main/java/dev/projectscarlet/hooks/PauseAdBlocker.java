@@ -149,7 +149,16 @@ final class PauseAdBlocker {
                 throw new ClassCastException("Runtime pause-event Class no longer matches profile");
             }
 
-            int dollarIdx = pausedEventClassName.indexOf('
+            int dollarIdx = pausedEventClassName.indexOf(36);
+            if (dollarIdx > 0) {
+                Class<?> baseEventClass = pausedEventClass.getSuperclass();
+                String expectedBaseName = pausedEventClassName.substring(0, dollarIdx);
+                if (baseEventClass == null || !expectedBaseName.equals(baseEventClass.getName())
+                        || !baseEventClass.isAssignableFrom(pausedEventClass)) {
+                    throw new ClassCastException(pausedEventClassName
+                            + " does not extend " + expectedBaseName);
+                }
+            }
 
             Constructor<?> constructor;
             Class<?> pauseAdsDataClass = null;
