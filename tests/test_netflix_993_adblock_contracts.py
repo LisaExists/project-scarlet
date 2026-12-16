@@ -1160,14 +1160,25 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
             with self.subTest(legacy_registry_fallback=path):
                 self.assertNotIn("NetflixBuildRegistry", hook_src)
 
-        # Hook classes continue to reject unresolved targets and unhook partial installations.
+        # Ad hooks consume executable objects directly; remaining engines are still
+        # on the compatibility adapter and keep their fail-closed profile check.
         for name, src in (
             ("VodAdBreakBlocker", self.vod_blocker),
             ("PauseAdBlocker", self.pause_blocker),
+            ("AdPlaygraphProbe", self.playgraph_probe),
+        ):
+            with self.subTest(direct_runtime_targets=name):
+                install_body = _extract_method_body(src, r"private void install\(\)")
+                self.assertNotIn("NetflixMappingProfile", install_body)
+                self.assertIn("module.hook(", install_body)
+                self.assertIn("DexKit", install_body)
+
+        for name, src in (
             ("NetflixThemeEngine", self.theme_engine),
             ("NetflixUiDeclutter", self.ui_declutter),
+            ("NetflixQolEngine", (HOOKS_DIR / "NetflixQolEngine.java").read_text(encoding="utf-8")),
         ):
-            with self.subTest(hook=name):
+            with self.subTest(compatibility_adapter=name):
                 install_body = _extract_method_body(src, r"private void install\(\)")
                 self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", install_body)
                 self.assertRegex(install_body, r"if \(profile == null\)\s*\{[^}]*return;")
