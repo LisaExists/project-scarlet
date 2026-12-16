@@ -933,10 +933,8 @@ public final class ScarletTheme {
             }
         }
 
-        if ((resId & APP_COLOR_RES_MASK) == APP_COLOR_RES_PREFIX
-                && isNetflixBrandRedRgb(originalArgb)) {
-            return preserveAlpha(originalArgb, colors.accent);
-        }
+        // Resource colors are remapped only when DexKit/runtime resource discovery
+        // assigned a semantic role. Never infer a role from a historical ID or RGB value.
         return null;
     }
 
