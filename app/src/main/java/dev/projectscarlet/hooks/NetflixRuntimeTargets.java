@@ -19,18 +19,22 @@ public final class NetflixRuntimeTargets {
     private final Map<String, Field> fields;
     private final Map<String, Constructor<?>> constructors;
     private final Map<Integer, String> resourceColorRoles;
+    private final Map<String, String> symbols;
     public final int playerRootViewId;
 
     NetflixRuntimeTargets(Map<String, Class<?>> classes,
                           Map<String, Method> methods,
                           Map<String, Field> fields,
                           Map<String, Constructor<?>> constructors,
+                          Map<String, String> symbols,
                           Map<Integer, String> resourceColorRoles,
                           int playerRootViewId) {
         this.classes = immutableCopy(classes);
         this.methods = immutableCopy(methods);
         this.fields = immutableCopy(fields);
         this.constructors = immutableCopy(constructors);
+        this.symbols = Collections.unmodifiableMap(new LinkedHashMap<>(
+                symbols == null ? Collections.emptyMap() : symbols));
         this.resourceColorRoles = Collections.unmodifiableMap(
                 new LinkedHashMap<>(resourceColorRoles == null
                         ? Collections.emptyMap() : resourceColorRoles));
@@ -74,6 +78,37 @@ public final class NetflixRuntimeTargets {
         return constructors;
     }
 
+    public String getSymbol(String key) {
+        return key == null ? null : symbols.get(key);
+    }
+
+    public Map<String, String> getSymbols() {
+        return symbols;
+    }
+
+    public boolean hasDeclutterSymbols() {
+        return hasAllSymbols(
+                NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS,
+                NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_TYPE_METHOD,
+                NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_DATA_METHOD,
+                NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_INTERFACE,
+                NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_CHILDREN_METHOD,
+                NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS,
+                NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD,
+                NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_CLASS,
+                NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_METHOD,
+                NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD);
+    }
+
+    public boolean hasAllSymbols(String... keys) {
+        if (keys == null) return true;
+        for (String key : keys) {
+            String value = symbols.get(key);
+            if (value == null || value.isEmpty()) return false;
+        }
+        return true;
+    }
+
     public Map<Integer, String> getResourceColorRoles() {
         return resourceColorRoles;
     }
@@ -112,6 +147,6 @@ public final class NetflixRuntimeTargets {
 
     public boolean isEmpty() {
         return classes.isEmpty() && methods.isEmpty() && fields.isEmpty()
-                && constructors.isEmpty();
+                && constructors.isEmpty() && symbols.isEmpty();
     }
 }
