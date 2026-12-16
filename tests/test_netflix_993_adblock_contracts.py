@@ -908,6 +908,7 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         cls.app_manifest = APP_MANIFEST.read_text(encoding="utf-8")
         cls.activity_main_layout = ACTIVITY_MAIN_LAYOUT.read_text(encoding="utf-8")
         cls.build_gradle = APP_BUILD_GRADLE.read_text(encoding="utf-8")
+        cls.workflow = ANDROID_BUILD_WORKFLOW.read_text(encoding="utf-8")
         cls.readme_md = README_MD.read_text(encoding="utf-8")
         cls.java_init_list = (XPOSED_META_DIR / "java_init.list").read_text(encoding="utf-8")
         cls.module_prop = (XPOSED_META_DIR / "module.prop").read_text(encoding="utf-8")
@@ -1100,7 +1101,7 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("getMethodInstance(classLoader)", resolver)
         self.assertIn("sha256File(apkPath)", resolver)
 
-        self.assertIn('implementation("org.luckypray:dexkit:2.3.1")', self.gradle)
+        self.assertIn('implementation("org.luckypray:dexkit:2.3.1")', self.build_gradle)
         self.assertIn("NetflixRuntimeDiscovery.resolve(", self.scarlet_module)
         self.assertIn("PREF_RUNTIME_DISCOVERY_FINGERPRINT", self.scarlet_module)
         self.assertIn("PREF_RUNTIME_DISCOVERY_CACHE", self.scarlet_module)
@@ -1114,14 +1115,14 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
             ("NetflixUiDeclutter", self.ui_declutter),
         ):
             with self.subTest(hook=name):
-                install_body = _extract_method_body(src, r"private void install\\(\\)")
+                install_body = _extract_method_body(src, r"private void install\(\)")
                 self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", install_body)
-                self.assertRegex(install_body, r"if \\(profile == null\\)\\s*\\{[^}]*return;")
+                self.assertRegex(install_body, r"if \(profile == null\)\s*\{[^}]*return;")
 
     def test_runtime_discovery_cache_and_pr_build_artifact(self) -> None:
         self.assertIn('PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache"', self.scarlet_config)
         self.assertIn('PREF_RUNTIME_DISCOVERY_FINGERPRINT = "runtimeDiscoveryFingerprint"', self.scarlet_config)
-        self.assertIn('on:\\n  pull_request:', self.workflow)
+        self.assertIn("on:\n  pull_request:", self.workflow)
         self.assertIn("actions/upload-artifact@v4", self.workflow)
         self.assertIn("retention-days: 14", self.workflow)
         self.assertIn("github.event_name != 'pull_request'", self.workflow)
