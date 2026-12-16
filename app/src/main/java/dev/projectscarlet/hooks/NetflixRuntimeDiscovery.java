@@ -182,6 +182,12 @@ public final class NetflixRuntimeDiscovery {
                 NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS, symbols, resolvedClasses);
         putUniqueClass(bridge, classLoader, PAUSE_METADATA_ANCHOR,
                 NetflixRuntimeSymbols.SYM_PAUSE_AD_METADATA_CLASS, symbols, resolvedClasses);
+
+        // The request/result envelope has a stable Kotlin diagnostic rendering. Callback
+        // implementations are discovered as subclasses of Netflix's public callback base.
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_AD_BREAK_RESULT_ENVELOPE_CLASS, symbols, resolvedClasses,
+                "AdBreakRequestResult(status=");
         putUniqueClass(bridge, classLoader, PLAYGRAPH_BROKER_ANCHOR,
                 NetflixRuntimeSymbols.SYM_AD_PLAYGRAPH_BROKER_CLASS, symbols, resolvedClasses);
         putUniqueClass(bridge, classLoader, SEGMENT_TIMESTAMP_ANCHOR,
@@ -334,6 +340,8 @@ public final class NetflixRuntimeDiscovery {
         putKnownClass(classLoader, "com.netflix.mediaclient.ui.player.PlayerActivity",
                 NetflixRuntimeSymbols.SYM_PLAYER_ACTIVITY_CLASS, symbols, resolvedClasses);
 
+        discoverCallbackImplementations(bridge, classLoader, symbols, resolvedClasses);
+
         // Structural-only Android/Compose targets. These do not expose reliable descriptive
         // string constants, so match their superclass and complete member shapes instead.
         putUniqueClassByMatcher(bridge, classLoader,
@@ -405,6 +413,50 @@ public final class NetflixRuntimeDiscovery {
         return symbols;
     }
 
+    private static void discoverCallbackImplementations(
+            DexKitBridge bridge,
+            ClassLoader classLoader,
+            Map<String, String> symbols,
+            Map<String, Class<?>> resolvedClasses
+    ) {
+        Class<?> envelope = resolvedClasses.get(
+                NetflixRuntimeSymbols.SYM_AD_BREAK_RESULT_ENVELOPE_CLASS);
+        if (envelope == null) return;
+        final String callbackBaseName =
+                "com.netflix.mediaclient.service.player.streamingplayback.exostreaming."
+                        + "AdBreakRequestResultCallbackWithSink";
+        try {
+            Class<?> callbackBase = Class.forName(callbackBaseName, false, classLoader);
+            var matches = bridge.findClass(FindClass.create().matcher(
+                    ClassMatcher.create().superClass(callbackBaseName)));
+            if (matches == null || matches.isEmpty()) return;
+            int index = 0;
+            for (var candidateData : matches) {
+                try {
+                    Class<?> candidate = Class.forName(candidateData.getName(), false, classLoader);
+                    if (candidate == callbackBase || !callbackBase.isAssignableFrom(candidate)) {
+                        continue;
+                    }
+                    Method callback = findUniqueDeclaredMethod(candidate, method -> {
+                        Class<?>[] parameters = method.getParameterTypes();
+                        return method.getReturnType() == void.class
+                                && parameters.length == 1 && parameters[0] == envelope;
+                    });
+                    if (callback == null) continue;
+                    String key = NetflixRuntimeSymbols.SYM_AD_BREAK_CALLBACK_CLASS_PREFIX
+                            + index + "Class";
+                    symbols.put(key, candidate.getName());
+                    resolvedClasses.put(key, candidate);
+                    index++;
+                } catch (Throwable ignored) {
+                    // One unavailable subclass must not invalidate other callback targets.
+                }
+            }
+        } catch (Throwable ignored) {
+            // Callback observation is optional; missing evidence leaves it disabled.
+        }
+    }
+
     private static void putUniqueClassByMatcher(DexKitBridge bridge, ClassLoader classLoader,
                                                    String symbol, Map<String, String> out,
                                                    Map<String, Class<?>> resolvedClasses,
@@ -450,6 +502,28 @@ public final class NetflixRuntimeDiscovery {
             putField(symbols, fields, "vodAdBreakPrerollField",
                     findUniqueField(breakClass, boolean.class));
             putField(symbols, fields, "vodAdBreakAdsField", findUniqueListField(breakClass));
+        }
+
+        Class<?> callbackEnvelope = classes.get(
+                NetflixRuntimeSymbols.SYM_AD_BREAK_RESULT_ENVELOPE_CLASS);
+        if (callbackEnvelope != null) {
+            for (Map.Entry<String, Class<?>> entry : classes.entrySet()) {
+                String classKey = entry.getKey();
+                if (!classKey.startsWith(
+                        NetflixRuntimeSymbols.SYM_AD_BREAK_CALLBACK_CLASS_PREFIX)
+                        || !classKey.endsWith("Class")) {
+                    continue;
+                }
+                String suffix = classKey.substring(
+                        NetflixRuntimeSymbols.SYM_AD_BREAK_CALLBACK_CLASS_PREFIX.length(),
+                        classKey.length() - "Class".length());
+                Method callback = findUniqueDeclaredMethod(entry.getValue(), method -> {
+                    Class<?>[] parameters = method.getParameterTypes();
+                    return method.getReturnType() == void.class
+                            && parameters.length == 1 && parameters[0] == callbackEnvelope;
+                });
+                putMethod(symbols, methods, "adBreakCallbackMethod" + suffix, callback);
+            }
         }
 
         Class<?> pauseEvent = classes.get(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS);
