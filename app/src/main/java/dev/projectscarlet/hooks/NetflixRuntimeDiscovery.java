@@ -101,7 +101,7 @@ public final class NetflixRuntimeDiscovery {
                     cachedSymbols == null ? null : resolveCachedClasses(cachedSymbols, classLoader);
             if (cachedSymbols != null && cachedClasses != null) {
                 Method cachedVodMethod = resolveCachedVodMethod(cachedSymbols, classLoader);
-                if (cachedSymbols.containsKey(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD)
+                if (cachedSymbols.containsKey(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD)
                         && cachedVodMethod == null) {
                     // A stale or incomplete cache is never trusted for executable targets.
                 } else {
@@ -129,8 +129,8 @@ public final class NetflixRuntimeDiscovery {
                 symbols = discoverSymbols(bridge, classLoader, resolvedMethods, resolvedClasses);
             }
 
-            if (!symbols.containsKey(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS)
-                    && !symbols.containsKey(NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS)) {
+            if (!symbols.containsKey(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS)
+                    && !symbols.containsKey(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS)) {
                 return new Result(null, null, resolvedClasses, null, fingerprint,
                         "No unique supported runtime targets were found in the installed DEX.", false, null);
             }
@@ -174,170 +174,170 @@ public final class NetflixRuntimeDiscovery {
             Method executable = validateMethod(vodIngest, classLoader);
             if (executable != null) {
                 resolvedMethods[0] = executable;
-                symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS,
+                symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS,
                         executable.getDeclaringClass().getName());
-                resolvedClasses.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS,
+                resolvedClasses.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS,
                         executable.getDeclaringClass());
-                symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD,
+                symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD,
                         executable.getName());
             }
         }
 
         putUniqueClass(bridge, classLoader, PAUSE_EVENT_ANCHOR,
-                NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS, symbols, resolvedClasses);
+                NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS, symbols, resolvedClasses);
         putUniqueClass(bridge, classLoader, PAUSE_METADATA_ANCHOR,
-                NetflixMappingProfile.SYM_PAUSE_AD_METADATA_CLASS, symbols, resolvedClasses);
+                NetflixRuntimeSymbols.SYM_PAUSE_AD_METADATA_CLASS, symbols, resolvedClasses);
         putUniqueClass(bridge, classLoader, PLAYGRAPH_BROKER_ANCHOR,
-                NetflixMappingProfile.SYM_AD_PLAYGRAPH_BROKER_CLASS, symbols, resolvedClasses);
+                NetflixRuntimeSymbols.SYM_AD_PLAYGRAPH_BROKER_CLASS, symbols, resolvedClasses);
         putUniqueClass(bridge, classLoader, SEGMENT_TIMESTAMP_ANCHOR,
-                NetflixMappingProfile.SYM_VOD_AD_SEGMENT_CLASS, symbols, resolvedClasses);
+                NetflixRuntimeSymbols.SYM_VOD_AD_SEGMENT_CLASS, symbols, resolvedClasses);
 
         // Hawkins token resolvers. These strings are emitted by the token classes'
         // stable diagnostic paths and are independent of R8-assigned class/member names.
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_HAWKINS_COLOR_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_CLASS, symbols, resolvedClasses,
                 "Could not find base color values");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_CLASS, symbols, resolvedClasses,
                 "Could not find dark color values for base theme");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_HAWKINS_DIMEN_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_CLASS, symbols, resolvedClasses,
                 "Could not find base dimension values");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_HAWKINS_TYPOGRAPHY_CLASS, symbols, resolvedClasses,
                 " typography values");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS, symbols, resolvedClasses,
                 "Typography token must have a value for the base theme");
 
         // Compose text, font, snapshot, shape and spacing models.
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_CLASS, symbols, resolvedClasses,
                 "TextStyle(color=", ", fontWeight=", ", lineHeight=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_CLASS, symbols, resolvedClasses,
                 "Font weight can be in range [1, 1000]. Current value: ",
                 "FontWeight(weight=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_FONT_FAMILY_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_FONT_FAMILY_CLASS, symbols, resolvedClasses,
                 "FontFamily.SansSerif", "FontFamily.Serif",
                 "FontFamily.Monospace", "FontFamily.Cursive");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_TEXT_UNIT_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_UNIT_CLASS, symbols, resolvedClasses,
                 "Cannot perform operation for Unspecified type.");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_CLASS, symbols, resolvedClasses,
                 "MutableState(value=", ")@");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_CORNER_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_CLASS, symbols, resolvedClasses,
                 "CornerSize(size = ", ".dp)");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_BORDER_NODE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_NODE_CLASS, symbols, resolvedClasses,
                 "BorderModifierNodeElement(width=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS, symbols, resolvedClasses,
                 "BorderStroke(width=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_SPACED_BY_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_SPACED_BY_CLASS, symbols, resolvedClasses,
                 "Arrangement#spacedAligned(", "Arrangement#SpaceAround");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_PADDING_ELEMENT_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_PADDING_ELEMENT_CLASS, symbols, resolvedClasses,
                 "Padding must be non-negative");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_PADDING_VALUES_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_PADDING_VALUES_CLASS, symbols, resolvedClasses,
                 "PaddingValues(start=", ", top=", ", end=", ", bottom=");
 
         // Android View / Netflix widgetry and player classes.
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_VIEW_OUTLINE_HELPER_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_HELPER_CLASS, symbols, resolvedClasses,
                 "|false|");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_NETFLIX_BUTTON_ATTRS_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_ATTRS_CLASS, symbols, resolvedClasses,
                 "NetflixButtonAttributes(strokeColor=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_NETFLIX_IMAGE_BORDER_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_NETFLIX_IMAGE_BORDER_CLASS, symbols, resolvedClasses,
                 "radius should be non negative");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_OVERLAY_HOST_CLASS, symbols, resolvedClasses,
                 "NonMemberPlayerActivity");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_AUX_HOST_CLASS, symbols, resolvedClasses,
                 "com.netflix.mediaclient.ui.games.impl.lightbox.LightBoxActivity.EXTRA_ITEM");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS, symbols, resolvedClasses,
                 "PlaylistVideoView", "onStarted not in correct state to load video");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS, symbols, resolvedClasses,
                 "SimpleVideoView", "%s detachPlaybackSession %s", "setSubtitleTrackById");
 
         // Pinot, Billboard, ContentBar and feature-flag state used by UI declutter.
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PINOT_SECTION_DATA_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PINOT_SECTION_DATA_CLASS, symbols, resolvedClasses,
                 "PinotSectionData(__typename=", ", loggingData=",
                 "LoggingData(__typename=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_BILLBOARD_BG_CONTROLLER_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_BILLBOARD_BG_CONTROLLER_CLASS, symbols, resolvedClasses,
                 "ComposeLolomoBackgroundControllerImpl",
                 "billboard dominantBackgroundColor was invalid");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_BILLBOARD_UI_BG_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_BILLBOARD_UI_BG_CLASS, symbols, resolvedClasses,
                 "LolomoUiBackground", "server dominantBackgroundColor was invalid");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS, symbols, resolvedClasses,
                 "contentMenu", "games", "new&Hot");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS, symbols, resolvedClasses,
                 "PlayerFeatureFlags(brightnessControlsSupported=", ", momentsEnabled=",
                 ", isMomentsForAdsPlanEnabled=");
 
         // Player QoL model and event classes. Inner event classes are matched on their
         // generated toString labels, then cross-checked against the shared outer event types.
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_THUMBS_INPUT_CLASS, symbols, resolvedClasses,
                 "ThumbsButtonsInput(topLevelVideoId=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_TOP_BAR_STATE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_TOP_BAR_STATE_CLASS, symbols, resolvedClasses,
                 "PlayerTopBarState(isVisible=", ", thumbsButtonsInput=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS, symbols, resolvedClasses,
                 "ContentAdvisoryState(videoId=", ", isAdvisoryDisabled=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS, symbols, resolvedClasses,
                 "PlayerBrightnessSliderState(value=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS, symbols, resolvedClasses,
                 "PlayerBrightnessChangedEvent(newBrightnessValue=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_STARTED_EVENT_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_STARTED_EVENT_CLASS, symbols, resolvedClasses,
                 "PlayerStarted(playbackItem=", ", brightnessValue=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_SVOD_EXPERIENCE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_SVOD_EXPERIENCE_CLASS, symbols, resolvedClasses,
                 "Svod(skipCreditsType=", ", isSkipCreditsVisible=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS, symbols, resolvedClasses,
                 "Interrupter(isPlayFromBeginningButtonVisible=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS, symbols, resolvedClasses,
                 "NextEpisodeSeamless(backgroundImageUrl=", ", thumbsButtonsInput=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS, symbols, resolvedClasses,
                 "OnSkipCreditsButtonClick(skipCreditsType=");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS, symbols, resolvedClasses,
                 "OnContinueWatchingClick");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS, symbols, resolvedClasses,
                 "OnNextEpisodeButtonClick");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS, symbols, resolvedClasses,
                 "OnWatchCreditsButtonClick");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_UI_STATE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_UI_STATE_CLASS, symbols, resolvedClasses,
                 "PlayerUiState(topBarState=", ", eventSink=");
 
         // The player activity is a public Android component and is not R8-obfuscated.
         putKnownClass(classLoader, "com.netflix.mediaclient.ui.player.PlayerActivity",
-                NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS, symbols, resolvedClasses);
+                NetflixRuntimeSymbols.SYM_PLAYER_ACTIVITY_CLASS, symbols, resolvedClasses);
 
         // Structural-only Android/Compose targets. These do not expose reliable descriptive
         // string constants, so match their superclass and complete member shapes instead.
@@ -377,10 +377,10 @@ public final class NetflixRuntimeDiscovery {
                 "bottomTabInterface", symbols, resolvedClasses);
 
         Class<?> flagsClass = resolvedClasses.get(
-                NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS);
+                NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS);
         if (flagsClass != null) {
             putUniqueClassByMatcher(bridge, classLoader,
-                    NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS, symbols,
+                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS, symbols,
                     resolvedClasses,
                     ClassMatcher.create().methods(MethodsMatcher.create().add(
                             MethodMatcher.create().modifiers(Modifier.PUBLIC)
@@ -388,12 +388,12 @@ public final class NetflixRuntimeDiscovery {
         }
 
         Class<?> borderNodeClass = resolvedClasses.get(
-                NetflixMappingProfile.SYM_COMPOSE_BORDER_NODE_CLASS);
+                NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_NODE_CLASS);
         if (borderNodeClass != null) {
             // The border-modifier implementation is the unique Netflix/Compose class that
             // constructs the discovered BorderModifierNodeElement from a Modifier factory.
             putUniqueClassByMatcher(bridge, classLoader,
-                    NetflixMappingProfile.SYM_COMPOSE_BORDER_MOD_CLASS, symbols, resolvedClasses,
+                    NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_MOD_CLASS, symbols, resolvedClasses,
                     ClassMatcher.create().methods(MethodsMatcher.create().add(
                             MethodMatcher.create().returnType("androidx.compose.ui.Modifier")
                                     .usingStrings("BorderModifierNodeElement"))));
@@ -436,7 +436,7 @@ public final class NetflixRuntimeDiscovery {
             ClassLoader classLoader
     ) {
         if (vodIngestMethod != null) {
-            methods.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD, vodIngestMethod);
+            methods.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD, vodIngestMethod);
         }
 
         Class<?> advertsClass = vodIngestMethod == null
@@ -457,7 +457,7 @@ public final class NetflixRuntimeDiscovery {
             putField(symbols, fields, "vodAdBreakAdsField", findUniqueListField(breakClass));
         }
 
-        Class<?> pauseEvent = classes.get(NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS);
+        Class<?> pauseEvent = classes.get(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS);
         if (pauseEvent != null) {
             Constructor<?> pauseCtor = findUniquePayloadConstructor(pauseEvent);
             if (pauseCtor != null) {
@@ -467,7 +467,7 @@ public final class NetflixRuntimeDiscovery {
             }
         }
 
-        Class<?> broker = classes.get(NetflixMappingProfile.SYM_AD_PLAYGRAPH_BROKER_CLASS);
+        Class<?> broker = classes.get(NetflixRuntimeSymbols.SYM_AD_PLAYGRAPH_BROKER_CLASS);
         if (broker != null) {
             putMethod(symbols, methods, "adPlaygraphAddBreaksMethod",
                     findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, long.class, List.class)));
@@ -480,25 +480,25 @@ public final class NetflixRuntimeDiscovery {
         }
 
         // Hawkins Compose and Android View color resolvers.
-        Class<?> hawkinsColor = classes.get(NetflixMappingProfile.SYM_HAWKINS_COLOR_CLASS);
+        Class<?> hawkinsColor = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_CLASS);
         Method composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
             Class<?>[] p = m.getParameterTypes();
             return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
                     && p.length == 2 && !p[0].isPrimitive() && p[1].isInterface();
         });
-        putMethod(symbols, methods, NetflixMappingProfile.SYM_HAWKINS_COLOR_METHOD, composeColor);
+        putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_METHOD, composeColor);
         if (composeColor != null) {
             classes.put("composeComposerClass", composeColor.getParameterTypes()[1]);
         }
 
-        Class<?> viewColor = classes.get(NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_CLASS);
+        Class<?> viewColor = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_CLASS);
         Method singleColor = findUniqueDeclaredMethod(viewColor, m -> {
             Class<?>[] p = m.getParameterTypes();
             return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == int.class
                     && p.length == 1 && !p[0].isPrimitive();
         });
         putMethod(symbols, methods,
-                NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE, singleColor);
+                NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE, singleColor);
         Class<?> tokenColor = singleColor == null ? null : singleColor.getParameterTypes()[0];
         if (tokenColor != null) classes.put("hawkinsTokenColorClass", tokenColor);
         Method multiColor = findUniqueDeclaredMethod(viewColor, m -> {
@@ -508,19 +508,19 @@ public final class NetflixRuntimeDiscovery {
                     && p[2] == int.class;
         });
         putMethod(symbols, methods,
-                NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI, multiColor);
+                NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI, multiColor);
         if (multiColor != null) {
             classes.put("hawkinsAppearanceClass", multiColor.getParameterTypes()[1]);
         }
 
         // Hawkins dimensions.
-        Class<?> dimenClass = classes.get(NetflixMappingProfile.SYM_HAWKINS_DIMEN_CLASS);
+        Class<?> dimenClass = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_CLASS);
         Method viewDimen = findUniqueDeclaredMethod(dimenClass, m -> {
             Class<?>[] p = m.getParameterTypes();
             return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == float.class
                     && p.length == 1 && !p[0].isPrimitive();
         });
-        putMethod(symbols, methods, NetflixMappingProfile.SYM_HAWKINS_DIMEN_VIEW_METHOD, viewDimen);
+        putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_VIEW_METHOD, viewDimen);
         if (viewDimen != null) classes.put("hawkinsTokenDimenClass", viewDimen.getParameterTypes()[0]);
         Class<?> dimenToken = viewDimen == null ? null : viewDimen.getParameterTypes()[0];
         Method composeDimen = findUniqueDeclaredMethod(dimenClass, m -> {
@@ -529,19 +529,19 @@ public final class NetflixRuntimeDiscovery {
                     && p.length == 2 && p[0] == dimenToken && p[1].isInterface();
         });
         putMethod(symbols, methods,
-                NetflixMappingProfile.SYM_HAWKINS_DIMEN_COMPOSE_METHOD, composeDimen);
+                NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_COMPOSE_METHOD, composeDimen);
 
         // Typography resolvers are keyed by their discovered return/parameter classes.
-        Class<?> textStyle = classes.get(NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_CLASS);
-        Class<?> hawkinsTypo = classes.get(NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_CLASS);
+        Class<?> textStyle = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_CLASS);
+        Class<?> hawkinsTypo = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_TYPOGRAPHY_CLASS);
         Method composeTypo = findUniqueDeclaredMethod(hawkinsTypo, m -> {
             Class<?>[] p = m.getParameterTypes();
             return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == textStyle
                     && p.length == 2 && !p[0].isPrimitive() && p[1].isInterface();
         });
         putMethod(symbols, methods,
-                NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_METHOD, composeTypo);
-        Class<?> viewTypo = classes.get(NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS);
+                NetflixRuntimeSymbols.SYM_HAWKINS_TYPOGRAPHY_METHOD, composeTypo);
+        Class<?> viewTypo = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS);
         Method applyViewTypo = findUniqueDeclaredMethod(viewTypo, m -> {
             Class<?>[] p = m.getParameterTypes();
             return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == void.class
@@ -549,7 +549,7 @@ public final class NetflixRuntimeDiscovery {
                     && !p[1].isPrimitive();
         });
         putMethod(symbols, methods,
-                NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_METHOD, applyViewTypo);
+                NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_TYPOGRAPHY_METHOD, applyViewTypo);
 
         // Compose TextStyle copy and its SpanStyle/ParagraphStyle fields.
         if (textStyle != null) {
@@ -557,16 +557,16 @@ public final class NetflixRuntimeDiscovery {
                     f -> f.getType().getName().endsWith(".SpanStyle"));
             Field paragraphField = findUniqueField(textStyle,
                     f -> f.getType().getName().endsWith(".ParagraphStyle"));
-            putField(symbols, fields, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_SPAN_FIELD,
+            putField(symbols, fields, NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_SPAN_FIELD,
                     spanField);
-            putField(symbols, fields, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_PARA_FIELD,
+            putField(symbols, fields, NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_PARA_FIELD,
                     paragraphField);
             if (spanField != null) {
                 putField(symbols, fields, "composeSpanFontSizeField",
                         findUniqueField(spanField.getType(), long.class));
                 putField(symbols, fields, "composeSpanFontWeightField",
                         findUniqueField(spanField.getType(), f -> {
-                            Class<?> fw = classes.get(NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS);
+                            Class<?> fw = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_CLASS);
                             return fw != null && f.getType() == fw;
                         }));
             }
@@ -574,8 +574,8 @@ public final class NetflixRuntimeDiscovery {
                 putField(symbols, fields, "composeParagraphLineHeightField",
                         findUniqueField(paragraphField.getType(), long.class));
             }
-            Class<?> fontWeight = classes.get(NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS);
-            Class<?> fontFamily = classes.get(NetflixMappingProfile.SYM_COMPOSE_FONT_FAMILY_CLASS);
+            Class<?> fontWeight = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_CLASS);
+            Class<?> fontFamily = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_FONT_FAMILY_CLASS);
             Method copy = findUniqueDeclaredMethod(textStyle, m -> {
                 Class<?>[] p = m.getParameterTypes();
                 return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == textStyle
@@ -584,18 +584,18 @@ public final class NetflixRuntimeDiscovery {
                         && containsType(p, fontFamily);
             });
             putMethod(symbols, methods,
-                    NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_COPY_METHOD, copy);
+                    NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_COPY_METHOD, copy);
         }
 
-        Class<?> fontWeight = classes.get(NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS);
-        putField(symbols, fields, NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_VALUE_FIELD,
+        Class<?> fontWeight = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_CLASS);
+        putField(symbols, fields, NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_VALUE_FIELD,
                 findUniqueField(fontWeight, int.class));
         putConstructor(symbols, constructors, "composeFontWeightConstructor",
                 findUniqueConstructor(fontWeight,
                         p -> java.util.Arrays.equals(p, new Class<?>[]{int.class})));
 
         // Compose snapshot state factory and getter/setter.
-        Class<?> snapshotFactory = classes.get(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS);
+        Class<?> snapshotFactory = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS);
         if (snapshotFactory != null) {
             Method createState = findUniqueDeclaredMethod(snapshotFactory, m -> {
                 Class<?>[] p = m.getParameterTypes();
@@ -604,9 +604,9 @@ public final class NetflixRuntimeDiscovery {
                         && m.getReturnType().getName().endsWith("ParcelableSnapshotMutableState");
             });
             putMethod(symbols, methods,
-                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD, createState);
+                    NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD, createState);
         }
-        Class<?> snapshotState = classes.get(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_CLASS);
+        Class<?> snapshotState = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_CLASS);
         if (snapshotState != null) {
             Method getter = findUniqueDeclaredMethod(snapshotState, m -> {
                 return m.getReturnType() == Object.class && m.getParameterTypes().length == 0
@@ -616,32 +616,32 @@ public final class NetflixRuntimeDiscovery {
                 Class<?>[] p = m.getParameterTypes();
                 return m.getReturnType() == void.class && p.length == 1 && p[0] == Object.class;
             });
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD, getter);
+            putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_METHOD, getter);
             putMethod(symbols, methods,
-                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD, setter);
+                    NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD, setter);
         }
 
         // Compose corner conversion and its scalar state.
-        Class<?> corner = classes.get(NetflixMappingProfile.SYM_COMPOSE_CORNER_CLASS);
+        Class<?> corner = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_CLASS);
         if (corner != null) {
             Method toPx = findUniqueDeclaredMethod(corner, m -> {
                 Class<?>[] p = m.getParameterTypes();
                 return m.getReturnType() == float.class && p.length == 2
                         && p[0] == long.class && !p[1].isPrimitive();
             });
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_COMPOSE_CORNER_METHOD, toPx);
-            putField(symbols, fields, NetflixMappingProfile.SYM_COMPOSE_CORNER_DP_FIELD,
+            putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_METHOD, toPx);
+            putField(symbols, fields, NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_DP_FIELD,
                     findUniqueField(corner, float.class));
         }
 
         // ViewOutlineProvider fields used to retain the original shape while scaling corners.
         Class<?> outlineProvider = classes.get("viewOutlineProviderClass");
         if (outlineProvider != null) {
-            putField(symbols, fields, NetflixMappingProfile.SYM_VIEW_OUTLINE_RADIUS_FIELD,
+            putField(symbols, fields, NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_RADIUS_FIELD,
                     findUniqueField(outlineProvider, int.class));
-            putField(symbols, fields, NetflixMappingProfile.SYM_VIEW_OUTLINE_TOP_ONLY_FIELD,
+            putField(symbols, fields, NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_TOP_ONLY_FIELD,
                     findUniqueField(outlineProvider, boolean.class));
-            putField(symbols, fields, NetflixMappingProfile.SYM_VIEW_OUTLINE_BOTTOM_ONLY_FIELD,
+            putField(symbols, fields, NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_BOTTOM_ONLY_FIELD,
                     findUniqueField(outlineProvider, android.graphics.Rect.class));
         }
 
@@ -652,22 +652,22 @@ public final class NetflixRuntimeDiscovery {
             Method visible = findUniqueDeclaredMethod(bottomTab, m -> {
                 return m.getReturnType() == boolean.class && m.getParameterTypes().length == 0;
             });
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_BOTTOM_TAB_VISIBLE_METHOD, visible);
+            putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_BOTTOM_TAB_VISIBLE_METHOD, visible);
         }
 
         // Player FeatureFlags builder returns the DEX-discovered feature flag class.
-        Class<?> flags = classes.get(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS);
-        Class<?> flagsBuilder = classes.get(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS);
+        Class<?> flags = classes.get(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS);
+        Class<?> flagsBuilder = classes.get(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS);
         if (flagsBuilder != null && flags != null) {
             Method buildFlags = findUniqueDeclaredMethod(flagsBuilder, m -> {
                 return m.getReturnType() == flags && m.getParameterTypes().length == 0;
             });
             putMethod(symbols, methods,
-                    NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD, buildFlags);
+                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD, buildFlags);
         }
 
         // Compose shape/border/spacing constructors and methods.
-        Class<?> shapeFactory = classes.get(NetflixMappingProfile.SYM_COMPOSE_SHAPE_FACTORY_CLASS);
+        Class<?> shapeFactory = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_SHAPE_FACTORY_CLASS);
         if (shapeFactory != null) {
             Method roundedAll = findUniqueDeclaredMethod(shapeFactory, m -> {
                 Class<?>[] p = m.getParameterTypes();
@@ -686,7 +686,7 @@ public final class NetflixRuntimeDiscovery {
             putMethod(symbols, methods, "composeShapeRoundedEachMethod", roundedEach);
         }
 
-        Class<?> borderNode = classes.get(NetflixMappingProfile.SYM_COMPOSE_BORDER_NODE_CLASS);
+        Class<?> borderNode = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_NODE_CLASS);
         if (borderNode != null) {
             Constructor<?> ctor = findUniqueConstructor(borderNode, p ->
                     p.length == 3 && p[0] == float.class
@@ -695,7 +695,7 @@ public final class NetflixRuntimeDiscovery {
             if (ctor != null) {
                 Class<?> brush = ctor.getParameterTypes()[1];
                 Class<?> shape = ctor.getParameterTypes()[2];
-                Class<?> borderFactory = classes.get(NetflixMappingProfile.SYM_COMPOSE_BORDER_MOD_CLASS);
+                Class<?> borderFactory = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_MOD_CLASS);
                 Method borderBrush = findUniqueDeclaredMethod(borderFactory, m -> {
                     Class<?>[] p = m.getParameterTypes();
                     return Modifier.isStatic(m.getModifiers()) && p.length == 4
@@ -712,7 +712,7 @@ public final class NetflixRuntimeDiscovery {
         }
 
         Class<?> strokeFactory = classes.get(
-                NetflixMappingProfile.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS);
+                NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS);
         Method strokeFactoryMethod = findUniqueDeclaredMethod(strokeFactory, m -> {
             Class<?>[] p = m.getParameterTypes();
             return Modifier.isStatic(m.getModifiers()) && p.length == 2
@@ -720,34 +720,34 @@ public final class NetflixRuntimeDiscovery {
         });
         putMethod(symbols, methods, "composeBorderStrokeFactoryMethod", strokeFactoryMethod);
 
-        Class<?> spacedBy = classes.get(NetflixMappingProfile.SYM_COMPOSE_SPACED_BY_CLASS);
+        Class<?> spacedBy = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_SPACED_BY_CLASS);
         putConstructor(symbols, constructors, "composeSpacedByConstructor",
                 findUniqueConstructor(spacedBy, p -> p.length == 3
                         && p[0] == float.class && p[1] == boolean.class && !p[2].isPrimitive()));
         Class<?> paddingElement = classes.get(
-                NetflixMappingProfile.SYM_COMPOSE_PADDING_ELEMENT_CLASS);
+                NetflixRuntimeSymbols.SYM_COMPOSE_PADDING_ELEMENT_CLASS);
         putConstructor(symbols, constructors, "composePaddingElementConstructor",
                 findUniqueConstructor(paddingElement, p -> p.length == 6
                         && p[0] == float.class && p[1] == float.class
                         && p[2] == float.class && p[3] == float.class
                         && p[4] == boolean.class && !p[5].isPrimitive()));
         Class<?> paddingValues = classes.get(
-                NetflixMappingProfile.SYM_COMPOSE_PADDING_VALUES_CLASS);
+                NetflixRuntimeSymbols.SYM_COMPOSE_PADDING_VALUES_CLASS);
         putConstructor(symbols, constructors, "composePaddingValuesConstructor",
                 findUniqueConstructor(paddingValues, p -> p.length == 4
                         && p[0] == float.class && p[1] == float.class
                         && p[2] == float.class && p[3] == float.class));
 
         // ViewOutlineProvider targets, found by class relationship and field layout.
-        Class<?> mappedOutlineProvider = classes.get(NetflixMappingProfile.SYM_VIEW_OUTLINE_PROVIDER_CLASS);
+        Class<?> mappedOutlineProvider = classes.get(NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_PROVIDER_CLASS);
         putMethod(symbols, methods, "viewOutlineGetOutlineMethod",
                 findUniqueDeclaredMethod(mappedOutlineProvider, m -> m.getReturnType() == void.class
                         && java.util.Arrays.equals(m.getParameterTypes(),
                                 new Class<?>[]{android.view.View.class, android.graphics.Outline.class})));
 
-        Class<?> buttonView = classes.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_VIEW_CLASS);
-        Class<?> buttonAttrs = classes.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_ATTRS_CLASS);
-        Class<?> buttonOutline = classes.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_OUTLINE_CLASS);
+        Class<?> buttonView = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_VIEW_CLASS);
+        Class<?> buttonAttrs = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_ATTRS_CLASS);
+        Class<?> buttonOutline = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_OUTLINE_CLASS);
         if (buttonOutline != null && buttonView != null) {
             putField(symbols, fields, "netflixButtonOutlineViewField",
                     findUniqueField(buttonOutline, f -> f.getType() == buttonView));
@@ -770,7 +770,7 @@ public final class NetflixRuntimeDiscovery {
                     findUniqueField(buttonAttrs, boolean.class));
         }
 
-        Class<?> cardOutline = classes.get(NetflixMappingProfile.SYM_NETFLIX_CARD_OUTLINE_CLASS);
+        Class<?> cardOutline = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_CARD_OUTLINE_CLASS);
         putField(symbols, fields, "netflixCardOutlineRadiusField",
                 findUniqueField(cardOutline, int.class));
         putMethod(symbols, methods, "netflixCardOutlineGetOutlineMethod",
@@ -779,14 +779,14 @@ public final class NetflixRuntimeDiscovery {
                                 new Class<?>[]{android.view.View.class, android.graphics.Outline.class})));
 
         Class<?> buttonDrawable = classes.get(
-                NetflixMappingProfile.SYM_NETFLIX_BUTTON_DRAWABLE_CLASS);
+                NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_DRAWABLE_CLASS);
         if (buttonDrawable != null && buttonAttrs != null) {
             putConstructor(symbols, constructors, "netflixButtonDrawableConstructor",
                     findUniqueConstructor(buttonDrawable,
                             p -> java.util.Arrays.equals(p, new Class<?>[]{buttonAttrs})));
         }
 
-        Class<?> imageBorder = classes.get(NetflixMappingProfile.SYM_NETFLIX_IMAGE_BORDER_CLASS);
+        Class<?> imageBorder = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_IMAGE_BORDER_CLASS);
         if (imageBorder != null) {
             putField(symbols, fields, "netflixImageBorderRadiiField",
                     findUniqueField(imageBorder, float[].class));
@@ -807,13 +807,13 @@ public final class NetflixRuntimeDiscovery {
                                         androidx.recyclerview.widget.RecyclerView.class,
                                         androidx.recyclerview.widget.RecyclerView.State.class})));
 
-        Class<?> videoSurface = classes.get(NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS);
+        Class<?> videoSurface = classes.get(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS);
         putMethod(symbols, methods, "playerVideoSurfaceOnAttachedMethod",
                 findUniqueDeclaredMethod(videoSurface, m ->
                         "onAttachedToWindow".equals(m.getName())
                                 && m.getReturnType() == void.class
                                 && m.getParameterTypes().length == 0));
-        Class<?> videoCanvas = classes.get(NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS);
+        Class<?> videoCanvas = classes.get(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS);
         putConstructor(symbols, constructors, "playerVideoCanvasConstructor",
                 findUniqueConstructor(videoCanvas, p -> java.util.Arrays.equals(
                         p, new Class<?>[]{android.content.Context.class})));
@@ -825,7 +825,7 @@ public final class NetflixRuntimeDiscovery {
                                 && m.getReturnType() == boolean.class
                                 && m.getParameterTypes().length == 0));
 
-        Class<?> netflixTextView = classes.get(NetflixMappingProfile.SYM_NETFLIX_TEXT_VIEW_CLASS);
+        Class<?> netflixTextView = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_TEXT_VIEW_CLASS);
         putConstructor(symbols, constructors, "netflixTextViewConstructor",
                 findUniqueConstructor(netflixTextView, p -> java.util.Arrays.equals(p,
                         new Class<?>[]{android.content.Context.class, android.util.AttributeSet.class,
@@ -1034,8 +1034,8 @@ public final class NetflixRuntimeDiscovery {
      */
     private static Method resolveCachedVodMethod(Map<String, String> symbols,
                                                   ClassLoader classLoader) {
-        String className = symbols.get(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS);
-        String methodName = symbols.get(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD);
+        String className = symbols.get(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS);
+        String methodName = symbols.get(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD);
         if (className == null || methodName == null) return null;
         try {
             Class<?> owner = Class.forName(className, false, classLoader);
