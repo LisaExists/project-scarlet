@@ -487,6 +487,9 @@ public final class NetflixRuntimeDiscovery {
                     && p.length == 2 && !p[0].isPrimitive() && p[1].isInterface();
         });
         putMethod(symbols, methods, NetflixMappingProfile.SYM_HAWKINS_COLOR_METHOD, composeColor);
+        if (composeColor != null) {
+            classes.put("composeComposerClass", composeColor.getParameterTypes()[1]);
+        }
 
         Class<?> viewColor = classes.get(NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_CLASS);
         Method singleColor = findUniqueDeclaredMethod(viewColor, m -> {
@@ -497,6 +500,7 @@ public final class NetflixRuntimeDiscovery {
         putMethod(symbols, methods,
                 NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE, singleColor);
         Class<?> tokenColor = singleColor == null ? null : singleColor.getParameterTypes()[0];
+        if (tokenColor != null) classes.put("hawkinsTokenColorClass", tokenColor);
         Method multiColor = findUniqueDeclaredMethod(viewColor, m -> {
             Class<?>[] p = m.getParameterTypes();
             return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == int.class
@@ -505,6 +509,9 @@ public final class NetflixRuntimeDiscovery {
         });
         putMethod(symbols, methods,
                 NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI, multiColor);
+        if (multiColor != null) {
+            classes.put("hawkinsAppearanceClass", multiColor.getParameterTypes()[1]);
+        }
 
         // Hawkins dimensions.
         Class<?> dimenClass = classes.get(NetflixMappingProfile.SYM_HAWKINS_DIMEN_CLASS);
@@ -514,6 +521,7 @@ public final class NetflixRuntimeDiscovery {
                     && p.length == 1 && !p[0].isPrimitive();
         });
         putMethod(symbols, methods, NetflixMappingProfile.SYM_HAWKINS_DIMEN_VIEW_METHOD, viewDimen);
+        if (viewDimen != null) classes.put("hawkinsTokenDimenClass", viewDimen.getParameterTypes()[0]);
         Class<?> dimenToken = viewDimen == null ? null : viewDimen.getParameterTypes()[0];
         Method composeDimen = findUniqueDeclaredMethod(dimenClass, m -> {
             Class<?>[] p = m.getParameterTypes();
@@ -545,10 +553,27 @@ public final class NetflixRuntimeDiscovery {
 
         // Compose TextStyle copy and its SpanStyle/ParagraphStyle fields.
         if (textStyle != null) {
+            Field spanField = findUniqueField(textStyle,
+                    f -> f.getType().getName().endsWith(".SpanStyle"));
+            Field paragraphField = findUniqueField(textStyle,
+                    f -> f.getType().getName().endsWith(".ParagraphStyle"));
             putField(symbols, fields, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_SPAN_FIELD,
-                    findUniqueField(textStyle, f -> f.getType().getName().endsWith(".SpanStyle")));
+                    spanField);
             putField(symbols, fields, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_PARA_FIELD,
-                    findUniqueField(textStyle, f -> f.getType().getName().endsWith(".ParagraphStyle")));
+                    paragraphField);
+            if (spanField != null) {
+                putField(symbols, fields, "composeSpanFontSizeField",
+                        findUniqueField(spanField.getType(), long.class));
+                putField(symbols, fields, "composeSpanFontWeightField",
+                        findUniqueField(spanField.getType(), f -> {
+                            Class<?> fw = classes.get(NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS);
+                            return fw != null && f.getType() == fw;
+                        }));
+            }
+            if (paragraphField != null) {
+                putField(symbols, fields, "composeParagraphLineHeightField",
+                        findUniqueField(paragraphField.getType(), long.class));
+            }
             Class<?> fontWeight = classes.get(NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS);
             Class<?> fontFamily = classes.get(NetflixMappingProfile.SYM_COMPOSE_FONT_FAMILY_CLASS);
             Method copy = findUniqueDeclaredMethod(textStyle, m -> {
@@ -565,6 +590,9 @@ public final class NetflixRuntimeDiscovery {
         Class<?> fontWeight = classes.get(NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS);
         putField(symbols, fields, NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_VALUE_FIELD,
                 findUniqueField(fontWeight, int.class));
+        putConstructor(symbols, constructors, "composeFontWeightConstructor",
+                findUniqueConstructor(fontWeight,
+                        p -> java.util.Arrays.equals(p, new Class<?>[]{int.class})));
 
         // Compose snapshot state factory and getter/setter.
         Class<?> snapshotFactory = classes.get(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS);
@@ -637,6 +665,202 @@ public final class NetflixRuntimeDiscovery {
             putMethod(symbols, methods,
                     NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD, buildFlags);
         }
+
+        // Compose shape/border/spacing constructors and methods.
+        Class<?> shapeFactory = classes.get(NetflixMappingProfile.SYM_COMPOSE_SHAPE_FACTORY_CLASS);
+        if (shapeFactory != null) {
+            Method roundedAll = findUniqueDeclaredMethod(shapeFactory, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && p.length == 1
+                        && p[0] == float.class
+                        && m.getReturnType().getName().contains("Shape");
+            });
+            Method roundedEach = findUniqueDeclaredMethod(shapeFactory, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && p.length == 4
+                        && p[0] == float.class && p[1] == float.class
+                        && p[2] == float.class && p[3] == float.class
+                        && m.getReturnType().getName().contains("Shape");
+            });
+            putMethod(symbols, methods, "composeShapeRoundedAllMethod", roundedAll);
+            putMethod(symbols, methods, "composeShapeRoundedEachMethod", roundedEach);
+        }
+
+        Class<?> borderNode = classes.get(NetflixMappingProfile.SYM_COMPOSE_BORDER_NODE_CLASS);
+        if (borderNode != null) {
+            Constructor<?> ctor = findUniqueConstructor(borderNode, p ->
+                    p.length == 3 && p[0] == float.class
+                            && !p[1].isPrimitive() && !p[2].isPrimitive());
+            putConstructor(symbols, constructors, "composeBorderNodeConstructor", ctor);
+            if (ctor != null) {
+                Class<?> brush = ctor.getParameterTypes()[1];
+                Class<?> shape = ctor.getParameterTypes()[2];
+                Class<?> borderFactory = classes.get(NetflixMappingProfile.SYM_COMPOSE_BORDER_MOD_CLASS);
+                Method borderBrush = findUniqueDeclaredMethod(borderFactory, m -> {
+                    Class<?>[] p = m.getParameterTypes();
+                    return Modifier.isStatic(m.getModifiers()) && p.length == 4
+                            && p[0] == float.class && p[2] == brush && p[3] == shape;
+                });
+                Method borderColor = findUniqueDeclaredMethod(borderFactory, m -> {
+                    Class<?>[] p = m.getParameterTypes();
+                    return Modifier.isStatic(m.getModifiers()) && p.length == 4
+                            && p[0] == float.class && p[1] == long.class && p[3] == shape;
+                });
+                putMethod(symbols, methods, "composeBorderModifierBrushMethod", borderBrush);
+                putMethod(symbols, methods, "composeBorderModifierColorMethod", borderColor);
+            }
+        }
+
+        Class<?> strokeFactory = classes.get(
+                NetflixMappingProfile.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS);
+        Method strokeFactoryMethod = findUniqueDeclaredMethod(strokeFactory, m -> {
+            Class<?>[] p = m.getParameterTypes();
+            return Modifier.isStatic(m.getModifiers()) && p.length == 2
+                    && p[0] == long.class && p[1] == float.class;
+        });
+        putMethod(symbols, methods, "composeBorderStrokeFactoryMethod", strokeFactoryMethod);
+
+        Class<?> spacedBy = classes.get(NetflixMappingProfile.SYM_COMPOSE_SPACED_BY_CLASS);
+        putConstructor(symbols, constructors, "composeSpacedByConstructor",
+                findUniqueConstructor(spacedBy, p -> p.length == 3
+                        && p[0] == float.class && p[1] == boolean.class && !p[2].isPrimitive()));
+        Class<?> paddingElement = classes.get(
+                NetflixMappingProfile.SYM_COMPOSE_PADDING_ELEMENT_CLASS);
+        putConstructor(symbols, constructors, "composePaddingElementConstructor",
+                findUniqueConstructor(paddingElement, p -> p.length == 6
+                        && p[0] == float.class && p[1] == float.class
+                        && p[2] == float.class && p[3] == float.class
+                        && p[4] == boolean.class && !p[5].isPrimitive()));
+        Class<?> paddingValues = classes.get(
+                NetflixMappingProfile.SYM_COMPOSE_PADDING_VALUES_CLASS);
+        putConstructor(symbols, constructors, "composePaddingValuesConstructor",
+                findUniqueConstructor(paddingValues, p -> p.length == 4
+                        && p[0] == float.class && p[1] == float.class
+                        && p[2] == float.class && p[3] == float.class));
+
+        // ViewOutlineProvider targets, found by class relationship and field layout.
+        Class<?> outlineProvider = classes.get(NetflixMappingProfile.SYM_VIEW_OUTLINE_PROVIDER_CLASS);
+        putMethod(symbols, methods, "viewOutlineGetOutlineMethod",
+                findUniqueDeclaredMethod(outlineProvider, m -> m.getReturnType() == void.class
+                        && java.util.Arrays.equals(m.getParameterTypes(),
+                                new Class<?>[]{android.view.View.class, android.graphics.Outline.class})));
+
+        Class<?> buttonView = classes.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_VIEW_CLASS);
+        Class<?> buttonAttrs = classes.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_ATTRS_CLASS);
+        Class<?> buttonOutline = classes.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_OUTLINE_CLASS);
+        if (buttonOutline != null && buttonView != null) {
+            putField(symbols, fields, "netflixButtonOutlineViewField",
+                    findUniqueField(buttonOutline, f -> f.getType() == buttonView));
+            putField(symbols, fields, "netflixButtonOutlineRectField",
+                    findUniqueField(buttonOutline, android.graphics.Rect.class));
+            putMethod(symbols, methods, "netflixButtonOutlineGetOutlineMethod",
+                    findUniqueDeclaredMethod(buttonOutline, m -> m.getReturnType() == void.class
+                            && java.util.Arrays.equals(m.getParameterTypes(),
+                                    new Class<?>[]{android.view.View.class, android.graphics.Outline.class})));
+        }
+        if (buttonView != null && buttonAttrs != null) {
+            putField(symbols, fields, "netflixButtonAttributesField",
+                    findUniqueField(buttonView, f -> f.getType() == buttonAttrs));
+            putMethod(symbols, methods, "netflixButtonSetAttributesMethod",
+                    findUniqueDeclaredMethod(buttonView, m -> m.getReturnType() == void.class
+                            && containsType(m.getParameterTypes(), buttonAttrs)));
+            putField(symbols, fields, "netflixButtonCornerRadiusField",
+                    findUniqueField(buttonAttrs, int.class));
+            putField(symbols, fields, "netflixButtonBorderlessField",
+                    findUniqueField(buttonAttrs, boolean.class));
+        }
+
+        Class<?> cardOutline = classes.get(NetflixMappingProfile.SYM_NETFLIX_CARD_OUTLINE_CLASS);
+        putField(symbols, fields, "netflixCardOutlineRadiusField",
+                findUniqueField(cardOutline, int.class));
+        putMethod(symbols, methods, "netflixCardOutlineGetOutlineMethod",
+                findUniqueDeclaredMethod(cardOutline, m -> m.getReturnType() == void.class
+                        && java.util.Arrays.equals(m.getParameterTypes(),
+                                new Class<?>[]{android.view.View.class, android.graphics.Outline.class})));
+
+        Class<?> buttonDrawable = classes.get(
+                NetflixMappingProfile.SYM_NETFLIX_BUTTON_DRAWABLE_CLASS);
+        if (buttonDrawable != null && buttonAttrs != null) {
+            putConstructor(symbols, constructors, "netflixButtonDrawableConstructor",
+                    findUniqueConstructor(buttonDrawable,
+                            p -> java.util.Arrays.equals(p, new Class<?>[]{buttonAttrs})));
+        }
+
+        Class<?> imageBorder = classes.get(NetflixMappingProfile.SYM_NETFLIX_IMAGE_BORDER_CLASS);
+        if (imageBorder != null) {
+            putField(symbols, fields, "netflixImageBorderRadiiField",
+                    findUniqueField(imageBorder, float[].class));
+            putField(symbols, fields, "netflixImageBorderStrokeWidthField",
+                    findUniqueField(imageBorder, float.class));
+            putField(symbols, fields, "netflixImageBorderStrokeColorField",
+                    findUniqueField(imageBorder, int.class));
+            putMethod(symbols, methods, "netflixImageBorderUpdatePathsMethod",
+                    findUniqueDeclaredMethod(imageBorder, m -> m.getReturnType() == void.class
+                            && m.getParameterTypes().length == 0));
+        }
+
+        Class<?> epoxy = classes.get("epoxySpacingDecoratorClass");
+        putMethod(symbols, methods, "epoxyGetItemOffsetsMethod",
+                findUniqueDeclaredMethod(epoxy, m -> m.getReturnType() == void.class
+                        && java.util.Arrays.equals(m.getParameterTypes(),
+                                new Class<?>[]{android.graphics.Rect.class, android.view.View.class,
+                                        androidx.recyclerview.widget.RecyclerView.class,
+                                        androidx.recyclerview.widget.RecyclerView.State.class})));
+
+        Class<?> videoSurface = classes.get(NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS);
+        putMethod(symbols, methods, "playerVideoSurfaceOnAttachedMethod",
+                findUniqueDeclaredMethod(videoSurface, m ->
+                        "onAttachedToWindow".equals(m.getName())
+                                && m.getReturnType() == void.class
+                                && m.getParameterTypes().length == 0));
+        Class<?> videoCanvas = classes.get(NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS);
+        putConstructor(symbols, constructors, "playerVideoCanvasConstructor",
+                findUniqueConstructor(videoCanvas, p -> java.util.Arrays.equals(
+                        p, new Class<?>[]{android.content.Context.class})));
+
+        Class<?> netflixActivity = classes.get("netflixActivityClass");
+        putMethod(symbols, methods, "netflixActivityIsPlayerActivityMethod",
+                findUniqueDeclaredMethod(netflixActivity, m ->
+                        "isPlayerActivity".equals(m.getName())
+                                && m.getReturnType() == boolean.class
+                                && m.getParameterTypes().length == 0));
+
+        Class<?> netflixTextView = classes.get(NetflixMappingProfile.SYM_NETFLIX_TEXT_VIEW_CLASS);
+        putConstructor(symbols, constructors, "netflixTextViewConstructor",
+                findUniqueConstructor(netflixTextView, p -> java.util.Arrays.equals(p,
+                        new Class<?>[]{android.content.Context.class, android.util.AttributeSet.class,
+                                int.class})));
+    }
+
+    private static Constructor<?> findUniqueConstructor(Class<?> owner,
+                                                            Predicate<Class<?>[]> predicate) {
+        if (owner == null || predicate == null) return null;
+        Constructor<?> match = null;
+        for (Constructor<?> constructor : owner.getDeclaredConstructors()) {
+            try {
+                if (!predicate.test(constructor.getParameterTypes())) continue;
+            } catch (Throwable ignored) {
+                continue;
+            }
+            if (match != null) return null;
+            match = constructor;
+        }
+        if (match != null) {
+            try {
+                match.setAccessible(true);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return match;
+    }
+
+    private static void putConstructor(Map<String, String> symbols,
+                                       Map<String, Constructor<?>> targets,
+                                       String key, Constructor<?> constructor) {
+        if (constructor == null) return;
+        symbols.put(key, constructor.getDeclaringClass().getName());
+        targets.put(key, constructor);
     }
 
     private static Method findUniqueDeclaredMethod(Class<?> owner, Predicate<Method> predicate) {

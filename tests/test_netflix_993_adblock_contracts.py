@@ -1173,15 +1173,27 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
                 self.assertIn("module.hook(", install_body)
                 self.assertIn("DexKit", install_body)
 
-        for name, src in (
-            ("NetflixThemeEngine", self.theme_engine),
-            ("NetflixUiDeclutter", self.ui_declutter),
-            ("NetflixQolEngine", (HOOKS_DIR / "NetflixQolEngine.java").read_text(encoding="utf-8")),
-        ):
-            with self.subTest(compatibility_adapter=name):
-                install_body = _extract_method_body(src, r"private void install\(\)")
-                self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", install_body)
-                self.assertRegex(install_body, r"if \(profile == null\)\s*\{[^}]*return;")
+        # Theme engine consumes live runtime objects; UI/QoL are the remaining adapters.
+        theme_install = _extract_method_body(self.theme_engine, r"private void install\(\)")
+        self.assertIn("NetflixRuntimeTargets targets = runtimeTargets", theme_install)
+        self.assertIn("targets.getMethodTarget(", theme_install)
+        self.assertNotIn("NetflixMappingProfile profile = resolveActiveProfile();", theme_install)
+        self.assertNotIn("currentProfileOrDefault()", self.theme_engine)
+        self.assertNotIn("APP_COLOR_RES_PREFIX", self.theme_engine)
+        self.assertNotIn("playerRootViewId", self.theme_engine)
+        self.assertIn("isNetflixColorResource", self.theme_engine)
+        self.assertIn("findPlayerContentRoot", self.theme_engine)
+        self.assertIn("containsDiscoveredVideoSurface", self.theme_engine)
+        self.assertNotIn('getStaticFieldValue(fontFamilyClass, "c")', self.theme_engine)
+
+        ui_install = _extract_method_body(self.ui_declutter, r"private void install\(\)")
+        self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", ui_install)
+        self.assertRegex(ui_install, r"if \(profile == null\)\s*\{[^}]*return;")
+
+        qol_src = (HOOKS_DIR / "NetflixQolEngine.java").read_text(encoding="utf-8")
+        reconcile_body = _extract_method_body(qol_src, r"private synchronized void reconcileHooks\(\)")
+        self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", reconcile_body)
+        self.assertIn("if (profile == null)", reconcile_body)
 
     def test_runtime_discovery_cache_and_pr_build_artifact(self) -> None:
         self.assertIn('PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache"', self.scarlet_config)
