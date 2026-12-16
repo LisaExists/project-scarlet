@@ -2402,8 +2402,8 @@ public final class MainActivity extends AppCompatActivity
                 getString(R.string.themes_quick_presets_title), themes,
                 "presets catppuccin mocha latte nord dracula amoled", R.id.nav_themes, R.id.themes_quick_presets_group));
 
-        // Home: Mapping & Backup
-remove mapping update search action        entries.add(new SearchEntry(
+        // Home: Runtime Discovery & Backup
+        entries.add(new SearchEntry(
                 getString(R.string.backup_section_title), home,
                 "backup export import restore json reset", R.id.nav_home, R.id.btn_export_backup));
         entries.add(new SearchEntry(
