@@ -686,7 +686,7 @@ class NetflixThemeEngineContractTests(unittest.TestCase):
         # All Netflix implementation names are discovered at runtime.
         for line in engine.splitlines():
             if "static final String" in line or "static final int" in line:
-                self.assertNotRegex(line, r'"(?:o\\.|com\\.netflix\\.)')
+                self.assertNotRegex(line, r'"(?:o\.|com\.netflix\.)')
         runtime_symbols = Path(
             "app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeSymbols.java"
         ).read_text(encoding="utf-8")
