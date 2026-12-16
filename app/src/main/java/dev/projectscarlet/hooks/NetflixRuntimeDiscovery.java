@@ -121,8 +121,8 @@ public final class NetflixRuntimeDiscovery {
         // for the VOD ad hydration/ingest path. A unique match is mandatory.
         MethodData vodIngest = uniqueMethod(bridge, VOD_INGEST_ANCHOR);
         if (vodIngest != null && validateMethod(vodIngest, classLoader)) {
-            symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS, vodIngest.className);
-            symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD, vodIngest.methodName);
+            symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS, vodIngest.getClassName());
+            symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD, vodIngest.getMethodName());
         }
 
         putUniqueClass(bridge, classLoader, PAUSE_EVENT_ANCHOR,
@@ -162,13 +162,13 @@ public final class NetflixRuntimeDiscovery {
     private static boolean validateMethod(MethodData data, ClassLoader classLoader) {
         try {
             data.getMethodInstance(classLoader);
-            List<String> parameters = data.paramTypeNames;
+            List<String> parameters = data.getParamTypeNames();
             return parameters.size() == 6
                     && "long".equals(parameters.get(0))
                     && "java.lang.String".equals(parameters.get(2))
                     && "java.lang.String".equals(parameters.get(3))
                     && "java.util.List".equals(parameters.get(5))
-                    && data.className != null && !data.className.isEmpty();
+                    && data.getClassName() != null && !data.getClassName().isEmpty();
         } catch (Throwable ignored) {
             return false;
         }
