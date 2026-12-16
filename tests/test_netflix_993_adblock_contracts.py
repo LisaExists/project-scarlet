@@ -1104,7 +1104,7 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("resolvedClasses.put(symbol, resolved)", resolver)
         self.assertIn("setRuntimeIngestMethod(discovery.vodIngestMethod)", self.scarlet_module)
         self.assertIn("setRuntimePausedEventClass(discovery.resolvedClasses.get(", self.scarlet_module)
-        self.assertIn("runtimePausedEventClass", self.pause_ad_blocker)
+        self.assertIn("runtimePausedEventClass", self.pause_blocker)
         self.assertNotIn("NetflixBuildRegistry", self.scarlet_module)
         self.assertIn("getMethodInstance(classLoader)", resolver)
         self.assertIn("sha256File(apkPath)", resolver)
