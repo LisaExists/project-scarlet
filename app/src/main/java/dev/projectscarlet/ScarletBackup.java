@@ -17,7 +17,7 @@ import java.util.Map;
 /**
  * Pure-Java serializer and strict validator for portable {@code .scarlet.json} configuration
  * backups (Schema v1), covering all feature toggles, Phase 1–3 QoL settings, active theme CSS,
- * saved custom themes, and optional custom mapping JSON.
+ * saved custom themes. Legacy custom mapping fields are accepted but ignored on import.
  *
  * <p>Uses a lightweight zero-dependency JSON parser so it runs cleanly in both Android runtime
  * and pure-JVM JUnit 4 unit tests.
@@ -539,7 +539,7 @@ public final class ScarletBackup {
         return fallback;
     }
 
-    /** Minimal RFC 8259 JSON parser shared across backup & mapping update utilities. */
+    /** Minimal RFC 8259 JSON parser used by backup import. */
     static final class SimpleJsonParser {
         private final String input;
         private int pos;
