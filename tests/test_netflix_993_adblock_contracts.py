@@ -1143,6 +1143,14 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("docs/theming.md", self.readme_md)
         self.assertIn("docs/updating-netflix.md", self.readme_md)
 
+        # Manager must not keep the old hash-gated profile/update path alive.
+        self.assertNotIn("NetflixBuildRegistry", self.main_activity)
+        self.assertNotIn("NetflixMappingProfile", self.main_activity)
+        self.assertNotIn("MappingUpdateChecker", self.main_activity)
+        self.assertNotIn("showImportMappingChooser", self.main_activity)
+        self.assertNotIn("checkRemoteMappingUpdates", self.main_activity)
+        self.assertIn("PREF_RUNTIME_DISCOVERY_CACHE", self.main_activity)
+
     def test_fail_closed_unhooking_and_bounded_debug_gated_logging_in_hooks(self) -> None:
         for name, src in (
             ("VodAdBreakBlocker", self.vod_blocker),
