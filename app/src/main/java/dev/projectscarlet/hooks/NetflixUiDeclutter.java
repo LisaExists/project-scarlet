@@ -566,7 +566,7 @@ public final class NetflixUiDeclutter {
         this.debugLogging = debugLogging;
     }
 
-    synchronized void setMappingProfile(NetflixRuntimeTargets profile) {
+    synchronized void setRuntimeTargets(NetflixRuntimeTargets profile) {
         this.mappingProfile = profile;
         this.profileExplicitlySet = true;
         if (installed && (profile == null || !profile != installedProfile)) {
