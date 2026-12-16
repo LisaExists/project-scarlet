@@ -623,7 +623,7 @@ public final class NetflixQolEngine {
         this.debugLogging = debugLogging;
     }
 
-    synchronized void setMappingProfile(NetflixRuntimeTargets profile) {
+    synchronized void setRuntimeTargets(NetflixRuntimeTargets profile) {
         this.mappingProfile = profile;
         this.profileExplicitlySet = true;
         if (enabled && profile != null) {
@@ -633,6 +633,8 @@ public final class NetflixQolEngine {
 
     synchronized void setRuntimeTargets(NetflixRuntimeTargets targets) {
         this.runtimeTargets = targets;
+        this.mappingProfile = targets;
+        this.profileExplicitlySet = true;
         if (enabled) {
             reconcileHooks();
         }
