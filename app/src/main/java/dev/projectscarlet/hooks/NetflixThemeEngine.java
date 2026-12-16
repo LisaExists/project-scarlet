@@ -436,7 +436,7 @@ public final class NetflixThemeEngine {
 
     /**
      * Profile-aware pure-Java classifier identifying Netflix fullscreen video/media player
-     * activity classes using the supplied {@link NetflixMappingProfile}.
+     * activity classes using the supplied runtime-discovered targets.
      */
     public static boolean isVideoPlayerClassName(
             String className,
@@ -444,11 +444,11 @@ public final class NetflixThemeEngine {
     ) {
         if (className == null || className.isEmpty() || targets == null) return false;
         for (String key : new String[]{
-                NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS,
-                NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS,
-                NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS,
-                NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS,
-                NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS
+                NetflixRuntimeSymbols.SYM_PLAYER_ACTIVITY_CLASS,
+                NetflixRuntimeSymbols.SYM_PLAYER_OVERLAY_HOST_CLASS,
+                NetflixRuntimeSymbols.SYM_PLAYER_AUX_HOST_CLASS,
+                NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS,
+                NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS
         }) {
             Class<?> type = targets.getClassTarget(key);
             if (type != null && className.equals(type.getName())) return true;
@@ -573,11 +573,11 @@ public final class NetflixThemeEngine {
         List<XposedInterface.HookHandle> pending = new ArrayList<>();
         try {
             Method composeResolve = targets.getMethodTarget(
-                    NetflixMappingProfile.SYM_HAWKINS_COLOR_METHOD);
+                    NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_METHOD);
             Method viewResolveDark = targets.getMethodTarget(
-                    NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE);
+                    NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE);
             Method viewResolveAppearance = targets.getMethodTarget(
-                    NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI);
+                    NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI);
             if (composeResolve == null || viewResolveDark == null || viewResolveAppearance == null) {
                 throw new IllegalStateException("DexKit did not resolve the core Hawkins color methods");
             }
@@ -753,7 +753,7 @@ public final class NetflixThemeEngine {
         // This helper is optional. The runtime resolver only publishes it once the semantic
         // map-builder class and unique executable method are identified.
         Method buildMap = targets.getMethodTarget(
-                NetflixMappingProfile.SYM_HAWKINS_COLOR_MAP_METHOD);
+                NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_MAP_METHOD);
         if (buildMap == null) {
             logDebug(Log.DEBUG, "Hawkins color-map guard unavailable; no obfuscated fallback used.");
             return;
@@ -1004,9 +1004,9 @@ public final class NetflixThemeEngine {
             Class<?> composerClass
     ) {
         Method resolveStatic = targets.getMethodTarget(
-                NetflixMappingProfile.SYM_HAWKINS_DIMEN_VIEW_METHOD);
+                NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_VIEW_METHOD);
         Method resolveCompose = targets.getMethodTarget(
-                NetflixMappingProfile.SYM_HAWKINS_DIMEN_COMPOSE_METHOD);
+                NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_COMPOSE_METHOD);
         if (resolveStatic == null || resolveCompose == null) return;
         try {
             Class<?>[] staticParams = resolveStatic.getParameterTypes();
@@ -1041,8 +1041,8 @@ public final class NetflixThemeEngine {
             List<XposedInterface.HookHandle> pending,
             NetflixRuntimeTargets targets
     ) {
-        Field dpField = targets.getFieldTarget(NetflixMappingProfile.SYM_COMPOSE_CORNER_DP_FIELD);
-        Method cornerToPx = targets.getMethodTarget(NetflixMappingProfile.SYM_COMPOSE_CORNER_METHOD);
+        Field dpField = targets.getFieldTarget(NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_DP_FIELD);
+        Method cornerToPx = targets.getMethodTarget(NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_METHOD);
         if (dpField != null && cornerToPx != null && dpField.getType() == float.class) {
             dpCornerSizeField = dpField;
             pending.add(module.hook(cornerToPx).intercept(chain -> {
@@ -1180,13 +1180,13 @@ public final class NetflixThemeEngine {
             NetflixRuntimeTargets targets
     ) {
         Class<?> outlineClass = targets.getClassTarget(
-                NetflixMappingProfile.SYM_VIEW_OUTLINE_PROVIDER_CLASS);
+                NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_PROVIDER_CLASS);
         Field outlineRadius = targets.getFieldTarget(
-                NetflixMappingProfile.SYM_VIEW_OUTLINE_RADIUS_FIELD);
+                NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_RADIUS_FIELD);
         Field outlineClipBottom = targets.getFieldTarget(
-                NetflixMappingProfile.SYM_VIEW_OUTLINE_TOP_ONLY_FIELD);
+                NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_TOP_ONLY_FIELD);
         Field outlineRect = targets.getFieldTarget(
-                NetflixMappingProfile.SYM_VIEW_OUTLINE_BOTTOM_ONLY_FIELD);
+                NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_BOTTOM_ONLY_FIELD);
         Method outlineMethod = targets.getMethodTarget("viewOutlineGetOutlineMethod");
         if (outlineClass != null && outlineRadius != null && outlineClipBottom != null
                 && outlineRect != null && outlineMethod != null) {
@@ -1229,9 +1229,9 @@ public final class NetflixThemeEngine {
         }
 
         Class<?> buttonOutlineClass = targets.getClassTarget(
-                NetflixMappingProfile.SYM_NETFLIX_BUTTON_OUTLINE_CLASS);
+                NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_OUTLINE_CLASS);
         Class<?> buttonViewClass = targets.getClassTarget(
-                NetflixMappingProfile.SYM_NETFLIX_BUTTON_VIEW_CLASS);
+                NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_VIEW_CLASS);
         Field buttonViewField = targets.getFieldTarget("netflixButtonOutlineViewField");
         Field buttonRectField = targets.getFieldTarget("netflixButtonOutlineRectField");
         Field buttonAttrsField = targets.getFieldTarget("netflixButtonAttributesField");
@@ -1281,7 +1281,7 @@ public final class NetflixThemeEngine {
         }
 
         Class<?> cardOutlineClass = targets.getClassTarget(
-                NetflixMappingProfile.SYM_NETFLIX_CARD_OUTLINE_CLASS);
+                NetflixRuntimeSymbols.SYM_NETFLIX_CARD_OUTLINE_CLASS);
         Field cardRadius = targets.getFieldTarget("netflixCardOutlineRadiusField");
         Method cardOutlineMethod = targets.getMethodTarget("netflixCardOutlineGetOutlineMethod");
         if (cardOutlineClass != null && cardRadius != null && cardOutlineMethod != null) {
@@ -1317,7 +1317,7 @@ public final class NetflixThemeEngine {
         }
 
         Class<?> imageBorderClass = targets.getClassTarget(
-                NetflixMappingProfile.SYM_NETFLIX_IMAGE_BORDER_CLASS);
+                NetflixRuntimeSymbols.SYM_NETFLIX_IMAGE_BORDER_CLASS);
         Field radii = targets.getFieldTarget("netflixImageBorderRadiiField");
         Field strokeWidth = targets.getFieldTarget("netflixImageBorderStrokeWidthField");
         Field strokeColor = targets.getFieldTarget("netflixImageBorderStrokeColorField");
@@ -1633,13 +1633,13 @@ public final class NetflixThemeEngine {
             Class<?> composerClass
     ) {
         Method resolveComposeTypo = targets.getMethodTarget(
-                NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_METHOD);
+                NetflixRuntimeSymbols.SYM_HAWKINS_TYPOGRAPHY_METHOD);
         Class<?> textStyleClass = targets.getClassTarget(
-                NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_CLASS);
+                NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_CLASS);
         Class<?> fontWeightClass = targets.getClassTarget(
-                NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS);
+                NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_CLASS);
         Class<?> fontFamilyClass = targets.getClassTarget(
-                NetflixMappingProfile.SYM_COMPOSE_FONT_FAMILY_CLASS);
+                NetflixRuntimeSymbols.SYM_COMPOSE_FONT_FAMILY_CLASS);
         if (resolveComposeTypo != null && textStyleClass != null
                 && fontWeightClass != null && fontFamilyClass != null
                 && resolveComposeTypo.getReturnType() == textStyleClass) {
@@ -1659,7 +1659,7 @@ public final class NetflixThemeEngine {
         }
 
         Method applyViewTypo = targets.getMethodTarget(
-                NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_METHOD);
+                NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_TYPOGRAPHY_METHOD);
         if (applyViewTypo != null) {
             pending.add(module.hook(applyViewTypo).intercept(chain -> {
                 Object result = chain.proceed();
@@ -1677,7 +1677,7 @@ public final class NetflixThemeEngine {
         }
 
         Constructor<?> textViewCtor = targets.getConstructorTarget("netflixTextViewConstructor");
-        Class<?> textViewClass = targets.getClassTarget(NetflixMappingProfile.SYM_NETFLIX_TEXT_VIEW_CLASS);
+        Class<?> textViewClass = targets.getClassTarget(NetflixRuntimeSymbols.SYM_NETFLIX_TEXT_VIEW_CLASS);
         if (textViewCtor != null) {
             netflixTextViewClass = textViewClass;
             pending.add(module.hook(textViewCtor).intercept(chain -> {
@@ -1802,17 +1802,17 @@ public final class NetflixThemeEngine {
     ) {
         try {
             Field spanField = targets.getFieldTarget(
-                    NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_SPAN_FIELD);
+                    NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_SPAN_FIELD);
             Field paragraphField = targets.getFieldTarget(
-                    NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_PARA_FIELD);
+                    NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_PARA_FIELD);
             Field sizeField = targets.getFieldTarget("composeSpanFontSizeField");
             Field weightField = targets.getFieldTarget("composeSpanFontWeightField");
             Field weightValueField = targets.getFieldTarget(
-                    NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_VALUE_FIELD);
+                    NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_VALUE_FIELD);
             Field lineHeightField = targets.getFieldTarget("composeParagraphLineHeightField");
             Constructor<?> weightCtor = targets.getConstructorTarget("composeFontWeightConstructor");
             Method copyMethod = targets.getMethodTarget(
-                    NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_COPY_METHOD);
+                    NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_COPY_METHOD);
             if (spanField == null || paragraphField == null || weightField == null
                     || weightValueField == null || lineHeightField == null
                     || weightCtor == null || copyMethod == null) {
@@ -2127,29 +2127,29 @@ public final class NetflixThemeEngine {
         String role = null;
         if (name.contains("background_black") || name.contains("player_background")
                 || name.contains("letterbox")) {
-            role = NetflixMappingProfile.ROLE_BACKGROUND_BLACK;
+            role = "background_black";
         } else if (name.contains("background") || name.contains("canvas")) {
-            role = NetflixMappingProfile.ROLE_BACKGROUND;
+            role = "background";
         } else if (name.contains("surface_low") || name.contains("surface_elevated_low")) {
-            role = NetflixMappingProfile.ROLE_SURFACE_LOW;
+            role = "surface_low";
         } else if (name.contains("surface_high") || name.contains("surface_elevated_high")) {
-            role = NetflixMappingProfile.ROLE_SURFACE_HIGH;
+            role = "surface_high";
         } else if (name.contains("surface") || name.contains("dialog")) {
-            role = NetflixMappingProfile.ROLE_SURFACE;
+            role = "surface";
         } else if (name.contains("navigation_bar") || name.contains("navbar")) {
-            role = NetflixMappingProfile.ROLE_NAV_BAR;
+            role = "nav_bar";
         } else if (name.contains("accent_pressed") || name.contains("pressed_accent")) {
-            role = NetflixMappingProfile.ROLE_ACCENT_PRESSED;
+            role = "accent_pressed";
         } else if (name.contains("accent") || name.contains("brand_red") || name.contains("netflix_red")) {
-            role = NetflixMappingProfile.ROLE_ACCENT;
+            role = "accent";
         } else if (name.contains("text_primary") || name.contains("primary_text")) {
-            role = NetflixMappingProfile.ROLE_TEXT_PRIMARY;
+            role = "text_primary";
         } else if (name.contains("text_secondary") || name.contains("secondary_text")) {
-            role = NetflixMappingProfile.ROLE_TEXT_SECONDARY;
+            role = "text_secondary";
         } else if (name.contains("text_muted") || name.contains("muted_text")) {
-            role = NetflixMappingProfile.ROLE_TEXT_MUTED;
+            role = "text_muted";
         } else if (name.contains("border") || name.contains("divider")) {
-            role = NetflixMappingProfile.ROLE_BORDER;
+            role = "border";
         }
         return role == null ? Collections.emptyMap() : Collections.singletonMap(resId, role);
     }
@@ -2167,9 +2167,9 @@ public final class NetflixThemeEngine {
     private View findDiscoveredVideoView(View root) {
         if (root == null) return null;
         Class<?> surface = runtimeTargets == null ? null
-                : runtimeTargets.getClassTarget(NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS);
+                : runtimeTargets.getClassTarget(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS);
         Class<?> canvas = runtimeTargets == null ? null
-                : runtimeTargets.getClassTarget(NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS);
+                : runtimeTargets.getClassTarget(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS);
         return findDiscoveredVideoView(root, surface, canvas, 0, new int[]{0});
     }
 
@@ -2347,11 +2347,11 @@ public final class NetflixThemeEngine {
     private void initComposeSnapshotState(NetflixRuntimeTargets targets) {
         try {
             Method createMethod = targets.getMethodTarget(
-                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD);
+                    NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD);
             Method getMethod = targets.getMethodTarget(
-                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD);
+                    NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_METHOD);
             Method setMethod = targets.getMethodTarget(
-                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD);
+                    NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD);
             if (createMethod == null || getMethod == null || setMethod == null
                     || !Modifier.isStatic(createMethod.getModifiers())
                     || createMethod.getParameterTypes().length != 1
@@ -3003,11 +3003,11 @@ public final class NetflixThemeEngine {
     // -------------------------------------------------------------------------
 
     private void initPlayerActivityReflection(NetflixRuntimeTargets targets) {
-        playerActivityClass = targets.getClassTarget(NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS);
+        playerActivityClass = targets.getClassTarget(NetflixRuntimeSymbols.SYM_PLAYER_ACTIVITY_CLASS);
         nonMemberPlayerActivityClass = targets.getClassTarget(
-                NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS);
+                NetflixRuntimeSymbols.SYM_PLAYER_OVERLAY_HOST_CLASS);
         lightboxActivityClass = targets.getClassTarget(
-                NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS);
+                NetflixRuntimeSymbols.SYM_PLAYER_AUX_HOST_CLASS);
         netflixActivityClass = targets.getClassTarget("netflixActivityClass");
         isPlayerActivityMethod = targets.getMethodTarget("netflixActivityIsPlayerActivityMethod");
     }
@@ -3071,9 +3071,9 @@ public final class NetflixThemeEngine {
 
     private boolean containsDiscoveredVideoSurface(View root) {
         Class<?> surfaceClass = runtimeTargets == null ? null
-                : runtimeTargets.getClassTarget(NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS);
+                : runtimeTargets.getClassTarget(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS);
         Class<?> canvasClass = runtimeTargets == null ? null
-                : runtimeTargets.getClassTarget(NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS);
+                : runtimeTargets.getClassTarget(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS);
         return containsDiscoveredVideoSurface(root, surfaceClass, canvasClass, 0, new int[]{0});
     }
 
@@ -3138,15 +3138,6 @@ public final class NetflixThemeEngine {
     private static int dpToPx(Context context, int dp) {
         float density = context.getResources().getDisplayMetrics().density;
         return Math.round(dp * density);
-    }
-
-    private static String requireSymbol(NetflixMappingProfile profile, String key)
-            throws NoSuchFieldException {
-        String value = profile != null ? profile.symbol(key) : null;
-        if (value == null || value.isEmpty()) {
-            throw new NoSuchFieldException("Missing required mapping symbol: " + key);
-        }
-        return value;
     }
 
     public static Method findViewColorDarkResolver(
