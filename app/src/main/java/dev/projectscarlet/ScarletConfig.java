@@ -79,10 +79,6 @@ public final class ScarletConfig {
     public static final String LAUNCH_TAB_SEARCH = "search";
     public static final String LAUNCH_TAB_MY_NETFLIX = "my_netflix";
 
-    public static final String MAPPINGS_INDEX_URL =
-            "https://raw.githubusercontent.com/lisaexists/project-scarlet/main/mappings/index.json";
-    public static final String MAPPINGS_RAW_BASE_URL =
-            "https://raw.githubusercontent.com/lisaexists/project-scarlet/main/mappings/";
 
     public static final String ACTION_PREVIEW_APPLY = "dev.projectscarlet.action.PREVIEW_APPLY";
     public static final String ACTION_PREVIEW_DISCARD = "dev.projectscarlet.action.PREVIEW_DISCARD";
