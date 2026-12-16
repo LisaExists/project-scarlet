@@ -106,7 +106,7 @@ Want to dig into how theming works, map a new Netflix build, or compile Project 
 
 ### Run Tests & Build Debug APK
 ```bash
-# Python contract & mapping-discovery tests
+# Python source-contract & runtime-discovery tests
 python3 -m unittest discover -s tests -v
 
 # JVM unit tests + debug APK (outputs to app/build/outputs/apk/debug/app-debug.apk)
