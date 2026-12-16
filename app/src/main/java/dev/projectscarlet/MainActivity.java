@@ -140,50 +140,32 @@ public final class MainActivity extends AppCompatActivity
         final long versionCode;
         final String sourceDir;
         final long lastUpdateTime;
-        final String classes4Sha256;
-        final boolean hashingInProgress;
-
         InstalledNetflixInfo(
                 boolean installed,
                 String versionName,
                 long versionCode,
                 String sourceDir,
-                long lastUpdateTime,
-                String classes4Sha256,
-                boolean hashingInProgress
+                long lastUpdateTime
         ) {
             this.installed = installed;
             this.versionName = versionName;
             this.versionCode = versionCode;
             this.sourceDir = sourceDir;
             this.lastUpdateTime = lastUpdateTime;
-            this.classes4Sha256 = classes4Sha256;
-            this.hashingInProgress = hashingInProgress;
         }
 
         static InstalledNetflixInfo notInstalled() {
-            return new InstalledNetflixInfo(false, null, 0L, null, 0L, null, false);
-        }
-
-        static InstalledNetflixInfo checking(
-                String versionName,
-                long versionCode,
-                String sourceDir,
-                long lastUpdateTime
-        ) {
-            return new InstalledNetflixInfo(
-                    true, versionName, versionCode, sourceDir, lastUpdateTime, null, true);
+            return new InstalledNetflixInfo(false, null, 0L, null, 0L);
         }
 
         static InstalledNetflixInfo resolved(
                 String versionName,
                 long versionCode,
                 String sourceDir,
-                long lastUpdateTime,
-                String classes4Sha256
+                long lastUpdateTime
         ) {
             return new InstalledNetflixInfo(
-                    true, versionName, versionCode, sourceDir, lastUpdateTime, classes4Sha256, false);
+                    true, versionName, versionCode, sourceDir, lastUpdateTime);
         }
 
         String displayVersionName() {
@@ -1062,7 +1044,7 @@ public final class MainActivity extends AppCompatActivity
         // Version metadata is informational only. Hook compatibility is resolved inside the
         // Netflix process by DexKit, not by hashing classes4.dex or matching a profile registry.
         installedNetflixInfo = InstalledNetflixInfo.resolved(
-                versionName, versionCode, sourceDir, lastUpdateTime, null);
+                versionName, versionCode, sourceDir, lastUpdateTime);
         renderStatusHero();
         renderNetflixMappingCard();
     }
