@@ -24,7 +24,6 @@ public final class ScarletConfig {
     public static final String PREF_PREVIEW_NONCE = "previewThemeNonce";
     /** Per-session random token authenticating preview HUD intents back to ThemeEditorActivity. */
     public static final String PREF_PREVIEW_TOKEN = "previewThemeToken";
-    /** Optional user-imported Netflix build mapping JSON (Schema v1); empty by default. */
     /** Runtime-discovered symbol cache; keyed by the complete installed APK fingerprint. */
     public static final String PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache";
     public static final String PREF_RUNTIME_DISCOVERY_FINGERPRINT = "runtimeDiscoveryFingerprint";
