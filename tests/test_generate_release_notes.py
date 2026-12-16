@@ -65,10 +65,10 @@ class ReleaseVersionAndNotesTests(unittest.TestCase):
                 self.assertEqual(expected_cat, cat)
                 self.assertEqual(expected_text, text)
 
-    def test_load_supported_netflix_builds_from_repo_index(self) -> None:
+    def test_release_notes_do_not_require_a_versioned_netflix_mapping_index(self) -> None:
         builds = grn.load_supported_netflix_builds(REPO_ROOT / "mappings" / "index.json")
-        self.assertTrue(any("9.94.0" in b and "74897" in b for b in builds), builds)
-        self.assertTrue(any("9.93.0" in b and "74889" in b for b in builds), builds)
+        self.assertEqual([], builds)
+
 
     def test_extract_changelog_section(self) -> None:
         sample = (
