@@ -18,6 +18,8 @@ public final class ScarletModule extends XposedModule {
     private NetflixUiDeclutter uiDeclutter;
     private NetflixQolEngine qolEngine;
     private String detectedClasses4Sha256;
+    private String detectedApkPath;
+    private String discoveryError;
     private NetflixMappingProfile activeProfile;
     private boolean unsupportedLogged;
     private SharedPreferences remotePreferences;
@@ -52,6 +54,7 @@ public final class ScarletModule extends XposedModule {
             remotePreferences = getRemotePreferences(ScarletConfig.REMOTE_PREFS_GROUP);
             ClassLoader classLoader = param.getClassLoader();
             String apkPath = param.getApplicationInfo().sourceDir;
+            detectedApkPath = apkPath;
             detectedClasses4Sha256 = NetflixBuildRegistry.computeClasses4Sha256(apkPath);
             probe = new AdBreakCallbackProbe(this, classLoader, apkPath);
             playgraphProbe = new AdPlaygraphProbe(this, classLoader, apkPath);
@@ -127,35 +130,44 @@ public final class ScarletModule extends XposedModule {
             qolEngine.setDebugLogging(debugLogging);
         }
 
-        String customMappingJson = preferences.getString(
-                ScarletConfig.PREF_CUSTOM_MAPPING_JSON, "");
-        NetflixBuildRegistry.Resolution resolution = NetflixBuildRegistry.resolveForHash(
-                detectedClasses4Sha256, customMappingJson);
-        NetflixMappingProfile resolvedProfile = resolution.profile;
+        NetflixMappingProfile resolvedProfile = activeProfile;
         if (resolvedProfile == null) {
-            activeProfile = null;
-            setProfileOnAllHooks(null);
-            disableAllHooks();
-            if (debugLogging && !unsupportedLogged) {
-                unsupportedLogged = true;
-                String detail = resolution.customMappingError != null
-                        ? " (" + resolution.customMappingError + ")"
-                        : "";
-                log(Log.WARN, TAG, "Unsupported Netflix build "
-                        + resolution.shortDetectedSha256()
-                        + "; all hooks stay disabled" + detail + ".");
-            }
-            return;
-        }
-
-        unsupportedLogged = false;
-        if (!resolvedProfile.equals(activeProfile)) {
-            activeProfile = resolvedProfile;
-            setProfileOnAllHooks(resolvedProfile);
-            if (debugLogging) {
-                log(Log.INFO, TAG, "Resolved Netflix mapping profile "
-                        + resolvedProfile.versionName + " (" + resolvedProfile.versionCode
-                        + ", " + resolution.status + ").");
+            NetflixRuntimeDiscovery.Result discovery = NetflixRuntimeDiscovery.resolve(
+                    detectedApkPath,
+                    getClassLoader(),
+                    detectedClasses4Sha256,
+                    preferences.getString(ScarletConfig.PREF_RUNTIME_DISCOVERY_FINGERPRINT, ""),
+                    preferences.getString(ScarletConfig.PREF_RUNTIME_DISCOVERY_CACHE, "")
+            );
+            discoveryError = discovery.error;
+            if (discovery.isUsable()) {
+                resolvedProfile = discovery.profile;
+                activeProfile = resolvedProfile;
+                setProfileOnAllHooks(resolvedProfile);
+                if (!discovery.fromCache) {
+                    preferences.edit()
+                            .putString(ScarletConfig.PREF_RUNTIME_DISCOVERY_FINGERPRINT,
+                                    discovery.apkFingerprint)
+                            .putString(ScarletConfig.PREF_RUNTIME_DISCOVERY_CACHE,
+                                    resolvedProfile.toJson())
+                            .apply();
+                }
+                unsupportedLogged = false;
+                if (debugLogging) {
+                    log(Log.INFO, TAG, "Resolved " + resolvedProfile.symbolCount()
+                            + " Netflix symbols using DexKit"
+                            + (discovery.fromCache ? " (cache)." : "."));
+                }
+            } else {
+                activeProfile = null;
+                setProfileOnAllHooks(null);
+                disableAllHooks();
+                if (debugLogging && !unsupportedLogged) {
+                    unsupportedLogged = true;
+                    log(Log.WARN, TAG, "Runtime discovery did not find safe hook targets: "
+                            + (discoveryError == null ? "unknown reason" : discoveryError));
+                }
+                return;
             }
         }
 
