@@ -350,7 +350,6 @@ public final class ScarletBackup {
             sb.append("  ");
         }
         sb.append("],\n");
-        sb.append("  \"customMappingJson\": ").append(quote(s.customMappingJson)).append('\n');
         sb.append("}\n");
         return sb.toString();
     }
