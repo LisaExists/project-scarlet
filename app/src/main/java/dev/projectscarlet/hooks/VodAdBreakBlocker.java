@@ -339,22 +339,6 @@ final class VodAdBreakBlocker {
         return new SuppressionSummary(total, preroll, nonPreroll, prehydratedAds);
     }
 
-    private void bindAdBreakClass(Class<?> candidate) throws NoSuchFieldException {
-        Field loc = findUniqueField(candidate, long.class);
-        Field preroll = findUniqueField(candidate, boolean.class);
-        Field ads = findUniqueListField(candidate);
-        if (loc == null || preroll == null || ads == null) {
-            throw new NoSuchFieldException("AdBreak field layout is ambiguous or unsupported");
-        }
-        loc.setAccessible(true);
-        preroll.setAccessible(true);
-        ads.setAccessible(true);
-        this.locationMsField = loc;
-        this.isPrerollField = preroll;
-        this.adsField = ads;
-        this.adBreakClass = candidate;
-    }
-
     private static Field findUniqueListField(Class<?> owner) {
         Field match = null;
         for (Field field : owner.getDeclaredFields()) {
@@ -365,15 +349,6 @@ final class VodAdBreakBlocker {
         return match;
     }
 
-    private static Field findUniqueField(Class<?> owner, Class<?> type) {
-        Field match = null;
-        for (Field field : owner.getDeclaredFields()) {
-            if (field.getType() != type) continue;
-            if (match != null) return null;
-            match = field;
-        }
-        return match;
-    }
 
     private static Field requireField(Class<?> owner, String name, Class<?> expectedType)
             throws NoSuchFieldException {
