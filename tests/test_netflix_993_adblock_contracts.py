@@ -1193,7 +1193,7 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         qol_src = (HOOKS_DIR / "NetflixQolEngine.java").read_text(encoding="utf-8")
         reconcile_body = _extract_method_body(qol_src, r"private synchronized void reconcileHooks\(\)")
         self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", reconcile_body)
-        self.assertIn("if (profile == null)", reconcile_body)
+        self.assertIn("if (profile == null ||", reconcile_body)
 
     def test_runtime_discovery_cache_and_pr_build_artifact(self) -> None:
         self.assertIn('PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache"', self.scarlet_config)
