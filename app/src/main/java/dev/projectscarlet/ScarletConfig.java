@@ -28,8 +28,6 @@ public final class ScarletConfig {
     /** Runtime-discovered symbol cache; keyed by the complete installed APK fingerprint. */
     public static final String PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache";
     public static final String PREF_RUNTIME_DISCOVERY_FINGERPRINT = "runtimeDiscoveryFingerprint";
-    /** Deprecated import key retained for backup compatibility only. */
-    public static final String PREF_CUSTOM_MAPPING_JSON = "customMappingJson";
     /** Hide Games bottom tab, top chip, and game shelves/carousels; disabled by default. */
     public static final String PREF_HIDE_GAMES = "hideGames";
     /** Hide Clips/Moments bottom tab, vertical clip/moments rows, and player Moments button; disabled by default. */
