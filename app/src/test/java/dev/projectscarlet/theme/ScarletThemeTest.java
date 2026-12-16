@@ -728,10 +728,10 @@ public final class ScarletThemeTest {
         int playerRootViewId = active.playerRootViewId;
         String homeActivity = "com.netflix.mediaclient.ui.home.HomeActivity";
 
-        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(playerActivity));
-        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(nonMemberPlayer));
-        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(lightBox));
-        assertFalse(NetflixThemeEngine.isVideoPlayerClassName(homeActivity));
+        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(playerActivity, active));
+        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(nonMemberPlayer, active));
+        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(lightBox, active));
+        assertFalse(NetflixThemeEngine.isVideoPlayerClassName(homeActivity, active));
         assertFalse(NetflixThemeEngine.isVideoPlayerClassName(null));
         assertFalse(NetflixThemeEngine.isVideoPlayerClassName(""));
 
@@ -740,28 +740,28 @@ public final class ScarletThemeTest {
 
         for (ScarletTheme theme : new ScarletTheme[]{latte, amethyst}) {
             // Player window background is strictly #FF000000 even under light Catppuccin Latte
-            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(playerActivity, theme));
-            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(nonMemberPlayer, theme));
-            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(lightBox, theme));
+            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(playerActivity, theme, active));
+            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(nonMemberPlayer, theme, active));
+            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(lightBox, theme, active));
 
             // Non-player HomeActivity still receives the theme's background color
             assertEquals(theme.colors.background,
-                    NetflixThemeEngine.resolveWindowBackgroundColor(homeActivity, theme));
+                    NetflixThemeEngine.resolveWindowBackgroundColor(homeActivity, theme, active));
 
             // PlayerFragment root view ID is locked to #FF000000 on Moments Creation exit
             assertEquals(0xFF000000,
                     NetflixThemeEngine.resolvePlayerRootBackgroundColor(
-                            playerRootViewId, playerActivity, theme.colors.background));
+                            playerRootViewId, playerActivity, theme.colors.background, active));
             assertEquals(0xFF000000,
                     NetflixThemeEngine.resolvePlayerRootBackgroundColor(
-                            playerRootViewId, nonMemberPlayer, theme.colors.background));
+                            playerRootViewId, nonMemberPlayer, theme.colors.background, active));
             // Unrelated view IDs or non-player activities pass through untouched
             assertEquals(theme.colors.background,
                     NetflixThemeEngine.resolvePlayerRootBackgroundColor(
-                            0x7f0b0001, playerActivity, theme.colors.background));
+                            0x7f0b0001, playerActivity, theme.colors.background, active));
             assertEquals(theme.colors.background,
                     NetflixThemeEngine.resolvePlayerRootBackgroundColor(
-                            playerRootViewId, homeActivity, theme.colors.background));
+                            playerRootViewId, homeActivity, theme.colors.background, active));
 
             // Player scrubber, controls, and sheets remain fully themeable!
             assertEquals(Integer.valueOf(theme.colors.scrubber),
