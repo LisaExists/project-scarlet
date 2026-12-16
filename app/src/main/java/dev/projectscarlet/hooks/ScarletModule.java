@@ -150,6 +150,10 @@ public final class ScarletModule extends XposedModule {
                     pauseAdBlocker.setRuntimePausedEventClass(discovery.resolvedClasses.get(
                             NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS));
                 }
+                if (playgraphProbe != null) {
+                    playgraphProbe.setRuntimeBrokerClass(discovery.resolvedClasses.get(
+                            NetflixMappingProfile.SYM_AD_PLAYGRAPH_BROKER_CLASS));
+                }
                 setProfileOnAllHooks(resolvedProfile);
                 if (!discovery.fromCache) {
                     preferences.edit()

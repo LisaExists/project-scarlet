@@ -32,6 +32,7 @@ final class AdPlaygraphProbe {
     private volatile boolean enabled;
     private volatile NetflixMappingProfile mappingProfile;
     private volatile boolean profileExplicitlySet;
+    private volatile Class<?> runtimeBrokerClass;
     private boolean installed;
     private Class<?> breakClass;
     private Field locationField;   // jHA.m  (long, break location ms)
@@ -72,6 +73,13 @@ final class AdPlaygraphProbe {
         this.mappingProfile = profile;
         this.profileExplicitlySet = true;
         if (enabled && !installed && profile != null) {
+            install();
+        }
+    }
+
+    synchronized void setRuntimeBrokerClass(Class<?> brokerClass) {
+        this.runtimeBrokerClass = brokerClass;
+        if (enabled && !installed && mappingProfile != null && brokerClass != null) {
             install();
         }
     }
@@ -122,14 +130,17 @@ final class AdPlaygraphProbe {
             if (brokerClassName == null || brokerClassName.isEmpty()) {
                 throw new IllegalStateException("Missing adPlaygraphBrokerClass symbol in profile");
             }
-            Class<?> broker = Class.forName(brokerClassName, false, classLoader);
+            Class<?> broker = runtimeBrokerClass;
+            if (broker == null || !brokerClassName.equals(broker.getName())) {
+                throw new IllegalStateException("DexKit did not provide the active playgraph broker Class");
+            }
 
             initBreakMetadataFields(profile);
 
-            Method add = findVoidMethod(broker, "c", long.class, List.class);
-            Method remove = findVoidMethod(broker, "b", long.class, ArrayList.class);
-            Method skipToIndex = findVoidMethod(broker, "b", int.class, long.class, long.class);
-            Method skipBreak = findVoidMethod(broker, "e", long.class, long.class);
+            Method add = findUniqueVoidMethod(broker, long.class, List.class);
+            Method remove = findUniqueVoidMethod(broker, long.class, ArrayList.class);
+            Method skipToIndex = findUniqueVoidMethod(broker, int.class, long.class, long.class);
+            Method skipBreak = findUniqueVoidMethod(broker, long.class, long.class);
 
             pending.add(module.hook(add).intercept(chain -> {
                 observeList("breaks_add", chain.getArgs().get(1));
@@ -200,28 +211,18 @@ final class AdPlaygraphProbe {
         }
     }
 
-    private static Method findVoidMethod(
+    private static Method findUniqueVoidMethod(
             Class<?> owner,
-            String preferredName,
             Class<?>... expectedParams
     ) throws NoSuchMethodException {
-        try {
-            Method exact = owner.getDeclaredMethod(preferredName, expectedParams);
-            if (exact.getReturnType() == void.class) {
-                return exact;
-            }
-        } catch (NoSuchMethodException ignored) {
-            // Fall through to signature-only lookup for newer obfuscated builds.
-        }
         Method match = null;
         for (Method candidate : owner.getDeclaredMethods()) {
-            if (candidate.getReturnType() != void.class) {
+            if (candidate.isBridge() || candidate.isSynthetic()
+                    || candidate.getReturnType() != void.class) {
                 continue;
             }
             Class<?>[] params = candidate.getParameterTypes();
-            if (params.length != expectedParams.length) {
-                continue;
-            }
+            if (params.length != expectedParams.length) continue;
             boolean paramsMatch = true;
             for (int i = 0; i < params.length; i++) {
                 if (params[i] != expectedParams[i]) {
@@ -229,18 +230,16 @@ final class AdPlaygraphProbe {
                     break;
                 }
             }
-            if (!paramsMatch) {
-                continue;
-            }
+            if (!paramsMatch) continue;
             if (match != null) {
                 throw new NoSuchMethodException(
-                        "Ambiguous playgraph method on " + owner.getName());
+                        "Ambiguous playgraph method signature on " + owner.getName());
             }
             match = candidate;
         }
         if (match == null) {
             throw new NoSuchMethodException(
-                    "Missing playgraph method on " + owner.getName());
+                    "Missing playgraph method signature on " + owner.getName());
         }
         return match;
     }

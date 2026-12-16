@@ -44,6 +44,13 @@ class AdPlaygraphSignatureTests(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertRegex(self.broker, pattern)
 
+    def test_probe_uses_live_broker_class_and_signature_only_resolution(self) -> None:
+        self.assertIn("runtimeBrokerClass", self.probe)
+        self.assertIn("findUniqueVoidMethod(broker, long.class, List.class)", self.probe)
+        self.assertNotIn('findVoidMethod(broker, "c"', self.probe)
+        self.assertNotIn('findVoidMethod(broker, "b"', self.probe)
+        self.assertNotIn('findVoidMethod(broker, "e"', self.probe)
+
     def test_break_fields_used_by_probe_exist(self) -> None:
         expected = {
             "m": "public final long m;",
