@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Runtime UI declutter hook engine for Netflix browsing and player chrome.
  *
  * <p>Hides user-selected UI clutter surfaces via five fail-closed funnels resolved from
- * the active {@link NetflixMappingProfile}:
+ * the active {@link NetflixRuntimeTargets}:
  * <ul>
  *   <li>Funnel A: Starcourt/DEPP section and entity skip predicate ({@code o.kzT.a(o.ksO)}).</li>
  *   <li>Funnel B: Home Billboard backdrop controller ({@code o.lOG}, {@code o.lRb}).</li>
@@ -511,9 +511,9 @@ public final class NetflixUiDeclutter {
     private volatile boolean enabled;
     private volatile boolean debugLogging;
     private volatile Config config = Config.EMPTY;
-    private volatile NetflixMappingProfile mappingProfile;
+    private volatile NetflixRuntimeTargets mappingProfile;
     private volatile boolean profileExplicitlySet;
-    private NetflixMappingProfile installedProfile;
+    private NetflixRuntimeTargets installedProfile;
     private boolean installed;
 
     // Compose snapshot state handles for live recomposition
@@ -543,7 +543,7 @@ public final class NetflixUiDeclutter {
             XposedModule module,
             ClassLoader classLoader,
             String apkPath,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets profile
     ) {
         this(module, classLoader, apkPath, profile, true);
     }
@@ -552,7 +552,7 @@ public final class NetflixUiDeclutter {
             XposedModule module,
             ClassLoader classLoader,
             String apkPath,
-            NetflixMappingProfile profile,
+            NetflixRuntimeTargets profile,
             boolean profileExplicitlySet
     ) {
         this.module = module;
@@ -566,10 +566,10 @@ public final class NetflixUiDeclutter {
         this.debugLogging = debugLogging;
     }
 
-    synchronized void setMappingProfile(NetflixMappingProfile profile) {
+    synchronized void setMappingProfile(NetflixRuntimeTargets profile) {
         this.mappingProfile = profile;
         this.profileExplicitlySet = true;
-        if (installed && (profile == null || !profile.equals(installedProfile))) {
+        if (installed && (profile == null || !profile != installedProfile)) {
             unhookAll(true);
         }
         if (enabled && !installed && profile != null) {
@@ -650,8 +650,8 @@ public final class NetflixUiDeclutter {
         chipGenreFieldCache.clear();
     }
 
-    private NetflixMappingProfile resolveActiveProfile() {
-        NetflixMappingProfile current = mappingProfile;
+    private NetflixRuntimeTargets resolveActiveProfile() {
+        NetflixRuntimeTargets current = mappingProfile;
         if (current != null) {
             return current;
         }
@@ -662,7 +662,7 @@ public final class NetflixUiDeclutter {
     }
 
     private void install() {
-        NetflixMappingProfile profile = resolveActiveProfile();
+        NetflixRuntimeTargets profile = resolveActiveProfile();
         if (profile == null) {
             debugLog(Log.WARN,
                     "UI declutter refused: Netflix build has no verified mapping profile.");
@@ -692,7 +692,7 @@ public final class NetflixUiDeclutter {
 
         if (installedHandles.isEmpty()) {
             debugLog(Log.WARN, "UI declutter installed 0 hooks for Netflix "
-                    + profile.versionName + " (hasDeclutterSymbols="
+                    + "runtime-discovered" + " (hasDeclutterSymbols="
                     + profile.hasDeclutterSymbols() + ").");
             clearReflectionCaches();
             return;
@@ -702,7 +702,7 @@ public final class NetflixUiDeclutter {
         installedProfile = profile;
         installed = true;
         debugLog(Log.INFO, "UI declutter installed (" + handles.size() + " hooks across "
-                + activeFunnels + " funnels, Netflix " + profile.versionName + ").");
+                + activeFunnels + " funnels, Netflix " + "runtime-discovered" + ").");
     }
 
     // -------------------------------------------------------------------------
@@ -711,7 +711,7 @@ public final class NetflixUiDeclutter {
 
     private boolean installDeppFilterFunnel(
             List<XposedInterface.HookHandle> target,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets profile
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
@@ -886,7 +886,7 @@ public final class NetflixUiDeclutter {
 
     private boolean installBillboardBackdropFunnel(
             List<XposedInterface.HookHandle> target,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets profile
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
@@ -981,7 +981,7 @@ public final class NetflixUiDeclutter {
 
     private boolean installBottomTabsFunnel(
             List<XposedInterface.HookHandle> target,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets profile
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
@@ -1004,7 +1004,7 @@ public final class NetflixUiDeclutter {
                     {NetflixRuntimeSymbols.SYM_BOTTOM_TAB_UP_NEXT_CLASS, TabKind.NEW_AND_HOT.name()}
             };
             for (String[] spec : tabSpecs) {
-                String className = profile.symbol(spec[0]);
+                String className = profile.getSymbol(spec[0]);
                 if (className == null || className.isEmpty()) {
                     continue;
                 }
@@ -1093,7 +1093,7 @@ public final class NetflixUiDeclutter {
 
     private boolean installTopChipsFunnel(
             List<XposedInterface.HookHandle> target,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets profile
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
@@ -1259,7 +1259,7 @@ public final class NetflixUiDeclutter {
 
     private boolean installMomentsFunnel(
             List<XposedInterface.HookHandle> target,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets profile
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
@@ -1342,7 +1342,7 @@ public final class NetflixUiDeclutter {
     // Compose Snapshot MutableState for live recomposition
     // -------------------------------------------------------------------------
 
-    private void initComposeSnapshotState(NetflixMappingProfile profile) {
+    private void initComposeSnapshotState(NetflixRuntimeTargets profile) {
         try {
             Class<?> factoryClass = Class.forName(
                     requireSymbol(profile, NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS),
@@ -1358,7 +1358,7 @@ public final class NetflixUiDeclutter {
                     profile, NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD);
             String getMethodName = requireSymbol(
                     profile, NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_METHOD);
-            String setMethodName = profile.symbol(
+            String setMethodName = profile.getSymbol(
                     NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD);
             Method createMethod = factoryClass.getDeclaredMethod(createName, Object.class);
             Method getMethod = stateClass.getDeclaredMethod(getMethodName);
@@ -1497,8 +1497,8 @@ public final class NetflixUiDeclutter {
     // Helpers & diagnostics
     // -------------------------------------------------------------------------
 
-    private static String requireSymbol(NetflixMappingProfile profile, String key) {
-        String value = profile.symbol(key);
+    private static String requireSymbol(NetflixRuntimeTargets profile, String key) {
+        String value = profile.getSymbol(key);
         if (value == null || value.isEmpty()) {
             throw new IllegalStateException("Missing required symbol '" + key + "' in profile");
         }
