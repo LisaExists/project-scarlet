@@ -556,9 +556,9 @@ public final class NetflixQolEngine {
     private volatile boolean enabled;
     private volatile boolean debugLogging;
     private volatile Config config = Config.EMPTY;
-    private volatile NetflixRuntimeTargets mappingProfile;
     private volatile NetflixRuntimeTargets runtimeTargets;
-    private volatile boolean profileExplicitlySet;
+    private volatile NetflixRuntimeTargets runtimeTargets;
+    private volatile boolean runtimeTargetsExplicitlySet;
     private volatile WeakReference<Activity> resumedActivityRef = new WeakReference<>(null);
     private volatile boolean playerScanActive;
     private volatile long playerResumeUptimeMs;
@@ -610,13 +610,13 @@ public final class NetflixQolEngine {
             ClassLoader classLoader,
             String apkPath,
             NetflixRuntimeTargets profile,
-            boolean profileExplicitlySet
+            boolean runtimeTargetsExplicitlySet
     ) {
         this.module = module;
         this.classLoader = classLoader;
         this.apkPath = apkPath;
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = profileExplicitlySet;
+        this.runtimeTargets = profile;
+        this.runtimeTargetsExplicitlySet = runtimeTargetsExplicitlySet;
     }
 
     void setDebugLogging(boolean debugLogging) {
@@ -624,8 +624,8 @@ public final class NetflixQolEngine {
     }
 
     synchronized void setRuntimeTargets(NetflixRuntimeTargets profile) {
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = true;
+        this.runtimeTargets = profile;
+        this.runtimeTargetsExplicitlySet = true;
         if (enabled && profile != null) {
             reconcileHooks();
         }
@@ -633,8 +633,8 @@ public final class NetflixQolEngine {
 
     synchronized void setRuntimeTargets(NetflixRuntimeTargets targets) {
         this.runtimeTargets = targets;
-        this.mappingProfile = targets;
-        this.profileExplicitlySet = true;
+        this.runtimeTargets = targets;
+        this.runtimeTargetsExplicitlySet = true;
         if (enabled) {
             reconcileHooks();
         }
@@ -668,19 +668,19 @@ public final class NetflixQolEngine {
         unhookAll(browsePreviewHandles);
     }
 
-    private NetflixRuntimeTargets resolveActiveProfile() {
-        NetflixRuntimeTargets current = mappingProfile;
+    private NetflixRuntimeTargets resolveRuntimeTargets() {
+        NetflixRuntimeTargets current = runtimeTargets;
         if (current != null) {
             return current;
         }
-        if (profileExplicitlySet) {
+        if (runtimeTargetsExplicitlySet) {
             return null;
         }
         return null;
     }
 
-    private NetflixRuntimeTargets currentProfileOrDefault() {
-        NetflixRuntimeTargets current = mappingProfile;
+    private NetflixRuntimeTargets currentRuntimeTargetsOrNull() {
+        NetflixRuntimeTargets current = runtimeTargets;
         return current;
     }
 
@@ -689,12 +689,12 @@ public final class NetflixQolEngine {
     // -------------------------------------------------------------------------
 
     private synchronized void reconcileHooks() {
-        NetflixRuntimeTargets profile = resolveActiveProfile();
+        NetflixRuntimeTargets profile = resolveRuntimeTargets();
         Config current = config;
         if (profile == null || current == null || !current.anyEnabled()) {
             if (profile == null && current != null && current.anyEnabled()) {
                 debugLog(Log.WARN,
-                        "QoL engine refused: Netflix build has no verified mapping profile.");
+                        "QoL engine refused: Netflix build has no validated runtime targets.");
             }
             disable();
             return;
