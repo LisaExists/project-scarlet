@@ -11,6 +11,8 @@ import org.luckypray.dexkit.result.MethodData;
 import java.io.File;
 import java.io.FileInputStream;
 import java.security.MessageDigest;
+import org.json.JSONObject;
+
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,13 +44,15 @@ public final class NetflixRuntimeDiscovery {
         public final String apkFingerprint;
         public final String error;
         public final boolean fromCache;
+        public final String cacheJson;
 
         private Result(NetflixMappingProfile profile, String apkFingerprint,
-                       String error, boolean fromCache) {
+                       String error, boolean fromCache, String cacheJson) {
             this.profile = profile;
             this.apkFingerprint = apkFingerprint;
             this.error = error;
             this.fromCache = fromCache;
+            this.cacheJson = cacheJson;
         }
 
         public boolean isUsable() {
@@ -65,15 +69,16 @@ public final class NetflixRuntimeDiscovery {
                                  String cachedProfileJson) {
         String fingerprint = sha256File(apkPath);
         if (fingerprint == null) {
-            return new Result(null, null, "Could not fingerprint installed Netflix APK.", false);
+            return new Result(null, null, "Could not fingerprint installed Netflix APK.", false, null);
         }
 
         if (fingerprint.equalsIgnoreCase(cachedFingerprint)
                 && cachedProfileJson != null && !cachedProfileJson.isEmpty()) {
-            NetflixMappingProfile.ParseResult cached =
-                    NetflixMappingProfile.parseJson(cachedProfileJson);
-            if (cached.isValid() && validateCachedProfile(cached.profile, classLoader)) {
-                return new Result(cached.profile, fingerprint, null, true);
+            Map<String, String> cachedSymbols = parseCache(cachedProfileJson);
+            if (cachedSymbols != null && validateCachedSymbols(cachedSymbols, classLoader)) {
+                NetflixMappingProfile cachedProfile = createProfile(
+                        cachedSymbols, classes4Sha256 != null ? classes4Sha256 : fingerprint);
+                return new Result(cachedProfile, fingerprint, null, true, cachedProfileJson);
             }
         }
 
@@ -90,17 +95,9 @@ public final class NetflixRuntimeDiscovery {
                         "No unique supported ad targets were found in the installed DEX.", false);
             }
 
-            NetflixMappingProfile profile = new NetflixMappingProfile(
-                    NetflixMappingProfile.CURRENT_SCHEMA_VERSION,
-                    "runtime-discovered",
-                    0L,
-                    classes4Sha256,
-                    symbols,
-                    0,
-                    Collections.emptyMap(),
-                    false
-            );
-            return new Result(profile, fingerprint, null, false);
+            NetflixMappingProfile profile = createProfile(
+                    symbols, classes4Sha256 != null ? classes4Sha256 : fingerprint);
+            return new Result(profile, fingerprint, null, false, toCacheJson(symbols));
         } catch (Throwable error) {
             String detail = error.getMessage();
             return new Result(null, fingerprint,
@@ -141,14 +138,14 @@ public final class NetflixRuntimeDiscovery {
     }
 
     private static MethodData uniqueMethod(DexKitBridge bridge, String anchor) {
-        List<MethodData> matches = bridge.findMethod(FindMethod.create()
+        var matches = bridge.findMethod(FindMethod.create()
                 .matcher(MethodMatcher.create().usingStrings(anchor)));
         return matches != null && matches.size() == 1 ? matches.get(0) : null;
     }
 
     private static void putUniqueClass(DexKitBridge bridge, ClassLoader classLoader,
                                        String anchor, String symbol, Map<String, String> out) {
-        List<ClassData> matches = bridge.findClass(FindClass.create()
+        var matches = bridge.findClass(FindClass.create()
                 .matcher(ClassMatcher.create().usingStrings(anchor)));
         if (matches == null || matches.size() != 1) {
             return;
@@ -171,16 +168,54 @@ public final class NetflixRuntimeDiscovery {
         }
     }
 
-    private static boolean validateCachedProfile(NetflixMappingProfile profile,
+    private static NetflixMappingProfile createProfile(Map<String, String> symbols,
+                                                          String classes4Sha256) {
+        return new NetflixMappingProfile(
+                NetflixMappingProfile.CURRENT_SCHEMA_VERSION,
+                "runtime-discovered",
+                1L,
+                classes4Sha256,
+                symbols,
+                0,
+                Collections.emptyMap(),
+                false
+        );
+    }
+
+    private static String toCacheJson(Map<String, String> symbols) throws Exception {
+        JSONObject object = new JSONObject();
+        for (Map.Entry<String, String> entry : symbols.entrySet()) {
+            object.put(entry.getKey(), entry.getValue());
+        }
+        return object.toString();
+    }
+
+    private static Map<String, String> parseCache(String json) {
+        try {
+            JSONObject object = new JSONObject(json);
+            Map<String, String> symbols = new LinkedHashMap<>();
+            java.util.Iterator<String> keys = object.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                Object value = object.opt(key);
+                if (value instanceof String && !((String) value).isEmpty()) {
+                    symbols.put(key, (String) value);
+                }
+            }
+            return symbols.isEmpty() ? null : symbols;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean validateCachedSymbols(Map<String, String> symbols,
                                                   ClassLoader classLoader) {
-        for (Map.Entry<String, String> entry : profile.symbols.entrySet()) {
+        for (Map.Entry<String, String> entry : symbols.entrySet()) {
+            if (!entry.getKey().endsWith("Class")) continue;
             try {
                 Class.forName(entry.getValue(), false, classLoader);
             } catch (Throwable ignored) {
-                // Method symbols are intentionally not treated as class names.
-                if (entry.getKey().endsWith("Class")) {
-                    return false;
-                }
+                return false;
             }
         }
         return true;
