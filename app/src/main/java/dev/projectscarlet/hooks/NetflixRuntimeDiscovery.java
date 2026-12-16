@@ -165,7 +165,184 @@ public final class NetflixRuntimeDiscovery {
         putUniqueClass(bridge, classLoader, SEGMENT_TIMESTAMP_ANCHOR,
                 NetflixMappingProfile.SYM_VOD_AD_SEGMENT_CLASS, symbols, resolvedClasses);
 
+        // Hawkins token resolvers. These strings are emitted by the token classes'
+        // stable diagnostic paths and are independent of R8-assigned class/member names.
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_HAWKINS_COLOR_CLASS, symbols, resolvedClasses,
+                "Could not find base color values");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_CLASS, symbols, resolvedClasses,
+                "Could not find dark color values for base theme");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_HAWKINS_DIMEN_CLASS, symbols, resolvedClasses,
+                "Could not find base dimension values");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_CLASS, symbols, resolvedClasses,
+                " typography values");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS, symbols, resolvedClasses,
+                "Typography token must have a value for the base theme");
+
+        // Compose text, font, snapshot, shape and spacing models.
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_CLASS, symbols, resolvedClasses,
+                "TextStyle(color=", ", fontWeight=", ", lineHeight=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS, symbols, resolvedClasses,
+                "Font weight can be in range [1, 1000]. Current value: ",
+                "FontWeight(weight=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_COMPOSE_FONT_FAMILY_CLASS, symbols, resolvedClasses,
+                "FontFamily.SansSerif", "FontFamily.Serif",
+                "FontFamily.Monospace", "FontFamily.Cursive");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_COMPOSE_TEXT_UNIT_CLASS, symbols, resolvedClasses,
+                "Cannot perform operation for Unspecified type.");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_CLASS, symbols, resolvedClasses,
+                "MutableState(value=", ")@");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_COMPOSE_CORNER_CLASS, symbols, resolvedClasses,
+                "CornerSize(size = ", ".dp)");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_COMPOSE_BORDER_NODE_CLASS, symbols, resolvedClasses,
+                "BorderModifierNodeElement(width=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS, symbols, resolvedClasses,
+                "BorderStroke(width=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_COMPOSE_SPACED_BY_CLASS, symbols, resolvedClasses,
+                "Arrangement#spacedAligned(", "Arrangement#SpaceAround");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_COMPOSE_PADDING_ELEMENT_CLASS, symbols, resolvedClasses,
+                "Padding must be non-negative");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_COMPOSE_PADDING_VALUES_CLASS, symbols, resolvedClasses,
+                "PaddingValues(start=", ", top=", ", end=", ", bottom=");
+
+        // Android View / Netflix widgetry and player classes.
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_VIEW_OUTLINE_HELPER_CLASS, symbols, resolvedClasses,
+                "|false|");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_NETFLIX_BUTTON_ATTRS_CLASS, symbols, resolvedClasses,
+                "NetflixButtonAttributes(strokeColor=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_NETFLIX_IMAGE_BORDER_CLASS, symbols, resolvedClasses,
+                "radius should be non negative");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS, symbols, resolvedClasses,
+                "NonMemberPlayerActivity");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS, symbols, resolvedClasses,
+                "com.netflix.mediaclient.ui.games.impl.lightbox.LightBoxActivity.EXTRA_ITEM");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS, symbols, resolvedClasses,
+                "PlaylistVideoView", "onStarted not in correct state to load video");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS, symbols, resolvedClasses,
+                "SimpleVideoView", "%s detachPlaybackSession %s", "setSubtitleTrackById");
+
+        // Pinot, Billboard, ContentBar and feature-flag state used by UI declutter.
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PINOT_SECTION_DATA_CLASS, symbols, resolvedClasses,
+                "PinotSectionData(__typename=", ", loggingData=",
+                "LoggingData(__typename=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_BILLBOARD_BG_CONTROLLER_CLASS, symbols, resolvedClasses,
+                "ComposeLolomoBackgroundControllerImpl",
+                "billboard dominantBackgroundColor was invalid");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_BILLBOARD_UI_BG_CLASS, symbols, resolvedClasses,
+                "LolomoUiBackground", "server dominantBackgroundColor was invalid");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_CLASS, symbols, resolvedClasses,
+                "contentMenu", "games", "new&Hot");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS, symbols, resolvedClasses,
+                "PlayerFeatureFlags(brightnessControlsSupported=", ", momentsEnabled=",
+                ", isMomentsForAdsPlanEnabled=");
+
+        // Player QoL model and event classes. Inner event classes are matched on their
+        // generated toString labels, then cross-checked against the shared outer event types.
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS, symbols, resolvedClasses,
+                "ThumbsButtonsInput(topLevelVideoId=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_TOP_BAR_STATE_CLASS, symbols, resolvedClasses,
+                "PlayerTopBarState(isVisible=", ", thumbsButtonsInput=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS, symbols, resolvedClasses,
+                "ContentAdvisoryState(videoId=", ", isAdvisoryDisabled=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS, symbols, resolvedClasses,
+                "PlayerBrightnessSliderState(value=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS, symbols, resolvedClasses,
+                "PlayerBrightnessChangedEvent(newBrightnessValue=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_STARTED_EVENT_CLASS, symbols, resolvedClasses,
+                "PlayerStarted(playbackItem=", ", brightnessValue=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_SVOD_EXPERIENCE_CLASS, symbols, resolvedClasses,
+                "Svod(skipCreditsType=", ", isSkipCreditsVisible=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS, symbols, resolvedClasses,
+                "Interrupter(isPlayFromBeginningButtonVisible=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS, symbols, resolvedClasses,
+                "NextEpisodeSeamless(backgroundImageUrl=", ", thumbsButtonsInput=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                "OnSkipCreditsButtonClick(skipCreditsType=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                "OnContinueWatchingClick");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                "OnNextEpisodeButtonClick");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                "OnWatchCreditsButtonClick");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixMappingProfile.SYM_PLAYER_UI_STATE_CLASS, symbols, resolvedClasses,
+                "PlayerUiState(topBarState=", ", eventSink=");
+
+        // The player activity is a public Android component and is not R8-obfuscated.
+        putKnownClass(classLoader, "com.netflix.mediaclient.ui.player.PlayerActivity",
+                NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS, symbols, resolvedClasses);
+
         return symbols;
+    }
+
+    private static void putUniqueClassByStrings(DexKitBridge bridge, ClassLoader classLoader,
+                                                   String symbol, Map<String, String> out,
+                                                   Map<String, Class<?>> resolvedClasses,
+                                                   String... anchors) {
+        if (anchors == null || anchors.length == 0) return;
+        try {
+            var matches = bridge.findClass(FindClass.create()
+                    .matcher(ClassMatcher.create().usingStrings(anchors)));
+            if (matches == null || matches.size() != 1) return;
+            String name = matches.get(0).getName();
+            Class<?> resolved = Class.forName(name, false, classLoader);
+            out.put(symbol, name);
+            resolvedClasses.put(symbol, resolved);
+        } catch (Throwable ignored) {
+            // Missing or ambiguous feature targets remain unavailable.
+        }
+    }
+
+    private static void putKnownClass(ClassLoader classLoader, String name, String symbol,
+                                      Map<String, String> out,
+                                      Map<String, Class<?>> resolvedClasses) {
+        try {
+            Class<?> resolved = Class.forName(name, false, classLoader);
+            out.put(symbol, resolved.getName());
+            resolvedClasses.put(symbol, resolved);
+        } catch (Throwable ignored) {
+            // Public class may be absent from a Netflix release; do not infer a replacement.
+        }
     }
 
     private static MethodData uniqueMethod(DexKitBridge bridge, String anchor) {

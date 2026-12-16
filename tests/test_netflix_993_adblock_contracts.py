@@ -1102,6 +1102,30 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("public final Method vodIngestMethod", resolver)
         self.assertIn("public final Map<String, Class<?>> resolvedClasses", resolver)
         self.assertIn("resolvedClasses.put(symbol, resolved)", resolver)
+
+        # Runtime resolution now includes the semantic class families used by the
+        # theme, UI-declutter and player-QoL engines, not only ad diagnostics.
+        for semantic_anchor in (
+            "Could not find base color values",
+            "Could not find dark color values for base theme",
+            "Could not find base dimension values",
+            "TextStyle(color=",
+            "FontWeight(weight=",
+            "CornerSize(size = ",
+            "BorderModifierNodeElement(width=",
+            "PaddingValues(start=",
+            "NetflixButtonAttributes(strokeColor=",
+            "PinotSectionData(__typename=",
+            "ComposeLolomoBackgroundControllerImpl",
+            "PlayerUiState(topBarState=",
+            "PlayerTopBarState(isVisible=",
+            "ContentAdvisoryState(videoId=",
+            "PlayerBrightnessSliderState(value=",
+            "NextEpisodeSeamless(backgroundImageUrl=",
+        ):
+            with self.subTest(runtime_anchor=semantic_anchor):
+                self.assertIn(semantic_anchor, resolver)
+        self.assertIn("ClassMatcher.create().usingStrings(anchors)", resolver)
         self.assertIn("setRuntimeIngestMethod(discovery.vodIngestMethod)", self.scarlet_module)
         self.assertIn("setRuntimePausedEventClass(discovery.resolvedClasses.get(", self.scarlet_module)
         self.assertIn("runtimePausedEventClass", self.pause_blocker)
