@@ -25,6 +25,7 @@ APP_MAIN_JAVA = Path("app/src/main/java")
 HOOKS_DIR = APP_MAIN_JAVA / "dev/projectscarlet/hooks"
 VOD_BLOCKER = HOOKS_DIR / "VodAdBreakBlocker.java"
 PAUSE_BLOCKER = HOOKS_DIR / "PauseAdBlocker.java"
+PLAYGRAPH_PROBE = HOOKS_DIR / "AdPlaygraphProbe.java"
 THEME_ENGINE = HOOKS_DIR / "NetflixThemeEngine.java"
 UI_DECLUTTER = HOOKS_DIR / "NetflixUiDeclutter.java"
 SCARLET_MODULE = HOOKS_DIR / "ScarletModule.java"
@@ -895,6 +896,7 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.vod_blocker = VOD_BLOCKER.read_text(encoding="utf-8")
         cls.pause_blocker = PAUSE_BLOCKER.read_text(encoding="utf-8")
+        cls.playgraph_probe = PLAYGRAPH_PROBE.read_text(encoding="utf-8")
         cls.theme_engine = THEME_ENGINE.read_text(encoding="utf-8")
         cls.ui_declutter = UI_DECLUTTER.read_text(encoding="utf-8")
         cls.scarlet_module = SCARLET_MODULE.read_text(encoding="utf-8")
@@ -1131,9 +1133,13 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn('superClass("androidx.recyclerview.widget.RecyclerView$ItemDecoration")', resolver)
         self.assertIn('com.netflix.android.widgetry.widget.tabs.BottomTab', resolver)
         self.assertIn('androidx.compose.runtime.ParcelableSnapshotMutableState', resolver)
-        self.assertIn("setRuntimeIngestMethod(discovery.vodIngestMethod)", self.scarlet_module)
-        self.assertIn("setRuntimePausedEventClass(discovery.resolvedClasses.get(", self.scarlet_module)
-        self.assertIn("runtimePausedEventClass", self.pause_blocker)
+        self.assertIn("setRuntimeTargets(discovery.targets)", self.scarlet_module)
+        self.assertIn("runtimePausedEventConstructor", self.pause_blocker)
+        self.assertIn("runtimeAddBreaks", self.playgraph_probe)
+        self.assertIn("runtimeIngestMethod", self.vod_blocker)
+        for hook in (self.vod_blocker, self.pause_blocker, self.playgraph_probe):
+            self.assertNotIn("NetflixMappingProfile", hook)
+
         self.assertNotIn("NetflixBuildRegistry", self.scarlet_module)
         self.assertIn("getMethodInstance(classLoader)", resolver)
         self.assertIn("sha256File(apkPath)", resolver)

@@ -57,9 +57,9 @@ public final class ScarletModule extends XposedModule {
             String apkPath = param.getApplicationInfo().sourceDir;
             detectedApkPath = apkPath;
             probe = new AdBreakCallbackProbe(this, classLoader, apkPath);
-            playgraphProbe = new AdPlaygraphProbe(this, classLoader, apkPath);
-            vodAdBreakBlocker = new VodAdBreakBlocker(this, classLoader, apkPath);
-            pauseAdBlocker = new PauseAdBlocker(this, classLoader, apkPath);
+            playgraphProbe = new AdPlaygraphProbe(this);
+            vodAdBreakBlocker = new VodAdBreakBlocker(this);
+            pauseAdBlocker = new PauseAdBlocker(this);
             themeEngine = new NetflixThemeEngine(this, classLoader, apkPath);
             uiDeclutter = new NetflixUiDeclutter(this, classLoader, apkPath);
             qolEngine = new NetflixQolEngine(this, classLoader, apkPath);
@@ -144,15 +144,13 @@ public final class ScarletModule extends XposedModule {
                 resolvedProfile = discovery.profile;
                 activeProfile = resolvedProfile;
                 if (vodAdBreakBlocker != null) {
-                    vodAdBreakBlocker.setRuntimeIngestMethod(discovery.vodIngestMethod);
+                    vodAdBreakBlocker.setRuntimeTargets(discovery.targets);
                 }
                 if (pauseAdBlocker != null) {
-                    pauseAdBlocker.setRuntimePausedEventClass(discovery.resolvedClasses.get(
-                            NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS));
+                    pauseAdBlocker.setRuntimeTargets(discovery.targets);
                 }
                 if (playgraphProbe != null) {
-                    playgraphProbe.setRuntimeBrokerClass(discovery.resolvedClasses.get(
-                            NetflixMappingProfile.SYM_AD_PLAYGRAPH_BROKER_CLASS));
+                    playgraphProbe.setRuntimeTargets(discovery.targets);
                 }
                 setProfileOnAllHooks(resolvedProfile);
                 if (!discovery.fromCache) {
@@ -278,15 +276,6 @@ public final class ScarletModule extends XposedModule {
     private void setProfileOnAllHooks(NetflixMappingProfile profile) {
         if (probe != null) {
             probe.setMappingProfile(profile);
-        }
-        if (playgraphProbe != null) {
-            playgraphProbe.setMappingProfile(profile);
-        }
-        if (vodAdBreakBlocker != null) {
-            vodAdBreakBlocker.setMappingProfile(profile);
-        }
-        if (pauseAdBlocker != null) {
-            pauseAdBlocker.setMappingProfile(profile);
         }
         if (themeEngine != null) {
             themeEngine.setMappingProfile(profile);
