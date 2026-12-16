@@ -19,6 +19,7 @@ public final class ScarletModule extends XposedModule {
     private NetflixQolEngine qolEngine;
     private String detectedClasses4Sha256;
     private String detectedApkPath;
+    private ClassLoader targetClassLoader;
     private String discoveryError;
     private NetflixMappingProfile activeProfile;
     private boolean unsupportedLogged;
@@ -53,6 +54,7 @@ public final class ScarletModule extends XposedModule {
         try {
             remotePreferences = getRemotePreferences(ScarletConfig.REMOTE_PREFS_GROUP);
             ClassLoader classLoader = param.getClassLoader();
+            targetClassLoader = classLoader;
             String apkPath = param.getApplicationInfo().sourceDir;
             detectedApkPath = apkPath;
             detectedClasses4Sha256 = NetflixBuildRegistry.computeClasses4Sha256(apkPath);
@@ -134,7 +136,7 @@ public final class ScarletModule extends XposedModule {
         if (resolvedProfile == null) {
             NetflixRuntimeDiscovery.Result discovery = NetflixRuntimeDiscovery.resolve(
                     detectedApkPath,
-                    getClassLoader(),
+                    targetClassLoader,
                     detectedClasses4Sha256,
                     preferences.getString(ScarletConfig.PREF_RUNTIME_DISCOVERY_FINGERPRINT, ""),
                     preferences.getString(ScarletConfig.PREF_RUNTIME_DISCOVERY_CACHE, "")
