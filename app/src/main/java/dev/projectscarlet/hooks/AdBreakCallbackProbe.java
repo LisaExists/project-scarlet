@@ -66,7 +66,7 @@ final class AdBreakCallbackProbe {
         this.profileExplicitlySet = profileExplicitlySet;
     }
 
-    synchronized void setMappingProfile(NetflixRuntimeTargets profile) {
+    synchronized void setRuntimeTargets(NetflixRuntimeTargets profile) {
         this.mappingProfile = profile;
         this.profileExplicitlySet = true;
         if (enabled && !installed && profile != null) {
