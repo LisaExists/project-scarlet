@@ -99,9 +99,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          set +e
           "$JADX_BIN" --show-bad-code --threads-count 2 \
             --output-dir jadx-output "$APK_PATH" \
             2>&1 | tee jadx-run.log
+          JADX_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [[ "$JADX_STATUS" -ne 0 ]]; then
+            if [[ -d jadx-output/sources && -d jadx-output/resources ]]; then
+              echo "::warning::JADX reported recoverable decompilation errors (exit $JADX_STATUS); using partial output for structural evidence."
+            else
+              echo "::error::JADX failed without producing source and resource output."
+              exit "$JADX_STATUS"
+            fi
+          fi
 
       - name: Build compact structural evidence report
         shell: bash
