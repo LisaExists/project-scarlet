@@ -1178,13 +1178,13 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertNotIn('getStaticFieldValue(fontFamilyClass, "c")', self.theme_engine)
 
         ui_install = _extract_method_body(self.ui_declutter, r"private void install\(\)")
-        self.assertIn("NetflixRuntimeTargets profile = resolveActiveProfile();", ui_install)
+        self.assertIn("NetflixRuntimeTargets profile = resolveRuntimeTargets();", ui_install)
         self.assertRegex(ui_install, r"if \(profile == null\)\s*\{[^}]*return;")
         self.assertIn("profile.hasDeclutterSymbols()", ui_install)
 
         qol_src = (HOOKS_DIR / "NetflixQolEngine.java").read_text(encoding="utf-8")
         reconcile_body = _extract_method_body(qol_src, r"private synchronized void reconcileHooks\(\)")
-        self.assertIn("NetflixRuntimeTargets profile = resolveActiveProfile();", reconcile_body)
+        self.assertIn("NetflixRuntimeTargets profile = resolveRuntimeTargets();", reconcile_body)
         self.assertIn("if (profile == null ||", reconcile_body)
         for hook in (self.theme_engine, self.ui_declutter, qol_src):
             self.assertNotIn("NetflixMappingProfile", hook)
