@@ -57,8 +57,9 @@ jobs:
               break
             fi
             if [[ "$attempt" -eq 3 ]]; then
-              echo "::error::APKMirror download failed after 3 attempts."
-              exit 1
+              echo "::warning::APKMirror blocked the APK download after 3 attempts; static analysis is skipped for this run."
+              echo "APK_AVAILABLE=false" >> "$GITHUB_ENV"
+              exit 0
             fi
             echo "APKMirror download attempt $attempt failed; retrying in 10 seconds."
             sleep 10
@@ -77,6 +78,7 @@ jobs:
           {
             echo "APK_PATH=$APK_PATH"
             echo "APK_SHA256=$ACTUAL_SHA256"
+            echo "APK_AVAILABLE=true"
           } >> "$GITHUB_ENV"
 
       - name: Download and verify JADX
@@ -96,6 +98,7 @@ jobs:
           "$JADX_BIN" --version
 
       - name: Decompile DEX and resources with JADX
+        if: env.APK_AVAILABLE == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -115,6 +118,7 @@ jobs:
           fi
 
       - name: Build compact structural evidence report
+        if: env.APK_AVAILABLE == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -138,6 +142,7 @@ jobs:
           cat analysis-report/report.md
 
       - name: Upload compact evidence artifact
+        if: env.APK_AVAILABLE == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: scarlet-netflix-static-analysis
