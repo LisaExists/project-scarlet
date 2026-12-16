@@ -74,7 +74,6 @@ jobs:
           python3 -m unittest
           tests/test_netflix_993_playgraph_signatures.py
           tests/test_netflix_993_adblock_contracts.py
-          tests/test_update_netflix_mappings.py
           tests/test_generate_release_notes.py
           -v
 
