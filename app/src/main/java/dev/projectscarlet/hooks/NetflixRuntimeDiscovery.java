@@ -49,7 +49,6 @@ public final class NetflixRuntimeDiscovery {
     private static volatile boolean nativeLoaded;
 
     public static final class Result {
-        public final NetflixMappingProfile profile;
         /** Exact reflected executable returned by DexKit, ready for Xposed hooking. */
         public final Method vodIngestMethod;
         /** Runtime classes resolved by DexKit and rebound from cache on each process start. */
@@ -61,10 +60,9 @@ public final class NetflixRuntimeDiscovery {
         public final boolean fromCache;
         public final String cacheJson;
 
-        private Result(NetflixMappingProfile profile, Method vodIngestMethod,
+        private Result(Method vodIngestMethod,
                        Map<String, Class<?>> resolvedClasses, NetflixRuntimeTargets targets,
                        String apkFingerprint, String error, boolean fromCache, String cacheJson) {
-            this.profile = profile;
             this.vodIngestMethod = vodIngestMethod;
             this.resolvedClasses = resolvedClasses == null
                     ? Collections.emptyMap()
@@ -77,7 +75,7 @@ public final class NetflixRuntimeDiscovery {
         }
 
         public boolean isUsable() {
-            return profile != null;
+            return targets != null && !targets.isEmpty();
         }
     }
 
@@ -90,7 +88,7 @@ public final class NetflixRuntimeDiscovery {
                                  String cachedProfileJson) {
         String fingerprint = sha256File(apkPath);
         if (fingerprint == null) {
-            return new Result(null, null, null, null, null,
+            return new Result(null, null, null, null,
                     "Could not fingerprint installed Netflix APK.", false, null);
         }
 
@@ -112,9 +110,8 @@ public final class NetflixRuntimeDiscovery {
                             cachedMethods, cachedFields, cachedConstructors, classLoader);
                     NetflixRuntimeTargets targets = new NetflixRuntimeTargets(
                             cachedClasses, cachedMethods, cachedFields, cachedConstructors,
-                            Collections.emptyMap(), 0);
-                    NetflixMappingProfile cachedProfile = createProfile(cachedSymbols, classes4Sha256);
-                    return new Result(cachedProfile, cachedVodMethod, cachedClasses, targets,
+                            cachedSymbols, Collections.emptyMap(), 0);
+                    return new Result(cachedVodMethod, cachedClasses, targets,
                             fingerprint, null, true, cachedProfileJson);
                 }
             }
@@ -131,7 +128,7 @@ public final class NetflixRuntimeDiscovery {
 
             if (!symbols.containsKey(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS)
                     && !symbols.containsKey(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS)) {
-                return new Result(null, null, resolvedClasses, null, fingerprint,
+                return new Result(null, resolvedClasses, null, fingerprint,
                         "No unique supported runtime targets were found in the installed DEX.", false, null);
             }
 
@@ -142,13 +139,12 @@ public final class NetflixRuntimeDiscovery {
                     runtimeMethods, runtimeFields, runtimeConstructors, classLoader);
             NetflixRuntimeTargets targets = new NetflixRuntimeTargets(
                     resolvedClasses, runtimeMethods, runtimeFields, runtimeConstructors,
-                    Collections.emptyMap(), 0);
-            NetflixMappingProfile profile = createProfile(symbols, classes4Sha256);
-            return new Result(profile, resolvedMethods[0], resolvedClasses, targets, fingerprint,
+                    symbols, Collections.emptyMap(), 0);
+            return new Result(resolvedMethods[0], resolvedClasses, targets, fingerprint,
                     null, false, toCacheJson(symbols));
         } catch (Throwable error) {
             String detail = error.getMessage();
-            return new Result(null, null, null, null, fingerprint,
+            return new Result(null, null, null, fingerprint,
                     "Runtime DEX discovery failed: " + (detail == null
                             ? error.getClass().getSimpleName() : detail), false, null);
         }
@@ -1070,20 +1066,6 @@ public final class NetflixRuntimeDiscovery {
             match = field;
         }
         return match;
-    }
-
-    private static NetflixMappingProfile createProfile(Map<String, String> symbols,
-                                                          String classes4Sha256) {
-        return new NetflixMappingProfile(
-                NetflixMappingProfile.CURRENT_SCHEMA_VERSION,
-                "runtime-discovered",
-                1L,
-                classes4Sha256,
-                symbols,
-                0,
-                Collections.emptyMap(),
-                false
-        );
     }
 
     private static String toCacheJson(Map<String, String> symbols) throws Exception {
