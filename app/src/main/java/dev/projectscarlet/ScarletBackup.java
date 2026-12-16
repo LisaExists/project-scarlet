@@ -3,7 +3,6 @@ package dev.projectscarlet;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import dev.projectscarlet.hooks.NetflixMappingProfile;
 import dev.projectscarlet.hooks.NetflixQolEngine;
 import dev.projectscarlet.theme.CustomThemeStore;
 import dev.projectscarlet.theme.ScarletThemeCss;
@@ -233,7 +232,7 @@ public final class ScarletBackup {
                 remotePrefs.getBoolean(ScarletConfig.PREF_DISABLE_AUTOPLAY_PREVIEWS, false),
                 remotePrefs.getString(
                         ScarletConfig.PREF_DEFAULT_LAUNCH_TAB, ScarletConfig.LAUNCH_TAB_DEFAULT),
-                remotePrefs.getString(ScarletConfig.PREF_CUSTOM_MAPPING_JSON, ""),
+                "",
                 savedThemes
         );
     }
@@ -285,9 +284,6 @@ public final class ScarletBackup {
                             snapshot.disableAutoplayPreviews)
                     .putString(
                             ScarletConfig.PREF_DEFAULT_LAUNCH_TAB, snapshot.defaultLaunchTab);
-            if (!snapshot.customMappingJson.isEmpty()) {
-                editor.putString(ScarletConfig.PREF_CUSTOM_MAPPING_JSON, snapshot.customMappingJson);
-            }
             editor.apply();
         }
         if (context != null && !snapshot.savedThemes.isEmpty()) {
@@ -394,18 +390,9 @@ public final class ScarletBackup {
             }
         }
 
-        String customMappingJson = asString(root.get("customMappingJson"), "");
-        if (!customMappingJson.trim().isEmpty()) {
-            NetflixMappingProfile.ParseResult mappingCheck =
-                    NetflixMappingProfile.parseJson(customMappingJson);
-            if (!mappingCheck.isValid()) {
-                return ParseResult.error("Backup customMappingJson is invalid: "
-                        + mappingCheck.error);
-            }
-            customMappingJson = mappingCheck.profile.toJson();
-        } else {
-            customMappingJson = "";
-        }
+        // Older backups may contain customMappingJson. It is intentionally ignored:
+        // runtime targets are discovered from the installed Netflix APK and are never imported.
+        String customMappingJson = "";
 
         List<CustomThemeStore.SavedTheme> themes = new ArrayList<>();
         Object rawThemes = root.get("savedThemes");
