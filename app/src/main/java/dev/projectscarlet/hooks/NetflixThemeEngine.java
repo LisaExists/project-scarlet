@@ -471,7 +471,10 @@ public final class NetflixThemeEngine {
             ScarletTheme theme,
             NetflixRuntimeTargets targets
     ) {
-        if (isVideoPlayerClassName(activityClassName, targets) || theme == null) {
+        boolean playerActivity = targets != null
+                ? isVideoPlayerClassName(activityClassName, targets)
+                : isVideoPlayerClassName(activityClassName);
+        if (playerActivity || theme == null) {
             return LETTERBOX_COLOR;
         }
         return theme.colors.background;
@@ -506,7 +509,8 @@ public final class NetflixThemeEngine {
      * without breaking multi-state XML selectors (must be single-state {@code 0x7f06xxxx}).
      */
     public static boolean shouldRemapColorStateList(int resId, boolean isStateful) {
-        return !isStateful && resId != 0;
+        return !isStateful
+                && (resId & 0xFFFF0000) == 0x7F060000;
     }
 
     /**
