@@ -991,8 +991,6 @@ public final class MainActivity extends AppCompatActivity
                 updateThemePreviewStrip(savedCss, canToggle, canToggle && customThemeEnabled);
                 updateDeclutterHeaderSummary(canToggle);
 
-                // Legacy mapping profiles are retained only for old backup data; runtime hooks
-                // deliberately ignore them and resolve installed DEX symbols through DexKit.
             }
         } catch (Throwable error) {
             latestServiceSnapshot = ServiceSnapshot.error(error.getClass().getSimpleName());
@@ -1556,7 +1554,7 @@ public final class MainActivity extends AppCompatActivity
     }
 
     // -------------------------------------------------------------------------
-    // Phase 1-3 QoL Controls, .scarlet.json Backup/Restore & Mapping Updates
+    // Phase 1-3 QoL Controls and .scarlet.json Backup/Restore
     // -------------------------------------------------------------------------
 
     private void setQolControls(
