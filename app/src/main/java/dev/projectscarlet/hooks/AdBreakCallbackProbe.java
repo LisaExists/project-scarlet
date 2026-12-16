@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Passive diagnostic observer for Netflix ad-break callback dispatch.
  *
  * <p>Gated strictly on the runtime-discovered capabilities present in
- * {@link NetflixMappingProfile}. Never modifies arguments, return values, or control flow.
+ * {@link NetflixRuntimeTargets}. Never modifies arguments, return values, or control flow.
  */
 final class AdBreakCallbackProbe {
     private static final String TAG = "ProjectScarlet";
@@ -33,7 +33,7 @@ final class AdBreakCallbackProbe {
     private final List<XposedInterface.HookHandle> handles = new ArrayList<>();
 
     private volatile boolean enabled;
-    private volatile NetflixMappingProfile mappingProfile;
+    private volatile NetflixRuntimeTargets mappingProfile;
     private volatile boolean profileExplicitlySet;
     private boolean installed;
     private Field callbackField;
@@ -47,7 +47,7 @@ final class AdBreakCallbackProbe {
             XposedModule module,
             ClassLoader classLoader,
             String apkPath,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets profile
     ) {
         this(module, classLoader, apkPath, profile, true);
     }
@@ -56,7 +56,7 @@ final class AdBreakCallbackProbe {
             XposedModule module,
             ClassLoader classLoader,
             String apkPath,
-            NetflixMappingProfile profile,
+            NetflixRuntimeTargets profile,
             boolean profileExplicitlySet
     ) {
         this.module = module;
@@ -66,7 +66,7 @@ final class AdBreakCallbackProbe {
         this.profileExplicitlySet = profileExplicitlySet;
     }
 
-    synchronized void setMappingProfile(NetflixMappingProfile profile) {
+    synchronized void setMappingProfile(NetflixRuntimeTargets profile) {
         this.mappingProfile = profile;
         this.profileExplicitlySet = true;
         if (enabled && !installed && profile != null) {
@@ -95,8 +95,8 @@ final class AdBreakCallbackProbe {
         installed = false;
     }
 
-    private NetflixMappingProfile resolveActiveProfile() {
-        NetflixMappingProfile current = mappingProfile;
+    private NetflixRuntimeTargets resolveActiveProfile() {
+        NetflixRuntimeTargets current = mappingProfile;
         if (current != null) {
             return current;
         }
@@ -107,7 +107,7 @@ final class AdBreakCallbackProbe {
     }
 
     private void install() {
-        NetflixMappingProfile profile = resolveActiveProfile();
+        NetflixRuntimeTargets profile = resolveActiveProfile();
         if (profile == null) {
             safeLog(Log.WARN,
                     "Observer refused: Netflix build has no verified mapping profile.");
@@ -117,8 +117,8 @@ final class AdBreakCallbackProbe {
         List<XposedInterface.HookHandle> pending = new ArrayList<>();
         try {
             // Observe the profile-mapped adBreakCallbackClass Runnable dispatch when present.
-            String callbackRunnableName = profile.symbol(
-                    NetflixMappingProfile.SYM_AD_BREAK_CALLBACK_CLASS);
+            String callbackRunnableName = profile.getSymbol(
+                    NetflixRuntimeSymbols.SYM_AD_BREAK_CALLBACK_CLASS);
             if (callbackRunnableName != null && !callbackRunnableName.isEmpty()) {
                 Class<?> callbackRunnable = Class.forName(
                         callbackRunnableName, false, classLoader);
@@ -131,7 +131,7 @@ final class AdBreakCallbackProbe {
 
             // Optional response bridge hooks are installed only when runtime discovery
             // provides a semantically identified bridge class.
-            String bridgeClassName = profile.symbol("adBreakBridgeClass");
+            String bridgeClassName = profile.getSymbol("adBreakBridgeClass");
             if (bridgeClassName != null) {
                 installBridgeAndCallbackHooks(pending, profile, bridgeClassName);
             }
@@ -144,7 +144,7 @@ final class AdBreakCallbackProbe {
             installed = true;
             safeLog(Log.INFO,
                     "Passive ad-break observer installed (" + pending.size()
-                            + " hooks, Netflix " + profile.versionName
+                            + " hooks, Netflix " + "runtime-discovered"
                             + "); all originals proceed unchanged.");
         } catch (Throwable error) {
             for (XposedInterface.HookHandle handle : pending) {
@@ -161,7 +161,7 @@ final class AdBreakCallbackProbe {
 
     private void installBridgeAndCallbackHooks(
             List<XposedInterface.HookHandle> pending,
-            NetflixMappingProfile profile,
+            NetflixRuntimeTargets profile,
             String bridgeClassName
     ) throws Exception {
         Class<?> bridge = Class.forName(bridgeClassName, false, classLoader);
@@ -173,7 +173,7 @@ final class AdBreakCallbackProbe {
         }
         callbackField.setAccessible(true);
 
-        String successResultType = profile.symbol("adBreakSuccessResultClass");
+        String successResultType = profile.getSymbol("adBreakSuccessResultClass");
         if (successResultType != null) {
             Method resultMethod = findBridgeMethod(
                     bridge, bridgeClassName, "e", "org.json.JSONObject", successResultType);
@@ -190,8 +190,8 @@ final class AdBreakCallbackProbe {
             return chain.proceed();
         }));
 
-        String envelopeTypeName = profile.symbol("adBreakResultEnvelopeClass");
-        String callbackImplName = profile.symbol("adBreakCallbackImplementationClass");
+        String envelopeTypeName = profile.getSymbol("adBreakResultEnvelopeClass");
+        String callbackImplName = profile.getSymbol("adBreakCallbackImplementationClass");
         if (envelopeTypeName != null && callbackImplName != null) {
             Class<?> resultEnvelope = Class.forName(envelopeTypeName, false, classLoader);
             Class<?> callbackType = Class.forName(callbackImplName, false, classLoader);
