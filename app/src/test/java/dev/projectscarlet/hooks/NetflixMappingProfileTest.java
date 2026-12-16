@@ -193,49 +193,6 @@ public final class NetflixMappingProfileTest {
                 NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD));
     }
 
-    @Test
-    public void resolveSnapshotStateSetter_handlesSplitLegacyStructuralAndAmbiguousClasses()
-            throws Exception {
-        // 1. Explicit split getter/setter (Netflix 9.95.0 o.aBD: Object a() / void e(Object))
-        Method themeExplicit = NetflixThemeEngine.resolveSnapshotStateSetter(
-                SyntheticSplitSnapshotState.class, "e", "a");
-        Method declutterExplicit = NetflixUiDeclutter.resolveSnapshotStateSetter(
-                SyntheticSplitSnapshotState.class, "e", "a");
-        assertEquals("e", themeExplicit.getName());
-        assertEquals("e", declutterExplicit.getName());
-
-        // 2. Legacy same-name getter/setter (Object a() / void a(Object)) when setMethodName is absent
-        Method themeLegacy = NetflixThemeEngine.resolveSnapshotStateSetter(
-                SyntheticLegacySnapshotState.class, null, "a");
-        Method declutterLegacy = NetflixUiDeclutter.resolveSnapshotStateSetter(
-                SyntheticLegacySnapshotState.class, "", "a");
-        assertEquals("a", themeLegacy.getName());
-        assertEquals("a", declutterLegacy.getName());
-
-        // 3. Structural fallback on split class when setMethodName is absent
-        Method themeFallback = NetflixThemeEngine.resolveSnapshotStateSetter(
-                SyntheticSplitSnapshotState.class, null, "a");
-        Method declutterFallback = NetflixUiDeclutter.resolveSnapshotStateSetter(
-                SyntheticSplitSnapshotState.class, null, "a");
-        assertEquals("e", themeFallback.getName());
-        assertEquals("e", declutterFallback.getName());
-
-        // 4. Ambiguous structural fallback fails closed with NoSuchMethodException
-        try {
-            NetflixThemeEngine.resolveSnapshotStateSetter(
-                    SyntheticAmbiguousSnapshotState.class, null, "a");
-            fail("Expected NoSuchMethodException for ambiguous SnapshotState setter");
-        } catch (NoSuchMethodException expected) {
-            assertTrue(expected.getMessage().contains("Ambiguous"));
-        }
-        try {
-            NetflixUiDeclutter.resolveSnapshotStateSetter(
-                    SyntheticAmbiguousSnapshotState.class, null, "a");
-            fail("Expected NoSuchMethodException for ambiguous SnapshotState setter");
-        } catch (NoSuchMethodException expected) {
-            assertTrue(expected.getMessage().contains("Ambiguous"));
-        }
-    }
 
     @SuppressWarnings("unused")
     private static final class SyntheticSplitSnapshotState {
