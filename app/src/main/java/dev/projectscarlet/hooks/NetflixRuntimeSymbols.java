@@ -14,6 +14,8 @@ public final class NetflixRuntimeSymbols {
     public static final String SYM_PAUSE_AD_EVENT_CLASS = "pauseAdEventClass";
     public static final String SYM_PAUSE_AD_METADATA_CLASS = "pauseAdMetadataClass";
     public static final String SYM_AD_BREAK_CALLBACK_CLASS = "adBreakCallbackClass";
+    public static final String SYM_AD_BREAK_CALLBACK_CLASS_PREFIX = "adBreakCallbackImplementation";
+    public static final String SYM_AD_BREAK_RESULT_ENVELOPE_CLASS = "adBreakResultEnvelopeClass";
     public static final String SYM_AD_PLAYGRAPH_BROKER_CLASS = "adPlaygraphBrokerClass";
     public static final String SYM_HAWKINS_COLOR_CLASS = "hawkinsColorClass";
     public static final String SYM_HAWKINS_COLOR_METHOD = "hawkinsColorMethod";
