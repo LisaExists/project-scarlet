@@ -162,7 +162,13 @@ public final class NetflixRuntimeDiscovery {
     private static boolean validateMethod(MethodData data, ClassLoader classLoader) {
         try {
             data.getMethodInstance(classLoader);
-            return data.paramCount >= 1 && data.className != null && !data.className.isEmpty();
+            List<String> parameters = data.paramTypeNames;
+            return parameters.size() == 6
+                    && "long".equals(parameters.get(0))
+                    && "java.lang.String".equals(parameters.get(2))
+                    && "java.lang.String".equals(parameters.get(3))
+                    && "java.util.List".equals(parameters.get(5))
+                    && data.className != null && !data.className.isEmpty();
         } catch (Throwable ignored) {
             return false;
         }
