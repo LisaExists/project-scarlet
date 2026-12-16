@@ -557,7 +557,6 @@ public final class NetflixQolEngine {
     private volatile boolean debugLogging;
     private volatile Config config = Config.EMPTY;
     private volatile NetflixRuntimeTargets runtimeTargets;
-    private volatile NetflixRuntimeTargets runtimeTargets;
     private volatile boolean runtimeTargetsExplicitlySet;
     private volatile WeakReference<Activity> resumedActivityRef = new WeakReference<>(null);
     private volatile boolean playerScanActive;
