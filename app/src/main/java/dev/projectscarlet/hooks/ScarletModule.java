@@ -20,7 +20,7 @@ public final class ScarletModule extends XposedModule {
     private String detectedApkPath;
     private ClassLoader targetClassLoader;
     private String discoveryError;
-    private NetflixMappingProfile activeProfile;
+    private NetflixRuntimeTargets activeTargets;
     private boolean unsupportedLogged;
     private SharedPreferences remotePreferences;
     private SharedPreferences.OnSharedPreferenceChangeListener preferenceListener;
@@ -130,8 +130,8 @@ public final class ScarletModule extends XposedModule {
             qolEngine.setDebugLogging(debugLogging);
         }
 
-        NetflixMappingProfile resolvedProfile = activeProfile;
-        if (resolvedProfile == null) {
+        NetflixRuntimeTargets resolvedTargets = activeTargets;
+        if (resolvedTargets == null) {
             NetflixRuntimeDiscovery.Result discovery = NetflixRuntimeDiscovery.resolve(
                     detectedApkPath,
                     targetClassLoader,
@@ -141,8 +141,8 @@ public final class ScarletModule extends XposedModule {
             );
             discoveryError = discovery.error;
             if (discovery.isUsable()) {
-                resolvedProfile = discovery.profile;
-                activeProfile = resolvedProfile;
+                resolvedTargets = discovery.targets;
+                activeTargets = resolvedTargets;
                 if (vodAdBreakBlocker != null) {
                     vodAdBreakBlocker.setRuntimeTargets(discovery.targets);
                 }
@@ -158,7 +158,7 @@ public final class ScarletModule extends XposedModule {
                 if (qolEngine != null) {
                     qolEngine.setRuntimeTargets(discovery.targets);
                 }
-                setProfileOnAllHooks(resolvedProfile);
+                setRuntimeTargetsOnAllHooks(resolvedTargets);
                 if (!discovery.fromCache) {
                     preferences.edit()
                             .putString(ScarletConfig.PREF_RUNTIME_DISCOVERY_FINGERPRINT,
@@ -169,13 +169,13 @@ public final class ScarletModule extends XposedModule {
                 }
                 unsupportedLogged = false;
                 if (debugLogging) {
-                    log(Log.INFO, TAG, "Resolved " + resolvedProfile.symbolCount()
+                    log(Log.INFO, TAG, "Resolved " + resolvedTargets.getSymbols().size()
                             + " Netflix symbols using DexKit"
                             + (discovery.fromCache ? " (cache)." : "."));
                 }
             } else {
-                activeProfile = null;
-                setProfileOnAllHooks(null);
+                activeTargets = null;
+                setRuntimeTargetsOnAllHooks(null);
                 disableAllHooks();
                 if (debugLogging && !unsupportedLogged) {
                     unsupportedLogged = true;
@@ -279,15 +279,15 @@ public final class ScarletModule extends XposedModule {
         }
     }
 
-    private void setProfileOnAllHooks(NetflixMappingProfile profile) {
+    private void setRuntimeTargetsOnAllHooks(NetflixRuntimeTargets targets) {
         if (probe != null) {
-            probe.setMappingProfile(profile);
+            probe.setRuntimeTargets(targets);
         }
         if (uiDeclutter != null) {
-            uiDeclutter.setMappingProfile(profile);
+            uiDeclutter.setRuntimeTargets(targets);
         }
         if (qolEngine != null) {
-            qolEngine.setMappingProfile(profile);
+            qolEngine.setRuntimeTargets(targets);
         }
     }
 
