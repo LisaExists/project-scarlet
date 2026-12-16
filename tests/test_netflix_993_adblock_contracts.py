@@ -470,12 +470,13 @@ class NetflixThemeEngineContractTests(unittest.TestCase):
         self.assertIn("Dark,", appearance)
         self.assertIn("Light;", appearance)
 
-        self.assertIn('TOKEN_CLASS = "com.netflix.hawkins.consumer.tokens.Token"', engine)
-        self.assertIn('TOKEN_COLOR_CLASS = "com.netflix.hawkins.consumer.tokens.Token$a"', engine)
-        self.assertIn('TOKEN_DIMEN_CLASS = "com.netflix.hawkins.consumer.tokens.Token$c"', engine)
-        self.assertIn('TOKEN_TYPOGRAPHY_CLASS = "com.netflix.hawkins.consumer.tokens.Token$d"', engine)
-        self.assertIn('APPEARANCE_CLASS = "com.netflix.hawkins.consumer.tokens.Appearance"', engine)
-        self.assertIn('TOKEN_NAME_METHOD = "d"', engine)
+        # Runtime hook code must not pin the discovered interface or obfuscated accessor.
+        for stale in ("TOKEN_CLASS =", "TOKEN_COLOR_CLASS =", "TOKEN_DIMEN_CLASS =",
+                      "TOKEN_TYPOGRAPHY_CLASS =", "APPEARANCE_CLASS =", "TOKEN_NAME_METHOD ="):
+            self.assertNotIn(stale, engine)
+        symbols = Path("app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeSymbols.java").read_text()
+        self.assertIn("SYM_HAWKINS_COLOR_CLASS", symbols)
+        self.assertIn("SYM_HAWKINS_COLOR_METHOD", symbols)
 
     def test_compose_resolver_fdg_e_matches_classes2_dex_signature(self) -> None:
         fdg = self.files["fDg"]
@@ -488,9 +489,10 @@ class NetflixThemeEngineContractTests(unittest.TestCase):
             r"public static final long e\(Token\.a aVar, InterfaceC2835avO interfaceC2835avO\)",
         )
 
-        self.assertIn('COMPOSE_RESOLVER_CLASS = "o.fDg"', engine)
-        self.assertIn('COMPOSE_COMPOSER_CLASS = "o.avO"', engine)
-        self.assertIn('COMPOSE_RESOLVE_METHOD = "e"', engine)
+        self.assertNotIn("COMPOSE_RESOLVER_CLASS =", engine)
+        self.assertNotIn("COMPOSE_RESOLVE_METHOD =", engine)
+        symbols = Path("app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeSymbols.java").read_text()
+        self.assertIn("SYM_HAWKINS_COLOR_METHOD", symbols)
         self.assertIn("if (composeResolve.getReturnType() != long.class)", engine)
 
     def test_view_resolver_frg_a_and_e_match_classes2_dex_signatures(self) -> None:
@@ -502,9 +504,12 @@ class NetflixThemeEngineContractTests(unittest.TestCase):
         self.assertRegex(frg, r"public static final int a\(Token\.a aVar\)")
         self.assertRegex(frg, r"public static int e\(Token\.a aVar, Appearance appearance, int i\)")
 
-        self.assertIn('VIEW_RESOLVER_CLASS = "o.fRG"', engine)
-        self.assertIn('VIEW_RESOLVE_DARK_METHOD = "a"', engine)
-        self.assertIn('VIEW_RESOLVE_APPEARANCE_METHOD = "e"', engine)
+        self.assertNotIn("VIEW_RESOLVER_CLASS =", engine)
+        self.assertNotIn("VIEW_RESOLVE_DARK_METHOD =", engine)
+        self.assertNotIn("VIEW_RESOLVE_APPEARANCE_METHOD =", engine)
+        symbols = Path("app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeSymbols.java").read_text()
+        self.assertIn("SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE", symbols)
+        self.assertIn("SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI", symbols)
         self.assertIn("if (viewResolveDark.getReturnType() != int.class)", engine)
         self.assertIn("if (viewResolveAppearance.getReturnType() != int.class)", engine)
 
@@ -530,14 +535,15 @@ class NetflixThemeEngineContractTests(unittest.TestCase):
         self.assertIn("0x7f060033", self.files["nkn"])
         self.assertIn(".setBackgroundColor(", self.files["nkn"])
 
-        # NetflixThemeEngine references exact symbols and pure black #FF000000 lock.
-        self.assertIn('PLAYER_ACTIVITY_CLASS = "com.netflix.mediaclient.ui.player.PlayerActivity"', engine)
-        self.assertIn('NON_MEMBER_PLAYER_ACTIVITY_CLASS = "o.ngu"', engine)
-        self.assertIn('LIGHTBOX_ACTIVITY_CLASS = "o.mao"', engine)
-        self.assertIn('PLAYLIST_VIDEO_VIEW_CLASS = "o.jfT"', engine)
-        self.assertIn('SIMPLE_VIDEO_VIEW_CLASS = "o.jfX"', engine)
-        self.assertIn("PLAYER_FRAGMENT_ROOT_ID = 0x7f0b00a8;", engine)
+        # Letterboxing targets are rebound from runtime-discovered classes, not release constants.
+        for stale in ("PLAYER_ACTIVITY_CLASS =", "NON_MEMBER_PLAYER_ACTIVITY_CLASS =",
+                      "LIGHTBOX_ACTIVITY_CLASS =", "PLAYLIST_VIDEO_VIEW_CLASS =",
+                      "SIMPLE_VIDEO_VIEW_CLASS =", "PLAYER_FRAGMENT_ROOT_ID ="):
+            self.assertNotIn(stale, engine)
         self.assertIn("LETTERBOX_COLOR = 0xFF000000;", engine)
+        symbols = Path("app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeSymbols.java").read_text()
+        self.assertIn("SYM_PLAYER_ACTIVITY_CLASS", symbols)
+        self.assertIn("SYM_PLAYER_VIDEO_SURFACE_CLASS", symbols)
 
     def test_expanded_non_color_hawkins_and_view_targets_match_decompiled_sources(self) -> None:
         engine = self.files["theme_engine"]
@@ -677,32 +683,26 @@ class NetflixThemeEngineContractTests(unittest.TestCase):
         self.assertIn("/* JADX INFO: loaded from: classes.dex */", ayz)
         self.assertIn("public static InterfaceC2970axr d(Object obj)", ayz)
 
-        # NetflixThemeEngine pins these exact symbols (and no longer uses stale o.dSJ).
-        self.assertNotIn('VIEW_OUTLINE_HELPER_CLASS = "o.dSJ"', engine)
-        for constant in (
-            'COMPOSE_COLOR_MAP_BUILDER_CLASS = "o.fDf"',
-            'COMPOSE_DIMEN_RESOLVER_CLASS = "o.fDl"',
-            'COMPOSE_DP_CORNER_SIZE_CLASS = "o.Wr"',
-            'COMPOSE_ROUNDED_SHAPE_FACTORY_CLASS = "o.Wx"',
-            'COMPOSE_BORDER_ELEMENT_CLASS = "o.Gl"',
-            'COMPOSE_BORDER_FACTORY_CLASS = "o.Ge"',
-            'COMPOSE_BORDER_STROKE_FACTORY_CLASS = "o.Gj"',
-            'COMPOSE_ARRANGEMENT_SPACED_CLASS = "o.NA$i"',
-            'COMPOSE_PADDING_ELEMENT_CLASS = "o.OT"',
-            'COMPOSE_PADDING_VALUES_CLASS = "o.Pa"',
-            'VIEW_OUTLINE_PROVIDER_DSM_CLASS = "o.dSM"',
-            'VIEW_OUTLINE_PROVIDER_GTY_CLASS = "o.gTY"',
-            'VIEW_OUTLINE_PROVIDER_GUO_CLASS = "o.gUO"',
-            'VIEW_IMAGE_BORDER_DRAWABLE_CLASS = "o.gUi"',
-            'BUTTON_DRAWABLE_CLASS = "o.gTJ"',
-            'EPOXY_SPACING_DECORATOR_CLASS = "o.bXm"',
-            'NETFLIX_TEXT_VIEW_CLASS = "o.gTW"',
-            'COMPOSE_TYPOGRAPHY_RESOLVER_CLASS = "o.fDL"',
-            'VIEW_TYPOGRAPHY_RESOLVER_CLASS = "o.fRJ"',
-            'SNAPSHOT_STATE_FACTORY_CLASS = "o.ayz"',
+        # All Netflix implementation names are discovered at runtime.
+        for line in engine.splitlines():
+            if "static final String" in line or "static final int" in line:
+                self.assertNotRegex(line, r'"(?:o\\.|com\\.netflix\\.)')
+        runtime_symbols = Path(
+            "app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeSymbols.java"
+        ).read_text(encoding="utf-8")
+        for key in (
+            "SYM_COMPOSE_CORNER_CLASS",
+            "SYM_COMPOSE_BORDER_NODE_CLASS",
+            "SYM_COMPOSE_PADDING_ELEMENT_CLASS",
+            "SYM_EPOXY_SPACING_DECORATOR_CLASS",
+            "SYM_VIEW_OUTLINE_PROVIDER_CLASS",
+            "SYM_NETFLIX_IMAGE_BORDER_CLASS",
+            "SYM_COMPOSE_TEXT_STYLE_CLASS",
+            "SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS",
         ):
-            with self.subTest(constant=constant):
-                self.assertIn(constant, engine)
+            with self.subTest(runtime_symbol=key):
+                self.assertIn(key, runtime_symbols)
+
 
 
 class NetflixUiDeclutterContractTests(unittest.TestCase):
