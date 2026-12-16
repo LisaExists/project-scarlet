@@ -339,26 +339,10 @@ public final class AdBlockerBehaviorTest {
         );
     }
 
-    @Test
-    public void blockerContractConstantsMatchNetflix993Symbols() {
-        assertEquals("o.jHW", VodAdBreakBlocker.REPOSITORY_CLASS);
-        assertEquals("o.jCh", VodAdBreakBlocker.ADVERTS_CLASS);
-        assertEquals("o.jCc", VodAdBreakBlocker.AD_BREAK_CLASS);
-        assertEquals("o.jOV", VodAdBreakBlocker.STEERING_CLASS);
-        assertEquals("o.jIt", VodAdBreakBlocker.VOD_PROVIDER_CLASS);
-        assertEquals("a", VodAdBreakBlocker.INGEST_METHOD);
-
-        assertEquals("o.nkh", PauseAdBlocker.PLAYER_EVENT_BASE_CLASS);
-        assertEquals("o.nkh$V", PauseAdBlocker.PLAYER_PAUSED_EVENT_CLASS);
-        assertEquals(
-                "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
-                PauseAdBlocker.PAUSE_ADS_DATA_CLASS
-        );
-        assertEquals("e", PauseAdBlocker.PAUSE_ADS_DATA_FIELD);
-    }
+    // Runtime target contracts are covered by DexKit resolver tests; no obfuscated names are pinned here.
 
     // -------------------------------------------------------------------------
-    // Exact-build fail-closed gate (Netflix993Build.matches)
+    // Exact-build fail-closed gate (legacy compatibility regression)
     // -------------------------------------------------------------------------
 
     @Test
