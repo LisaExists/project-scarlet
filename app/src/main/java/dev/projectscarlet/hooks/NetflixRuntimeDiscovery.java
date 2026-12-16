@@ -44,15 +44,21 @@ public final class NetflixRuntimeDiscovery {
         public final NetflixMappingProfile profile;
         /** Exact reflected executable returned by DexKit, ready for Xposed hooking. */
         public final Method vodIngestMethod;
+        /** Runtime classes resolved by DexKit and rebound from cache on each process start. */
+        public final Map<String, Class<?>> resolvedClasses;
         public final String apkFingerprint;
         public final String error;
         public final boolean fromCache;
         public final String cacheJson;
 
         private Result(NetflixMappingProfile profile, Method vodIngestMethod,
+                       Map<String, Class<?>> resolvedClasses,
                        String apkFingerprint, String error, boolean fromCache, String cacheJson) {
             this.profile = profile;
             this.vodIngestMethod = vodIngestMethod;
+            this.resolvedClasses = resolvedClasses == null
+                    ? Collections.emptyMap()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(resolvedClasses));
             this.apkFingerprint = apkFingerprint;
             this.error = error;
             this.fromCache = fromCache;
@@ -73,20 +79,23 @@ public final class NetflixRuntimeDiscovery {
                                  String cachedProfileJson) {
         String fingerprint = sha256File(apkPath);
         if (fingerprint == null) {
-            return new Result(null, null, null, "Could not fingerprint installed Netflix APK.", false, null);
+            return new Result(null, null, null, null,
+                    "Could not fingerprint installed Netflix APK.", false, null);
         }
 
         if (fingerprint.equalsIgnoreCase(cachedFingerprint)
                 && cachedProfileJson != null && !cachedProfileJson.isEmpty()) {
             Map<String, String> cachedSymbols = parseCache(cachedProfileJson);
-            if (cachedSymbols != null && validateCachedSymbols(cachedSymbols, classLoader)) {
+            Map<String, Class<?>> cachedClasses =
+                    cachedSymbols == null ? null : resolveCachedClasses(cachedSymbols, classLoader);
+            if (cachedSymbols != null && cachedClasses != null) {
                 Method cachedVodMethod = resolveCachedVodMethod(cachedSymbols, classLoader);
                 if (cachedSymbols.containsKey(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD)
                         && cachedVodMethod == null) {
                     // A stale or incomplete cache is never trusted for executable targets.
                 } else {
                     NetflixMappingProfile cachedProfile = createProfile(cachedSymbols, classes4Sha256);
-                    return new Result(cachedProfile, cachedVodMethod, fingerprint,
+                    return new Result(cachedProfile, cachedVodMethod, cachedClasses, fingerprint,
                             null, true, cachedProfileJson);
                 }
             }
@@ -95,23 +104,24 @@ public final class NetflixRuntimeDiscovery {
         try {
             ensureNativeLoaded();
             Map<String, String> symbols;
+            Map<String, Class<?>> resolvedClasses = new LinkedHashMap<>();
             Method[] resolvedMethods = new Method[1];
             try (DexKitBridge bridge = DexKitBridge.create(apkPath)) {
-                symbols = discoverSymbols(bridge, classLoader, resolvedMethods);
+                symbols = discoverSymbols(bridge, classLoader, resolvedMethods, resolvedClasses);
             }
 
             if (!symbols.containsKey(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS)
                     && !symbols.containsKey(NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS)) {
-                return new Result(null, null, fingerprint,
+                return new Result(null, null, resolvedClasses, fingerprint,
                         "No unique supported ad targets were found in the installed DEX.", false, null);
             }
 
             NetflixMappingProfile profile = createProfile(symbols, classes4Sha256);
-            return new Result(profile, resolvedMethods[0], fingerprint,
+            return new Result(profile, resolvedMethods[0], resolvedClasses, fingerprint,
                     null, false, toCacheJson(symbols));
         } catch (Throwable error) {
             String detail = error.getMessage();
-            return new Result(null, null, fingerprint,
+            return new Result(null, null, null, fingerprint,
                     "Runtime DEX discovery failed: " + (detail == null
                             ? error.getClass().getSimpleName() : detail), false, null);
         }
@@ -126,7 +136,8 @@ public final class NetflixRuntimeDiscovery {
 
     private static Map<String, String> discoverSymbols(DexKitBridge bridge,
                                                         ClassLoader classLoader,
-                                                        Method[] resolvedMethods) {
+                                                        Method[] resolvedMethods,
+                                                        Map<String, Class<?>> resolvedClasses) {
         Map<String, String> symbols = new LinkedHashMap<>();
 
         // A method containing this Kotlin data-class rendering is a strong semantic anchor
@@ -138,19 +149,21 @@ public final class NetflixRuntimeDiscovery {
                 resolvedMethods[0] = executable;
                 symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS,
                         executable.getDeclaringClass().getName());
+                resolvedClasses.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS,
+                        executable.getDeclaringClass());
                 symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD,
                         executable.getName());
             }
         }
 
         putUniqueClass(bridge, classLoader, PAUSE_EVENT_ANCHOR,
-                NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS, symbols);
+                NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS, symbols, resolvedClasses);
         putUniqueClass(bridge, classLoader, PAUSE_METADATA_ANCHOR,
-                NetflixMappingProfile.SYM_PAUSE_AD_METADATA_CLASS, symbols);
+                NetflixMappingProfile.SYM_PAUSE_AD_METADATA_CLASS, symbols, resolvedClasses);
         putUniqueClass(bridge, classLoader, PLAYGRAPH_BROKER_ANCHOR,
-                NetflixMappingProfile.SYM_AD_PLAYGRAPH_BROKER_CLASS, symbols);
+                NetflixMappingProfile.SYM_AD_PLAYGRAPH_BROKER_CLASS, symbols, resolvedClasses);
         putUniqueClass(bridge, classLoader, SEGMENT_TIMESTAMP_ANCHOR,
-                NetflixMappingProfile.SYM_VOD_AD_SEGMENT_CLASS, symbols);
+                NetflixMappingProfile.SYM_VOD_AD_SEGMENT_CLASS, symbols, resolvedClasses);
 
         return symbols;
     }
@@ -162,7 +175,8 @@ public final class NetflixRuntimeDiscovery {
     }
 
     private static void putUniqueClass(DexKitBridge bridge, ClassLoader classLoader,
-                                       String anchor, String symbol, Map<String, String> out) {
+                                       String anchor, String symbol, Map<String, String> out,
+                                       Map<String, Class<?>> resolvedClasses) {
         var matches = bridge.findClass(FindClass.create()
                 .matcher(ClassMatcher.create().usingStrings(anchor)));
         if (matches == null || matches.size() != 1) {
@@ -170,8 +184,9 @@ public final class NetflixRuntimeDiscovery {
         }
         String name = matches.get(0).getName();
         try {
-            Class.forName(name, false, classLoader);
+            Class<?> resolved = Class.forName(name, false, classLoader);
             out.put(symbol, name);
+            resolvedClasses.put(symbol, resolved);
         } catch (Throwable ignored) {
             // A DEX candidate that cannot be loaded by Netflix's classloader is not a target.
         }
@@ -276,6 +291,21 @@ public final class NetflixRuntimeDiscovery {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private static Map<String, Class<?>> resolveCachedClasses(Map<String, String> symbols,
+                                                                 ClassLoader classLoader) {
+        Map<String, Class<?>> resolved = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : symbols.entrySet()) {
+            if (!entry.getKey().endsWith("Class")) continue;
+            try {
+                resolved.put(entry.getKey(),
+                        Class.forName(entry.getValue(), false, classLoader));
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return resolved;
     }
 
     private static boolean validateCachedSymbols(Map<String, String> symbols,

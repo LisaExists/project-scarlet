@@ -146,6 +146,10 @@ public final class ScarletModule extends XposedModule {
                 if (vodAdBreakBlocker != null) {
                     vodAdBreakBlocker.setRuntimeIngestMethod(discovery.vodIngestMethod);
                 }
+                if (pauseAdBlocker != null) {
+                    pauseAdBlocker.setRuntimePausedEventClass(discovery.resolvedClasses.get(
+                            NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS));
+                }
                 setProfileOnAllHooks(resolvedProfile);
                 if (!discovery.fromCache) {
                     preferences.edit()

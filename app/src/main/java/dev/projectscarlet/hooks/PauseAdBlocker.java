@@ -45,6 +45,7 @@ final class PauseAdBlocker {
     private volatile boolean debugLogging;
     private volatile NetflixMappingProfile mappingProfile;
     private volatile boolean profileExplicitlySet;
+    private volatile Class<?> runtimePausedEventClass;
     private boolean installed;
 
     PauseAdBlocker(XposedModule module, ClassLoader classLoader, String apkPath) {
@@ -82,6 +83,13 @@ final class PauseAdBlocker {
         this.mappingProfile = profile;
         this.profileExplicitlySet = true;
         if (enabled && !installed && profile != null) {
+            install();
+        }
+    }
+
+    synchronized void setRuntimePausedEventClass(Class<?> eventClass) {
+        this.runtimePausedEventClass = eventClass;
+        if (enabled && !installed && mappingProfile != null && eventClass != null) {
             install();
         }
     }
@@ -133,15 +141,135 @@ final class PauseAdBlocker {
             if (pausedEventClassName == null || pausedEventClassName.isEmpty()) {
                 throw new IllegalStateException("Missing pauseAdEventClass symbol in profile");
             }
-            Class<?> pausedEventClass = Class.forName(pausedEventClassName, false, classLoader);
+            Class<?> pausedEventClass = runtimePausedEventClass;
+            if (pausedEventClass == null) {
+                throw new IllegalStateException("DexKit did not return a pause-event Class target");
+            }
+            if (!pausedEventClassName.equals(pausedEventClass.getName())) {
+                throw new ClassCastException("Runtime pause-event Class no longer matches profile");
+            }
 
-            int dollarIdx = pausedEventClassName.indexOf('$');
+            int dollarIdx = pausedEventClassName.indexOf('
+
+            Constructor<?> constructor;
+            Class<?> pauseAdsDataClass = null;
+            try {
+                pauseAdsDataClass = Class.forName(PAUSE_ADS_DATA_CLASS, false, classLoader);
+            } catch (ClassNotFoundException ignored) {
+                // R8 full-mode may obfuscate PauseAdsPlayerData; derive from unique 1-arg constructor.
+            }
+            if (pauseAdsDataClass != null) {
+                Field dataField = findPayloadField(pausedEventClass, pauseAdsDataClass);
+                if (dataField == null) {
+                    throw new NoSuchFieldException("Missing PauseAdsPlayerData field on "
+                            + pausedEventClassName);
+                }
+                constructor = pausedEventClass.getDeclaredConstructor(pauseAdsDataClass);
+            } else {
+                constructor = findUniquePayloadConstructor(pausedEventClass);
+                if (constructor == null) {
+                    throw new NoSuchMethodException("Missing unique 1-arg payload constructor on "
+                            + pausedEventClassName);
+                }
+            }
+
+            pending.add(module.hook(constructor).intercept(chain -> {
+                if (!enabled) {
+                    return chain.proceed();
+                }
+                Object pauseAdsData = chain.getArgs().get(0);
+                if (!shouldSuppressPauseAd(pauseAdsData)) {
+                    return chain.proceed();
+                }
+                logBounded("action=suppressed");
+                return chain.proceed(new Object[]{null});
+            }));
+
+            handles.addAll(pending);
+            installed = true;
+            debugLog(Log.INFO, "Pause-ad blocker installed on " + pausedEventClassName
+                    + ".<init> (Netflix " + profile.versionName + ").");
+        } catch (Throwable error) {
+            for (XposedInterface.HookHandle handle : pending) {
+                try {
+                    handle.unhook();
+                } catch (Throwable ignored) {
+                    // Fail closed; do not leave partial hooks installed.
+                }
+            }
+            safeLog(Log.ERROR, "Pause-ad blocker installation failed closed: "
+                    + error.getClass().getSimpleName());
+        }
+    }
+
+    private static Field findPayloadField(Class<?> pausedEventClass, Class<?> pauseAdsDataClass) {
+        Field match = null;
+        for (Field field : pausedEventClass.getDeclaredFields()) {
+            if (field.getType() == pauseAdsDataClass) {
+                if (match != null) {
+                    return null; // Ambiguous
+                }
+                match = field;
+            }
+        }
+        return match;
+    }
+
+    private static Constructor<?> findUniquePayloadConstructor(Class<?> pausedEventClass) {
+        Constructor<?> match = null;
+        for (Constructor<?> ctor : pausedEventClass.getDeclaredConstructors()) {
+            Class<?>[] params = ctor.getParameterTypes();
+            if (params.length != 1 || params[0].isPrimitive() || params[0] == String.class) {
+                continue;
+            }
+            if (findPayloadField(pausedEventClass, params[0]) == null) {
+                continue;
+            }
+            if (match != null) {
+                return null; // Ambiguous
+            }
+            match = ctor;
+        }
+        return match;
+    }
+
+    static boolean shouldSuppressPauseAd(Object pauseAdsPlayerData) {
+        return pauseAdsPlayerData != null;
+    }
+
+    private void logBounded(String details) {
+        if (!debugLogging) {
+            return;
+        }
+        long index = eventCounter.incrementAndGet();
+        if (index > MAX_LOG_EVENTS) {
+            return;
+        }
+        safeLog(Log.INFO, "pause_adblock#" + index + " " + details);
+    }
+
+    private void debugLog(int priority, String message) {
+        if (debugLogging) {
+            safeLog(priority, message);
+        }
+    }
+
+    private void safeLog(int priority, String message) {
+        try {
+            module.log(priority, TAG, message);
+        } catch (Throwable ignored) {
+            // Diagnostics must never interfere with Netflix playback.
+        }
+    }
+}
+);
             if (dollarIdx > 0) {
-                String baseEventClassName = pausedEventClassName.substring(0, dollarIdx);
-                Class<?> baseEventClass = Class.forName(baseEventClassName, false, classLoader);
-                if (!baseEventClass.isAssignableFrom(pausedEventClass)) {
+                Class<?> baseEventClass = pausedEventClass.getSuperclass();
+                String expectedBaseName = pausedEventClassName.substring(0, dollarIdx);
+                if (baseEventClass == null || !expectedBaseName.equals(baseEventClass.getName())
+                        || !baseEventClass.isAssignableFrom(pausedEventClass)) {
                     throw new ClassCastException(pausedEventClassName
-                            + " does not extend " + baseEventClassName);
+                            + " does not extend " + expectedBaseName);
                 }
             }
 

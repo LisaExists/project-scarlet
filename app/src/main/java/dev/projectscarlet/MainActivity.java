@@ -86,6 +86,7 @@ public final class MainActivity extends AppCompatActivity
     private static final int DEBUG_UNLOCK_TAPS_REQUIRED = 7;
     private static final int DEBUG_HINT_START_TAP = 4;
     private static final long DEBUG_TAP_TIMEOUT_MS = 3000L;
+    private static final int MAX_BACKUP_FILE_BYTES = 512 * 1024;
 
     private enum HeroTone {
         HEALTHY,
