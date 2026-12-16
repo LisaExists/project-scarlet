@@ -14,24 +14,16 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Passive diagnostic observer for Netflix ad-break callback dispatch.
  *
- * <p>Gated strictly on a resolved {@link NetflixMappingProfile} from
- * {@link NetflixBuildRegistry}. Never modifies arguments, return values, or control flow.
+ * <p>Gated strictly on the runtime-discovered capabilities present in
+ * {@link NetflixMappingProfile}. Never modifies arguments, return values, or control flow.
  */
 final class AdBreakCallbackProbe {
     private static final String TAG = "ProjectScarlet";
     private static final String CALLBACK_BASE =
             "com.netflix.mediaclient.service.player.streamingplayback.exostreaming."
                     + "AdBreakRequestResultCallbackWithSink";
-    private static final String DEFAULT_BRIDGE_CLASS = "o.jCf";
-    private static final String DEFAULT_SUCCESS_RESULT_TYPE = "o.gON";
     private static final String ERROR_STATUS_TYPE =
             "com.netflix.mediaclient.android.app.Status";
-    private static final String DEFAULT_RESULT_ENVELOPE_TYPE = "o.jOq";
-    private static final String[] DEFAULT_CALLBACK_IMPLEMENTATIONS = {
-            "o.jDg", // HYDRATION_COMPLETE
-            "o.jIq", // LIVE_AD_BREAK
-            "o.jIr"  // LIVE_ADS_MANIFEST
-    };
     private static final int MAX_LOG_EVENTS = 200;
 
     private final XposedModule module;
@@ -111,7 +103,7 @@ final class AdBreakCallbackProbe {
         if (profileExplicitlySet) {
             return null;
         }
-        return NetflixBuildRegistry.resolveForApk(apkPath, null).profile;
+        return null;
     }
 
     private void install() {
@@ -137,16 +129,11 @@ final class AdBreakCallbackProbe {
                 }));
             }
 
-            // On Netflix 9.93.0 (or when optional bridge symbols are provided), also observe
-            // the response bridge and three AdBreakRequestResultCallbackWithSink handlers.
-            boolean is993 = NetflixBuildRegistry.NETFLIX_993_CLASSES4_SHA256.equals(
-                    profile.classes4Sha256);
+            // Optional response bridge hooks are installed only when runtime discovery
+            // provides a semantically identified bridge class.
             String bridgeClassName = profile.symbol("adBreakBridgeClass");
-            if (bridgeClassName == null && is993) {
-                bridgeClassName = DEFAULT_BRIDGE_CLASS;
-            }
             if (bridgeClassName != null) {
-                installBridgeAndCallbackHooks(pending, profile, bridgeClassName, is993);
+                installBridgeAndCallbackHooks(pending, profile, bridgeClassName);
             }
 
             if (pending.isEmpty()) {
@@ -175,8 +162,7 @@ final class AdBreakCallbackProbe {
     private void installBridgeAndCallbackHooks(
             List<XposedInterface.HookHandle> pending,
             NetflixMappingProfile profile,
-            String bridgeClassName,
-            boolean is993
+            String bridgeClassName
     ) throws Exception {
         Class<?> bridge = Class.forName(bridgeClassName, false, classLoader);
         callbackBase = Class.forName(CALLBACK_BASE, false, classLoader);
@@ -188,9 +174,6 @@ final class AdBreakCallbackProbe {
         callbackField.setAccessible(true);
 
         String successResultType = profile.symbol("adBreakSuccessResultClass");
-        if (successResultType == null && is993) {
-            successResultType = DEFAULT_SUCCESS_RESULT_TYPE;
-        }
         if (successResultType != null) {
             Method resultMethod = findBridgeMethod(
                     bridge, bridgeClassName, "e", "org.json.JSONObject", successResultType);
@@ -208,38 +191,52 @@ final class AdBreakCallbackProbe {
         }));
 
         String envelopeTypeName = profile.symbol("adBreakResultEnvelopeClass");
-        if (envelopeTypeName == null && is993) {
-            envelopeTypeName = DEFAULT_RESULT_ENVELOPE_TYPE;
-        }
-        if (envelopeTypeName != null && is993) {
+        String callbackImplName = profile.symbol("adBreakCallbackImplementationClass");
+        if (envelopeTypeName != null && callbackImplName != null) {
             Class<?> resultEnvelope = Class.forName(envelopeTypeName, false, classLoader);
-            for (String callbackName : DEFAULT_CALLBACK_IMPLEMENTATIONS) {
-                Class<?> callbackType = Class.forName(callbackName, false, classLoader);
-                if (!callbackBase.isAssignableFrom(callbackType)) {
-                    throw new ClassCastException(
-                            callbackName + " is not an AdBreakRequestResultCallbackWithSink");
-                }
-                Method callbackMethod = callbackType.getDeclaredMethod("d", resultEnvelope);
-                if (callbackMethod.getReturnType() != void.class) {
-                    throw new NoSuchMethodException(
-                            "Unexpected callback return type: " + callbackName + ".d");
-                }
-
-                pending.add(module.hook(callbackMethod).intercept(chain -> {
-                    Object callback = chain.getThisObject();
-                    logCallbackEvent("callback_enter", callback);
-                    try {
-                        Object originalResult = chain.proceed();
-                        logCallbackEvent("callback_return", callback);
-                        return originalResult;
-                    } catch (Throwable error) {
+            Class<?> callbackType = Class.forName(callbackImplName, false, classLoader);
+            if (!callbackBase.isAssignableFrom(callbackType)) {
+                throw new ClassCastException(
+                        callbackImplName + " is not an AdBreakRequestResultCallbackWithSink");
+            }
+            Method callbackMethod = findUniqueEnvelopeCallback(callbackType, resultEnvelope);
+            pending.add(module.hook(callbackMethod).intercept(chain -> {
+                Object callback = chain.getThisObject();
+                logCallbackEvent("callback_enter", callback);
+                try {
+                    Object originalResult = chain.proceed();
+                    logCallbackEvent("callback_return", callback);
+                    return originalResult;
+                } catch (Throwable error) {
                         logCallbackEvent(
                                 "callback_throw_" + error.getClass().getSimpleName(), callback);
                         throw error;
                     }
                 }));
-            }
         }
+    }
+
+    private static Method findUniqueEnvelopeCallback(Class<?> callbackType,
+                                                       Class<?> envelopeType)
+            throws NoSuchMethodException {
+        Method match = null;
+        for (Method method : callbackType.getDeclaredMethods()) {
+            Class<?>[] parameters = method.getParameterTypes();
+            if (method.isBridge() || method.isSynthetic() || method.getReturnType() != void.class
+                    || parameters.length != 1 || parameters[0] != envelopeType) {
+                continue;
+            }
+            if (match != null) {
+                throw new NoSuchMethodException("Ambiguous callback envelope handler on "
+                        + callbackType.getName());
+            }
+            match = method;
+        }
+        if (match == null) {
+            throw new NoSuchMethodException("No callback envelope handler on "
+                    + callbackType.getName());
+        }
+        return match;
     }
 
     private static Field findAssignableField(Class<?> owner, Class<?> targetBase) {

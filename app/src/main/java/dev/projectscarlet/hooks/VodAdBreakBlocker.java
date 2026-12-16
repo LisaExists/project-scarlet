@@ -46,6 +46,8 @@ final class VodAdBreakBlocker {
     private volatile boolean debugLogging;
     private volatile NetflixMappingProfile mappingProfile;
     private volatile boolean profileExplicitlySet;
+    /** Runtime Method object supplied by DexKit; bypasses obfuscated-name re-resolution. */
+    private volatile Method runtimeIngestMethod;
     private boolean installed;
     private Class<?> advertsClass;
     private Field adBreaksField;
@@ -93,6 +95,13 @@ final class VodAdBreakBlocker {
         }
     }
 
+    synchronized void setRuntimeIngestMethod(Method method) {
+        this.runtimeIngestMethod = method;
+        if (enabled && !installed && mappingProfile != null) {
+            install();
+        }
+    }
+
     synchronized void enable() {
         enabled = true;
         if (!installed) {
@@ -122,7 +131,7 @@ final class VodAdBreakBlocker {
         if (profileExplicitlySet) {
             return null;
         }
-        return NetflixBuildRegistry.resolveForApk(apkPath, null).profile;
+        return null;
     }
 
     private void install() {
@@ -137,29 +146,37 @@ final class VodAdBreakBlocker {
         try {
             String repoClassName = profile.symbol(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS);
             String ingestMethodName = profile.symbol(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD);
-            if (repoClassName == null || ingestMethodName == null) {
-                throw new IllegalStateException("Missing VOD ad blocker symbols in profile");
+            Method ingestMethod = runtimeIngestMethod;
+            if (ingestMethod == null) {
+                if (repoClassName == null || ingestMethodName == null) {
+                    throw new IllegalStateException("Missing runtime VOD ingest target");
+                }
+                Class<?> repository = Class.forName(repoClassName, false, classLoader);
+                ingestMethod = findIngestMethod(repository, ingestMethodName);
             }
-
-            Class<?> repository = Class.forName(repoClassName, false, classLoader);
-            Method ingestMethod = findIngestMethod(repository, ingestMethodName);
-            advertsClass = ingestMethod.getParameterTypes()[1];
-            adBreaksField = requireField(advertsClass, "adBreaks", List.class);
-
-            // Reset ad-break item reflection cache; binds eagerly on 9.93.0 or lazily on newer builds
+            if (repoClassName != null
+                    && !repoClassName.equals(ingestMethod.getDeclaringClass().getName())) {
+                throw new IllegalStateException("DexKit target owner no longer matches profile");
+            }
+            if (ingestMethodName != null && !ingestMethodName.equals(ingestMethod.getName())) {
+                throw new IllegalStateException("DexKit target method no longer matches profile");
+            }
+            Class<?>[] ingestParameters = ingestMethod.getParameterTypes();
+            if (ingestParameters.length != 6 || ingestParameters[0] != long.class
+                    || ingestParameters[2] != String.class || ingestParameters[3] != String.class
+                    || ingestParameters[5] != List.class) {
+                throw new IllegalStateException("Runtime VOD ingest signature changed");
+            }
+            Class<?> repository = ingestMethod.getDeclaringClass();
+            advertsClass = ingestParameters[1];
+            adBreaksField = findUniqueListField(advertsClass);
+            if (adBreaksField == null) {
+                throw new NoSuchFieldException("No unique List field on VOD adverts type");
+            }
             adBreakClass = null;
             locationMsField = null;
             isPrerollField = null;
             adsField = null;
-            String knownBreakClass = profile.symbol("vodAdBreakClass");
-            if (knownBreakClass == null
-                    && NetflixBuildRegistry.NETFLIX_993_CLASSES4_SHA256.equals(
-                            profile.classes4Sha256)) {
-                knownBreakClass = AD_BREAK_CLASS;
-            }
-            if (knownBreakClass != null) {
-                bindAdBreakClass(Class.forName(knownBreakClass, false, classLoader));
-            }
 
             pending.add(module.hook(ingestMethod).intercept(chain -> {
                 if (!enabled) {
@@ -209,9 +226,7 @@ final class VodAdBreakBlocker {
                     || params[5] != List.class) {
                 continue;
             }
-            try {
-                requireField(params[1], "adBreaks", List.class);
-            } catch (NoSuchFieldException ignored) {
+            if (findUniqueListField(params[1]) == null) {
                 continue;
             }
             if (match != null) {
@@ -228,13 +243,29 @@ final class VodAdBreakBlocker {
     }
 
     private void bindAdBreakClass(Class<?> candidate) throws NoSuchFieldException {
-        Field loc = requireField(candidate, "locationMs", long.class);
-        Field preroll = requireField(candidate, "isPreroll", boolean.class);
-        Field ads = requireField(candidate, "ads", List.class);
+        Field loc = findUniqueField(candidate, long.class);
+        Field preroll = findUniqueField(candidate, boolean.class);
+        Field ads = findUniqueListField(candidate);
+        if (loc == null || preroll == null || ads == null) {
+            throw new NoSuchFieldException("AdBreak field layout is ambiguous or unsupported");
+        }
+        loc.setAccessible(true);
+        preroll.setAccessible(true);
+        ads.setAccessible(true);
         this.locationMsField = loc;
         this.isPrerollField = preroll;
         this.adsField = ads;
         this.adBreakClass = candidate;
+    }
+
+    private static Field findUniqueField(Class<?> owner, Class<?> expectedType) {
+        Field match = null;
+        for (Field field : owner.getDeclaredFields()) {
+            if (field.getType() != expectedType) continue;
+            if (match != null) return null;
+            match = field;
+        }
+        return match;
     }
 
     private SuppressionSummary inspectAdverts(Object adverts) {
@@ -306,6 +337,42 @@ final class VodAdBreakBlocker {
             }
         }
         return new SuppressionSummary(total, preroll, nonPreroll, prehydratedAds);
+    }
+
+    private void bindAdBreakClass(Class<?> candidate) throws NoSuchFieldException {
+        Field loc = findUniqueField(candidate, long.class);
+        Field preroll = findUniqueField(candidate, boolean.class);
+        Field ads = findUniqueListField(candidate);
+        if (loc == null || preroll == null || ads == null) {
+            throw new NoSuchFieldException("AdBreak field layout is ambiguous or unsupported");
+        }
+        loc.setAccessible(true);
+        preroll.setAccessible(true);
+        ads.setAccessible(true);
+        this.locationMsField = loc;
+        this.isPrerollField = preroll;
+        this.adsField = ads;
+        this.adBreakClass = candidate;
+    }
+
+    private static Field findUniqueListField(Class<?> owner) {
+        Field match = null;
+        for (Field field : owner.getDeclaredFields()) {
+            if (!List.class.isAssignableFrom(field.getType())) continue;
+            if (match != null) return null;
+            match = field;
+        }
+        return match;
+    }
+
+    private static Field findUniqueField(Class<?> owner, Class<?> type) {
+        Field match = null;
+        for (Field field : owner.getDeclaredFields()) {
+            if (field.getType() != type) continue;
+            if (match != null) return null;
+            match = field;
+        }
+        return match;
     }
 
     private static Field requireField(Class<?> owner, String name, Class<?> expectedType)

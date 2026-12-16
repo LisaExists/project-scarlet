@@ -666,12 +666,12 @@ public final class NetflixQolEngine {
         if (profileExplicitlySet) {
             return null;
         }
-        return NetflixBuildRegistry.resolveForApk(apkPath, null).profile;
+        return null;
     }
 
     private NetflixMappingProfile currentProfileOrDefault() {
         NetflixMappingProfile current = mappingProfile;
-        return current != null ? current : NetflixBuildRegistry.getDefaultBuiltInProfile();
+        return current;
     }
 
     // -------------------------------------------------------------------------

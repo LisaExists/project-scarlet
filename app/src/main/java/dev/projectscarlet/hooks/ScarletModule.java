@@ -17,7 +17,6 @@ public final class ScarletModule extends XposedModule {
     private NetflixThemeEngine themeEngine;
     private NetflixUiDeclutter uiDeclutter;
     private NetflixQolEngine qolEngine;
-    private String detectedClasses4Sha256;
     private String detectedApkPath;
     private ClassLoader targetClassLoader;
     private String discoveryError;
@@ -57,7 +56,6 @@ public final class ScarletModule extends XposedModule {
             targetClassLoader = classLoader;
             String apkPath = param.getApplicationInfo().sourceDir;
             detectedApkPath = apkPath;
-            detectedClasses4Sha256 = NetflixBuildRegistry.computeClasses4Sha256(apkPath);
             probe = new AdBreakCallbackProbe(this, classLoader, apkPath);
             playgraphProbe = new AdPlaygraphProbe(this, classLoader, apkPath);
             vodAdBreakBlocker = new VodAdBreakBlocker(this, classLoader, apkPath);
@@ -137,7 +135,7 @@ public final class ScarletModule extends XposedModule {
             NetflixRuntimeDiscovery.Result discovery = NetflixRuntimeDiscovery.resolve(
                     detectedApkPath,
                     targetClassLoader,
-                    detectedClasses4Sha256,
+                    null,
                     preferences.getString(ScarletConfig.PREF_RUNTIME_DISCOVERY_FINGERPRINT, ""),
                     preferences.getString(ScarletConfig.PREF_RUNTIME_DISCOVERY_CACHE, "")
             );
@@ -145,6 +143,9 @@ public final class ScarletModule extends XposedModule {
             if (discovery.isUsable()) {
                 resolvedProfile = discovery.profile;
                 activeProfile = resolvedProfile;
+                if (vodAdBreakBlocker != null) {
+                    vodAdBreakBlocker.setRuntimeIngestMethod(discovery.vodIngestMethod);
+                }
                 setProfileOnAllHooks(resolvedProfile);
                 if (!discovery.fromCache) {
                     preferences.edit()

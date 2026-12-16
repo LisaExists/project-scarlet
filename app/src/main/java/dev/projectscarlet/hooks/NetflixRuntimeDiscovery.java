@@ -5,11 +5,12 @@ import org.luckypray.dexkit.query.FindClass;
 import org.luckypray.dexkit.query.FindMethod;
 import org.luckypray.dexkit.query.matchers.ClassMatcher;
 import org.luckypray.dexkit.query.matchers.MethodMatcher;
-import org.luckypray.dexkit.result.ClassData;
 import org.luckypray.dexkit.result.MethodData;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.security.MessageDigest;
 import org.json.JSONObject;
 
@@ -41,14 +42,17 @@ public final class NetflixRuntimeDiscovery {
 
     public static final class Result {
         public final NetflixMappingProfile profile;
+        /** Exact reflected executable returned by DexKit, ready for Xposed hooking. */
+        public final Method vodIngestMethod;
         public final String apkFingerprint;
         public final String error;
         public final boolean fromCache;
         public final String cacheJson;
 
-        private Result(NetflixMappingProfile profile, String apkFingerprint,
-                       String error, boolean fromCache, String cacheJson) {
+        private Result(NetflixMappingProfile profile, Method vodIngestMethod,
+                       String apkFingerprint, String error, boolean fromCache, String cacheJson) {
             this.profile = profile;
+            this.vodIngestMethod = vodIngestMethod;
             this.apkFingerprint = apkFingerprint;
             this.error = error;
             this.fromCache = fromCache;
@@ -69,38 +73,45 @@ public final class NetflixRuntimeDiscovery {
                                  String cachedProfileJson) {
         String fingerprint = sha256File(apkPath);
         if (fingerprint == null) {
-            return new Result(null, null, "Could not fingerprint installed Netflix APK.", false, null);
+            return new Result(null, null, null, "Could not fingerprint installed Netflix APK.", false, null);
         }
 
         if (fingerprint.equalsIgnoreCase(cachedFingerprint)
                 && cachedProfileJson != null && !cachedProfileJson.isEmpty()) {
             Map<String, String> cachedSymbols = parseCache(cachedProfileJson);
             if (cachedSymbols != null && validateCachedSymbols(cachedSymbols, classLoader)) {
-                NetflixMappingProfile cachedProfile = createProfile(
-                        cachedSymbols, classes4Sha256 != null ? classes4Sha256 : fingerprint);
-                return new Result(cachedProfile, fingerprint, null, true, cachedProfileJson);
+                Method cachedVodMethod = resolveCachedVodMethod(cachedSymbols, classLoader);
+                if (cachedSymbols.containsKey(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD)
+                        && cachedVodMethod == null) {
+                    // A stale or incomplete cache is never trusted for executable targets.
+                } else {
+                    NetflixMappingProfile cachedProfile = createProfile(cachedSymbols, classes4Sha256);
+                    return new Result(cachedProfile, cachedVodMethod, fingerprint,
+                            null, true, cachedProfileJson);
+                }
             }
         }
 
         try {
             ensureNativeLoaded();
             Map<String, String> symbols;
+            Method[] resolvedMethods = new Method[1];
             try (DexKitBridge bridge = DexKitBridge.create(apkPath)) {
-                symbols = discoverSymbols(bridge, classLoader);
+                symbols = discoverSymbols(bridge, classLoader, resolvedMethods);
             }
 
             if (!symbols.containsKey(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS)
                     && !symbols.containsKey(NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS)) {
-                return new Result(null, fingerprint,
+                return new Result(null, null, fingerprint,
                         "No unique supported ad targets were found in the installed DEX.", false, null);
             }
 
-            NetflixMappingProfile profile = createProfile(
-                    symbols, classes4Sha256 != null ? classes4Sha256 : fingerprint);
-            return new Result(profile, fingerprint, null, false, toCacheJson(symbols));
+            NetflixMappingProfile profile = createProfile(symbols, classes4Sha256);
+            return new Result(profile, resolvedMethods[0], fingerprint,
+                    null, false, toCacheJson(symbols));
         } catch (Throwable error) {
             String detail = error.getMessage();
-            return new Result(null, fingerprint,
+            return new Result(null, null, fingerprint,
                     "Runtime DEX discovery failed: " + (detail == null
                             ? error.getClass().getSimpleName() : detail), false, null);
         }
@@ -114,15 +125,22 @@ public final class NetflixRuntimeDiscovery {
     }
 
     private static Map<String, String> discoverSymbols(DexKitBridge bridge,
-                                                        ClassLoader classLoader) {
+                                                        ClassLoader classLoader,
+                                                        Method[] resolvedMethods) {
         Map<String, String> symbols = new LinkedHashMap<>();
 
         // A method containing this Kotlin data-class rendering is a strong semantic anchor
         // for the VOD ad hydration/ingest path. A unique match is mandatory.
         MethodData vodIngest = uniqueMethod(bridge, VOD_INGEST_ANCHOR);
-        if (vodIngest != null && validateMethod(vodIngest, classLoader)) {
-            symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS, vodIngest.getClassName());
-            symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD, vodIngest.getMethodName());
+        if (vodIngest != null) {
+            Method executable = validateMethod(vodIngest, classLoader);
+            if (executable != null) {
+                resolvedMethods[0] = executable;
+                symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS,
+                        executable.getDeclaringClass().getName());
+                symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD,
+                        executable.getName());
+            }
         }
 
         putUniqueClass(bridge, classLoader, PAUSE_EVENT_ANCHOR,
@@ -159,19 +177,65 @@ public final class NetflixRuntimeDiscovery {
         }
     }
 
-    private static boolean validateMethod(MethodData data, ClassLoader classLoader) {
+    private static Method validateMethod(MethodData data, ClassLoader classLoader) {
         try {
-            data.getMethodInstance(classLoader);
-            List<String> parameters = data.getParamTypeNames();
-            return parameters.size() == 6
-                    && "long".equals(parameters.get(0))
-                    && "java.lang.String".equals(parameters.get(2))
-                    && "java.lang.String".equals(parameters.get(3))
-                    && "java.util.List".equals(parameters.get(5))
-                    && data.getClassName() != null && !data.getClassName().isEmpty();
+            Method method = data.getMethodInstance(classLoader);
+            Class<?>[] parameters = method.getParameterTypes();
+            if (method.isBridge() || method.isSynthetic() || method.getReturnType() == void.class
+                    || parameters.length != 6 || parameters[0] != long.class
+                    || parameters[2] != String.class || parameters[3] != String.class
+                    || parameters[5] != List.class || parameters[1].isPrimitive()
+                    || findUniqueListField(parameters[1]) == null) {
+                return null;
+            }
+            return method;
         } catch (Throwable ignored) {
-            return false;
+            return null;
         }
+    }
+
+    /**
+     * Rebinds a cached semantic result to a live Method object. The cache stores only names;
+     * reflection revalidates the full signature and uniqueness on every process start.
+     */
+    private static Method resolveCachedVodMethod(Map<String, String> symbols,
+                                                  ClassLoader classLoader) {
+        String className = symbols.get(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS);
+        String methodName = symbols.get(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD);
+        if (className == null || methodName == null) return null;
+        try {
+            Class<?> owner = Class.forName(className, false, classLoader);
+            return findUniqueIngestMethod(owner, methodName);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Method findUniqueIngestMethod(Class<?> owner, String methodName) {
+        Method match = null;
+        for (Method method : owner.getDeclaredMethods()) {
+            Class<?>[] parameters = method.getParameterTypes();
+            if (!methodName.equals(method.getName()) || method.isBridge() || method.isSynthetic()
+                    || method.getReturnType() == void.class || parameters.length != 6
+                    || parameters[0] != long.class || parameters[2] != String.class
+                    || parameters[3] != String.class || parameters[5] != List.class
+                    || parameters[1].isPrimitive() || findUniqueListField(parameters[1]) == null) {
+                continue;
+            }
+            if (match != null) return null;
+            match = method;
+        }
+        return match;
+    }
+
+    private static Field findUniqueListField(Class<?> owner) {
+        Field match = null;
+        for (Field field : owner.getDeclaredFields()) {
+            if (!List.class.isAssignableFrom(field.getType())) continue;
+            if (match != null) return null;
+            match = field;
+        }
+        return match;
     }
 
     private static NetflixMappingProfile createProfile(Map<String, String> symbols,

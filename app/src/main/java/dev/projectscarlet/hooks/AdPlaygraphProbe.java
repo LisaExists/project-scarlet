@@ -21,7 +21,6 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class AdPlaygraphProbe {
     private static final String TAG = "ProjectScarlet";
-    private static final String DEFAULT_BREAK_CLASS = "o.jHA";
     private static final int MAX_LOG_EVENTS = 200;
 
     private final XposedModule module;
@@ -106,7 +105,7 @@ final class AdPlaygraphProbe {
         if (profileExplicitlySet) {
             return null;
         }
-        return NetflixBuildRegistry.resolveForApk(apkPath, null).profile;
+        return null;
     }
 
     private void install() {
@@ -176,22 +175,24 @@ final class AdPlaygraphProbe {
         noAdField = null;
 
         String breakClassName = profile.symbol("adPlaygraphBreakClass");
-        if (breakClassName == null
-                && NetflixBuildRegistry.NETFLIX_993_CLASSES4_SHA256.equals(
-                        profile.classes4Sha256)) {
-            breakClassName = DEFAULT_BREAK_CLASS;
-        }
         if (breakClassName == null) {
             return;
         }
         try {
             Class<?> resolved = Class.forName(breakClassName, false, classLoader);
-            locationField = field(resolved, "m", long.class);
-            typeField = field(resolved, "d", null);
-            segmentsField = field(resolved, "c", List.class);
-            hydratedField = field(resolved, "g", boolean.class);
-            consumedField = field(resolved, "p", boolean.class);
-            noAdField = field(resolved, "l", boolean.class);
+            locationField = findUniqueField(resolved, long.class);
+            typeField = findUniqueNonPrimitiveField(resolved);
+            segmentsField = findUniqueField(resolved, List.class);
+            hydratedField = findUniqueField(resolved, boolean.class);
+            consumedField = null;
+            noAdField = null;
+            if (locationField == null || typeField == null || segmentsField == null) {
+                throw new NoSuchFieldException("Break metadata layout is ambiguous");
+            }
+            locationField.setAccessible(true);
+            typeField.setAccessible(true);
+            segmentsField.setAccessible(true);
+            if (hydratedField != null) hydratedField.setAccessible(true);
             breakClass = resolved;
         } catch (Throwable ignored) {
             // Optional metadata fields unavailable; describeBreak degrades gracefully.
@@ -244,14 +245,25 @@ final class AdPlaygraphProbe {
         return match;
     }
 
-    private static Field field(Class<?> owner, String name, Class<?> expected)
-            throws NoSuchFieldException {
-        Field f = owner.getDeclaredField(name);
-        if (expected != null && f.getType() != expected) {
-            throw new NoSuchFieldException("Unexpected type for " + owner.getName() + "." + name);
+    private static Field findUniqueField(Class<?> owner, Class<?> expected) {
+        Field match = null;
+        for (Field candidate : owner.getDeclaredFields()) {
+            if (candidate.getType() != expected) continue;
+            if (match != null) return null;
+            match = candidate;
         }
-        f.setAccessible(true);
-        return f;
+        return match;
+    }
+
+    private static Field findUniqueNonPrimitiveField(Class<?> owner) {
+        Field match = null;
+        for (Field candidate : owner.getDeclaredFields()) {
+            Class<?> type = candidate.getType();
+            if (type.isPrimitive() || type.isArray() || type.getName().startsWith("java.")) continue;
+            if (match != null) return null;
+            match = candidate;
+        }
+        return match;
     }
 
     private void observeList(String phase, Object list) {
@@ -287,9 +299,9 @@ final class AdPlaygraphProbe {
             return "locMs=" + locationField.getLong(item)
                     + " type=" + typeField.get(item)
                     + " segs=" + (segments == null ? -1 : segments.size())
-                    + " hydrated=" + hydratedField.getBoolean(item)
-                    + " consumed=" + consumedField.getBoolean(item)
-                    + " noAd=" + noAdField.getBoolean(item);
+                    + " hydrated=" + (hydratedField == null ? "?" : hydratedField.getBoolean(item))
+                    + " consumed=" + (consumedField == null ? "?" : consumedField.getBoolean(item))
+                    + " noAd=" + (noAdField == null ? "?" : noAdField.getBoolean(item));
         } catch (Throwable error) {
             return "describe_failed";
         }

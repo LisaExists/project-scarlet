@@ -115,7 +115,7 @@ final class PauseAdBlocker {
         if (profileExplicitlySet) {
             return null;
         }
-        return NetflixBuildRegistry.resolveForApk(apkPath, null).profile;
+        return null;
     }
 
     private void install() {

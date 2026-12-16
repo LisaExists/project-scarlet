@@ -157,10 +157,9 @@ class VodAdBreakBlockerContractTests(unittest.TestCase):
         self.assertLess(body.index("return null;"), body.index("this.e.put("))
 
         # Blocker resolves the ingest method via profile + structural 6-arg signature verification.
-        self.assertIn(
-            "Method ingestMethod = findIngestMethod(repository, ingestMethodName);",
-            blocker,
-        )
+        self.assertIn("Method ingestMethod = runtimeIngestMethod;", blocker)
+        self.assertIn("findIngestMethod(repository, ingestMethodName)", blocker)
+        self.assertIn("setRuntimeIngestMethod(discovery.vodIngestMethod)", self.scarlet_module)
         find_body = _extract_method_body(
             blocker,
             r"private static Method findIngestMethod\(Class<\?> repository, String methodName\)",
@@ -171,7 +170,7 @@ class VodAdBreakBlockerContractTests(unittest.TestCase):
         self.assertIn("params[2] != String.class", find_body)
         self.assertIn("params[3] != String.class", find_body)
         self.assertIn("params[5] != List.class", find_body)
-        self.assertIn('requireField(params[1], "adBreaks", List.class)', find_body)
+        self.assertIn("findUniqueListField(params[1])", find_body)
         self.assertIn("Object adverts = chain.getArgs().get(1);", blocker)
         self.assertIn("return null;", blocker)
 
@@ -185,10 +184,10 @@ class VodAdBreakBlockerContractTests(unittest.TestCase):
         self.assertIn("public final boolean isPreroll;", jcc)
         self.assertIn("public final List ads;", jcc)
 
-        self.assertIn('requireField(advertsClass, "adBreaks", List.class)', blocker)
-        self.assertIn('requireField(candidate, "locationMs", long.class)', blocker)
-        self.assertIn('requireField(candidate, "isPreroll", boolean.class)', blocker)
-        self.assertIn('requireField(candidate, "ads", List.class)', blocker)
+        self.assertIn("adBreaksField = findUniqueListField(advertsClass)", blocker)
+        self.assertIn("Field loc = findUniqueField(candidate, long.class)", blocker)
+        self.assertIn("Field preroll = findUniqueField(candidate, boolean.class)", blocker)
+        self.assertIn("Field ads = findUniqueListField(candidate)", blocker)
 
     def test_preroll_midroll_postroll_and_multi_ad_pods_all_ingest_from_adbreaks(self) -> None:
         jit = self.files["jIt"]
@@ -1097,7 +1096,12 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("HydrationRequestObservation(locationMs=", resolver)
         self.assertIn("PlayerPaused(pauseAdsPlayerData=", resolver)
         self.assertIn("matches.size() == 1", resolver)
-        self.assertIn("data.getParamTypeNames()", resolver)
+        self.assertIn("Method validateMethod(MethodData data", resolver)
+        self.assertIn("data.getMethodInstance(classLoader)", resolver)
+        self.assertIn("findUniqueListField", resolver)
+        self.assertIn("public final Method vodIngestMethod", resolver)
+        self.assertIn("setRuntimeIngestMethod(discovery.vodIngestMethod)", self.scarlet_module)
+        self.assertNotIn("NetflixBuildRegistry", self.scarlet_module)
         self.assertIn("getMethodInstance(classLoader)", resolver)
         self.assertIn("sha256File(apkPath)", resolver)
 
@@ -1106,6 +1110,16 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("PREF_RUNTIME_DISCOVERY_FINGERPRINT", self.scarlet_module)
         self.assertIn("PREF_RUNTIME_DISCOVERY_CACHE", self.scarlet_module)
         self.assertNotIn("NetflixBuildRegistry.resolveForHash(", self.scarlet_module)
+
+        # Runtime hook components no longer fall back to version-specific registry entries.
+        for path in (
+            "VodAdBreakBlocker.java", "PauseAdBlocker.java", "AdPlaygraphProbe.java",
+            "AdBreakCallbackProbe.java", "NetflixThemeEngine.java",
+            "NetflixUiDeclutter.java", "NetflixQolEngine.java",
+        ):
+            hook_src = (HOOKS_DIR / path).read_text(encoding="utf-8")
+            with self.subTest(legacy_registry_fallback=path):
+                self.assertNotIn("NetflixBuildRegistry", hook_src)
 
         # Hook classes continue to reject unresolved targets and unhook partial installations.
         for name, src in (

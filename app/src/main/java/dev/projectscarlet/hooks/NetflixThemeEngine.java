@@ -340,12 +340,12 @@ public final class NetflixThemeEngine {
         if (profileExplicitlySet) {
             return null;
         }
-        return NetflixBuildRegistry.resolveForApk(apkPath, null).profile;
+        return null;
     }
 
     private NetflixMappingProfile currentProfileOrDefault() {
         NetflixMappingProfile current = mappingProfile;
-        return current != null ? current : NetflixBuildRegistry.getDefaultBuiltInProfile();
+        return current;
     }
 
     void setThemeCss(String css) {
@@ -466,7 +466,7 @@ public final class NetflixThemeEngine {
      * whose window and letterboxing bars must remain locked to pure black ({@code #FF000000}).
      */
     public static boolean isVideoPlayerClassName(String className) {
-        return isVideoPlayerClassName(className, NetflixBuildRegistry.getDefaultBuiltInProfile());
+        return isVideoPlayerClassName(className, null);
     }
 
     /**
@@ -480,22 +480,13 @@ public final class NetflixThemeEngine {
         if (className == null || className.isEmpty()) {
             return false;
         }
-        NetflixMappingProfile effective = profile != null
-                ? profile
-                : NetflixBuildRegistry.getDefaultBuiltInProfile();
-        String playerAct = effective.symbolOrDefault(
-                NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS, PLAYER_ACTIVITY_CLASS);
-        String overlayHost = effective.symbolOrDefault(
-                NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS,
-                NON_MEMBER_PLAYER_ACTIVITY_CLASS);
-        String auxHost = effective.symbolOrDefault(
-                NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS, LIGHTBOX_ACTIVITY_CLASS);
-        return playerAct.equals(className)
-                || overlayHost.equals(className)
-                || auxHost.equals(className)
-                || className.endsWith(".PlayerActivity")
-                || className.endsWith(".NonMemberPlayerActivity")
-                || className.endsWith(".LightBoxActivity");
+        if (profile == null) return false;
+        String playerAct = profile.symbol(NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS);
+        String overlayHost = profile.symbol(NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS);
+        String auxHost = profile.symbol(NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS);
+        return (playerAct != null && playerAct.equals(className))
+                || (overlayHost != null && overlayHost.equals(className))
+                || (auxHost != null && auxHost.equals(className));
     }
 
     /**
@@ -504,7 +495,7 @@ public final class NetflixThemeEngine {
      */
     public static int resolveWindowBackgroundColor(String activityClassName, ScarletTheme theme) {
         return resolveWindowBackgroundColor(
-                activityClassName, theme, NetflixBuildRegistry.getDefaultBuiltInProfile());
+                activityClassName, theme, null);
     }
 
     /** Profile-aware overload of {@link #resolveWindowBackgroundColor(String, ScarletTheme)}. */
@@ -532,7 +523,7 @@ public final class NetflixThemeEngine {
                 viewId,
                 activityClassName,
                 requestedColor,
-                NetflixBuildRegistry.getDefaultBuiltInProfile()
+                null
         );
     }
 
@@ -543,11 +534,9 @@ public final class NetflixThemeEngine {
             int requestedColor,
             NetflixMappingProfile profile
     ) {
-        NetflixMappingProfile effective = profile != null
-                ? profile
-                : NetflixBuildRegistry.getDefaultBuiltInProfile();
-        if (viewId == effective.playerRootViewId
-                && isVideoPlayerClassName(activityClassName, effective)) {
+        if (profile != null && profile.playerRootViewId != 0
+                && viewId == profile.playerRootViewId
+                && isVideoPlayerClassName(activityClassName, profile)) {
             return LETTERBOX_COLOR;
         }
         return requestedColor;
