@@ -1047,16 +1047,12 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
 
         # #FF000000 player letterboxing protections remain intact in NetflixThemeEngine
         for token in (
-            'PLAYER_ACTIVITY_CLASS = "com.netflix.mediaclient.ui.player.PlayerActivity"',
-            'NON_MEMBER_PLAYER_ACTIVITY_CLASS = "o.ngu"',
-            'LIGHTBOX_ACTIVITY_CLASS = "o.mao"',
-            'PLAYLIST_VIDEO_VIEW_CLASS = "o.jfT"',
-            'SIMPLE_VIDEO_VIEW_CLASS = "o.jfX"',
-            "PLAYER_FRAGMENT_ROOT_ID = 0x7f0b00a8;",
             "LETTERBOX_COLOR = 0xFF000000;",
             "public static boolean isVideoPlayerClassName(",
             "public static int resolveWindowBackgroundColor(",
             "public static int resolvePlayerRootBackgroundColor(",
+            "NetflixRuntimeSymbols.SYM_PLAYER_ACTIVITY_CLASS",
+            "NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS",
         ):
             with self.subTest(letterbox_token=token):
                 self.assertIn(token, self.theme_engine)
