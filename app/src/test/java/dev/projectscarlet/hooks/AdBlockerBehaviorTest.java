@@ -20,7 +20,7 @@ import java.util.Map;
 
 /**
  * Behavioral unit tests for Project Scarlet's VOD ad blocker, pause-ad blocker,
- * and exact-build fail-closed gate.
+ * and runtime-target-independent behavior.
  */
 public final class AdBlockerBehaviorTest {
 
@@ -334,8 +334,6 @@ public final class AdBlockerBehaviorTest {
     }
 
     // Runtime target contracts are covered by DexKit resolver tests; no obfuscated names are pinned here.
-
-    // Legacy exact-build assertions intentionally removed: runtime discovery is APK-agnostic.
 
 
 }
