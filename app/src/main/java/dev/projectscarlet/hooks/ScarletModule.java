@@ -151,7 +151,7 @@ public final class ScarletModule extends XposedModule {
                             .putString(ScarletConfig.PREF_RUNTIME_DISCOVERY_FINGERPRINT,
                                     discovery.apkFingerprint)
                             .putString(ScarletConfig.PREF_RUNTIME_DISCOVERY_CACHE,
-                                    resolvedProfile.toJson())
+                                    discovery.cacheJson)
                             .apply();
                 }
                 unsupportedLogged = false;
