@@ -51,7 +51,7 @@ public final class NetflixRuntimeDiscovery {
     private static final String PINOT_COMPOSITE_ELEMENT_ANCHOR =
             "PinotCompositeSectionData(type=";
     private static final String CONTENT_MENU_BUILDER_ANCHOR = "contentMenu";
-    private static final int RUNTIME_CACHE_SCHEMA = 8;
+    private static final int RUNTIME_CACHE_SCHEMA = 9;
     private static final String BOTTOM_TAB_INTERFACE =
             "com.netflix.android.widgetry.widget.tabs.BottomTab";
 
@@ -1251,6 +1251,17 @@ public final class NetflixRuntimeDiscovery {
     ) {
         Class<?> elementBase = classes.get(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS);
         if (elementBase == null) return;
+
+        Class<?> containerInterface = classes.get(
+                NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_INTERFACE);
+        Method childrenMethod = findNamedDeclaredMethod(containerInterface,
+                symbols.get(NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_CHILDREN_METHOD));
+        if (childrenMethod != null
+                && childrenMethod.getParameterTypes().length == 0
+                && List.class.isAssignableFrom(childrenMethod.getReturnType())) {
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_CHILDREN_METHOD, childrenMethod);
+        }
 
         Class<?> serverElement = classes.get(NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS);
         Class<?> sectionData = classes.get(NetflixRuntimeSymbols.SYM_PINOT_SECTION_DATA_CLASS);
