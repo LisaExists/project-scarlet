@@ -1414,6 +1414,40 @@ public final class NetflixRuntimeDiscovery {
         }
     }
 
+    static boolean hasDeppRegistryPredicateContract(
+            Method candidate, Class<?> elementBase
+    ) {
+        if (candidate == null || elementBase == null
+                || candidate.getReturnType() != boolean.class
+                || !java.util.Arrays.equals(candidate.getParameterTypes(),
+                        new Class<?>[]{elementBase})
+                || Modifier.isAbstract(candidate.getModifiers())
+                || Modifier.isStatic(candidate.getModifiers())
+                || candidate.getDeclaringClass().isInterface()
+                || candidate.isBridge() || candidate.isSynthetic()) {
+            return false;
+        }
+
+        Class<?> owner = candidate.getDeclaringClass();
+        boolean hasElementTypeSet = false;
+        for (Field field : owner.getDeclaredFields()) {
+            if (!Modifier.isStatic(field.getModifiers())
+                    && java.util.Set.class.isAssignableFrom(field.getType())) {
+                hasElementTypeSet = true;
+                break;
+            }
+        }
+        if (!hasElementTypeSet) return false;
+
+        // The filter registry pairs its boolean skip predicate with a resolver returning
+        // a filter interface for the same element type.
+        return findUniqueDeclaredMethod(owner, method ->
+                !Modifier.isStatic(method.getModifiers())
+                        && method.getParameterTypes().length == 1
+                        && method.getParameterTypes()[0] == elementBase
+                        && method.getReturnType().isInterface()) != null;
+    }
+
     private static Method resolveUniqueDeppSkipMethod(
             DexKitBridge bridge, Class<?> elementBase, ClassLoader classLoader
     ) {
@@ -1426,37 +1460,7 @@ public final class NetflixRuntimeDiscovery {
             Method match = null;
             for (MethodData data : matches) {
                 Method candidate = data.getMethodInstance(classLoader);
-                if (candidate.getReturnType() != boolean.class
-                        || !java.util.Arrays.equals(candidate.getParameterTypes(),
-                                new Class<?>[]{elementBase})
-                        || Modifier.isAbstract(candidate.getModifiers())
-                        || Modifier.isStatic(candidate.getModifiers())
-                        || candidate.getDeclaringClass().isInterface()
-                        || candidate.isBridge() || candidate.isSynthetic()) {
-                    continue;
-                }
-
-                Class<?> owner = candidate.getDeclaringClass();
-                boolean hasElementTypeSet = false;
-                for (Field field : owner.getDeclaredFields()) {
-                    if (!Modifier.isStatic(field.getModifiers())
-                            && java.util.Set.class.isAssignableFrom(field.getType())) {
-                        hasElementTypeSet = true;
-                        break;
-                    }
-                }
-                if (!hasElementTypeSet) continue;
-
-                // The filter registry pairs its boolean skip predicate with a resolver
-                // returning a filter interface for the same element. This distinguishes it
-                // from unrelated element classifiers and feature-specific predicates.
-                Method filterResolver = findUniqueDeclaredMethod(owner, method ->
-                        !Modifier.isStatic(method.getModifiers())
-                                && method.getParameterTypes().length == 1
-                                && method.getParameterTypes()[0] == elementBase
-                                && method.getReturnType().isInterface());
-                if (filterResolver == null) continue;
-
+                if (!hasDeppRegistryPredicateContract(candidate, elementBase)) continue;
                 if (match != null) return null;
                 candidate.setAccessible(true);
                 match = candidate;
