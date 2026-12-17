@@ -7,6 +7,7 @@ import android.util.Log;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -1270,35 +1271,37 @@ public final class NetflixUiDeclutter {
         try {
             Class<?> flagsClass = profile.getClassTarget(
                     NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS);
-            Field momentsField = profile.getFieldTarget(
-                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD);
-            Field adsMomentsField = profile.getFieldTarget(
-                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD);
-            Method flagsBuildMethod = profile.getMethodTarget(
-                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD);
-            if (flagsClass == null || momentsField == null || adsMomentsField == null
-                    || flagsBuildMethod == null
-                    || momentsField.getDeclaringClass() != flagsClass
-                    || adsMomentsField.getDeclaringClass() != flagsClass
-                    || momentsField.getType() != boolean.class
-                    || adsMomentsField.getType() != boolean.class
-                    || flagsBuildMethod.getReturnType() != flagsClass
-                    || flagsBuildMethod.getParameterTypes().length != 0) {
-                throw new NoSuchFieldException("Validated PlayerFeatureFlags Moments targets unavailable");
+            Constructor<?> flagsConstructor = profile.getConstructorTarget(
+                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CONSTRUCTOR);
+            if (flagsClass == null || flagsConstructor == null
+                    || flagsConstructor.getDeclaringClass() != flagsClass) {
+                throw new NoSuchMethodException(
+                        "Validated PlayerFeatureFlags constructor target unavailable");
+            }
+            Class<?>[] parameters = flagsConstructor.getParameterTypes();
+            if (parameters.length != 21
+                    || parameters[2] != boolean.class
+                    || parameters[3] != boolean.class
+                    || parameters[12].isPrimitive()
+                    || parameters[13] != parameters[12]) {
+                throw new NoSuchMethodException(
+                        "PlayerFeatureFlags constructor signature does not match discovered model");
             }
 
-            funnelPending.add(module.hook(flagsBuildMethod).intercept(chain -> {
-                Object flags = chain.proceed();
-                if (enabled && flags != null && config.hideClips) {
-                    try {
-                        momentsField.setBoolean(flags, false);
-                        adsMomentsField.setBoolean(flags, false);
-                        logBounded("player_moments_flags_cleared");
-                    } catch (Throwable ignored) {
-                        // Never disrupt player startup.
-                    }
+            funnelPending.add(module.hook(flagsConstructor).intercept(chain -> {
+                if (!enabled || !config.hideClips) {
+                    return chain.proceed();
                 }
-                return flags;
+                Object[] arguments = new Object[parameters.length];
+                for (int i = 0; i < arguments.length; i++) {
+                    arguments[i] = chain.getArgs().get(i);
+                }
+                // Constructor order is confirmed by PlayerFeatureFlags.toString(): moments
+                // flags are arguments 2 and 3 (momentsEnabled/isMomentsForAdsPlanEnabled).
+                arguments[2] = Boolean.FALSE;
+                arguments[3] = Boolean.FALSE;
+                logBounded("player_moments_flags_cleared");
+                return chain.proceed(arguments);
             }));
 
             target.addAll(funnelPending);
