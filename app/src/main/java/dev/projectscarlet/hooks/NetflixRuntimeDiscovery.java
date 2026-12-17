@@ -956,12 +956,7 @@ public final class NetflixRuntimeDiscovery {
         Class<?> bottomTab = classes.get(
                 NetflixRuntimeSymbols.SYM_BOTTOM_TAB_INTERFACE_CLASS);
         if (bottomTab != null) {
-            // BottomTab also exposes a default zero-argument boolean helper. The actual
-            // visibility contract is the unique abstract zero-argument boolean method.
-            Method visible = findUniqueDeclaredMethod(bottomTab, m ->
-                    Modifier.isAbstract(m.getModifiers())
-                            && m.getReturnType() == boolean.class
-                            && m.getParameterTypes().length == 0);
+            Method visible = resolveBottomTabVisibilityMethod(bottomTab);
             putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_BOTTOM_TAB_VISIBLE_METHOD, visible);
         }
 
@@ -1478,6 +1473,16 @@ public final class NetflixRuntimeDiscovery {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    static Method resolveBottomTabVisibilityMethod(Class<?> bottomTab) {
+        if (bottomTab == null || !bottomTab.isInterface()) return null;
+        // BottomTab also exposes a default zero-argument boolean helper. Visibility is
+        // the unique abstract zero-argument boolean contract, not the default helper.
+        return findUniqueDeclaredMethod(bottomTab, method ->
+                Modifier.isAbstract(method.getModifiers())
+                        && method.getReturnType() == boolean.class
+                        && method.getParameterTypes().length == 0);
     }
 
     private static Method findUniqueDeclaredMethod(Class<?> owner, Predicate<Method> predicate) {
