@@ -43,7 +43,7 @@ The VOD ingest target is handed to VodAdBreakBlocker as a live Method. Pause-eve
 
 ## Cache format
 
-The cache is a JSON object containing a numeric resolver-schema marker and Scarlet semantic keys mapped to discovered class/member names. The current schema is version 7; increment it whenever target resolution or rebinding semantics change. A separate preference stores the complete APK fingerprint. At process startup:
+The cache is a JSON object containing a numeric resolver-schema marker and Scarlet semantic keys mapped to discovered class/member names. The current schema is version 8; increment it whenever target resolution or rebinding semantics change. A separate preference stores the complete APK fingerprint. At process startup:
 
 - fingerprint the installed APK again;
 - reject the cache if the fingerprint or resolver-schema marker differs;
@@ -53,6 +53,8 @@ The cache is a JSON object containing a numeric resolver-schema marker and Scarl
 - perform a cold DexKit scan if the cache is stale or incomplete.
 
 Callback implementations are discovered from concrete, non-static methods accepting the semantically resolved ad-break result envelope. The former release-specific callback base-class name is not required.
+
+The DEPP skip predicate is selected from boolean element methods only when its declaring class also owns a non-static `Set` of element types and a paired element-to-filter-interface resolver. This excludes unrelated type classifiers, logging adapters, and feature-specific predicates.
 
 Never persist reflected runtime objects. They are scoped to the current process and class loader.
 
