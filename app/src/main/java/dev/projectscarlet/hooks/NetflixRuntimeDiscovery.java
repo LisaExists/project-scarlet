@@ -624,35 +624,52 @@ public final class NetflixRuntimeDiscovery {
         Class<?> envelope = resolvedClasses.get(
                 NetflixRuntimeSymbols.SYM_AD_BREAK_RESULT_ENVELOPE_CLASS);
         if (envelope == null) return;
-        final String callbackBaseName =
-                "com.netflix.mediaclient.service.player.streamingplayback.exostreaming."
-                        + "AdBreakRequestResultCallbackWithSink";
+
+        // The callback base class has changed package/shape across Netflix releases. Instead
+        // of naming it, discover concrete instance methods by the payload contract itself.
+        // Only non-static, non-abstract methods declared on concrete classes are accepted.
         try {
-            Class<?> callbackBase = Class.forName(callbackBaseName, false, classLoader);
-            var matches = bridge.findClass(FindClass.create().matcher(
-                    ClassMatcher.create().superClass(callbackBaseName)));
+            var matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().returnType("void")
+                            .paramTypes(envelope.getName())));
             if (matches == null || matches.isEmpty()) return;
-            int index = 0;
-            for (var candidateData : matches) {
+
+            Map<String, Class<?>> candidates = new java.util.TreeMap<>();
+            Map<String, Method> callbackMethods = new java.util.TreeMap<>();
+            for (MethodData data : matches) {
                 try {
-                    Class<?> candidate = Class.forName(candidateData.getName(), false, classLoader);
-                    if (candidate == callbackBase || !callbackBase.isAssignableFrom(candidate)) {
+                    Method callback = data.getMethodInstance(classLoader);
+                    Class<?> owner = callback.getDeclaringClass();
+                    if (owner == null || owner.isInterface()
+                            || Modifier.isAbstract(owner.getModifiers())
+                            || Modifier.isStatic(callback.getModifiers())
+                            || callback.isBridge() || callback.isSynthetic()
+                            || callback.getReturnType() != void.class
+                            || !java.util.Arrays.equals(callback.getParameterTypes(),
+                                    new Class<?>[]{envelope})) {
                         continue;
                     }
-                    Method callback = findUniqueDeclaredMethod(candidate, method -> {
-                        Class<?>[] parameters = method.getParameterTypes();
-                        return method.getReturnType() == void.class
-                                && parameters.length == 1 && parameters[0] == envelope;
-                    });
-                    if (callback == null) continue;
-                    String key = NetflixRuntimeSymbols.SYM_AD_BREAK_CALLBACK_CLASS_PREFIX
-                            + index + "Class";
-                    symbols.put(key, candidate.getName());
-                    resolvedClasses.put(key, candidate);
-                    index++;
+                    String ownerName = owner.getName();
+                    if (callbackMethods.containsKey(ownerName)) {
+                        // An owner with more than one candidate callback method is ambiguous.
+                        callbackMethods.remove(ownerName);
+                        candidates.remove(ownerName);
+                        continue;
+                    }
+                    candidates.put(ownerName, owner);
+                    callbackMethods.put(ownerName, callback);
                 } catch (Throwable ignored) {
-                    // One unavailable subclass must not invalidate other callback targets.
+                    // One inaccessible candidate must not invalidate other callback targets.
                 }
+            }
+
+            int index = 0;
+            for (Map.Entry<String, Class<?>> entry : candidates.entrySet()) {
+                String key = NetflixRuntimeSymbols.SYM_AD_BREAK_CALLBACK_CLASS_PREFIX
+                        + index + "Class";
+                symbols.put(key, entry.getValue().getName());
+                resolvedClasses.put(key, entry.getValue());
+                index++;
             }
         } catch (Throwable ignored) {
             // Callback observation is optional; missing evidence leaves it disabled.
