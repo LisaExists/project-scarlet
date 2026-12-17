@@ -73,6 +73,7 @@ public final class NetflixRuntimeSymbols {
     public static final String SYM_PLAYER_VIDEO_SURFACE_CLASS = "playerVideoSurfaceClass";
     public static final String SYM_PLAYER_VIDEO_CANVAS_CLASS = "playerVideoCanvasClass";
     public static final String SYM_DEPP_ELEMENT_BASE_CLASS = "deppElementBaseClass";
+    public static final String SYM_PINOT_SERVER_ELEMENT_CLASS = "pinotServerElementClass";
     public static final String SYM_DEPP_ELEMENT_TYPE_METHOD = "deppElementTypeMethod";
     public static final String SYM_DEPP_ELEMENT_DATA_METHOD = "deppElementDataMethod";
     public static final String SYM_DEPP_CONTAINER_INTERFACE = "deppContainerInterface";
@@ -88,6 +89,8 @@ public final class NetflixRuntimeSymbols {
     public static final String SYM_BOTTOM_TAB_CLIPS_CLASS = "bottomTabClipsClass";
     public static final String SYM_BOTTOM_TAB_UP_NEXT_CLASS = "bottomTabUpNextClass";
     public static final String SYM_BOTTOM_TAB_VISIBLE_METHOD = "bottomTabVisibleMethod";
+    public static final String SYM_BOTTOM_TAB_INTERFACE_CLASS = "bottomTabInterfaceClass";
+    public static final String SYM_BOTTOM_TAB_IMPLEMENTATION_CLASS_PREFIX = "bottomTabImplementation";
     public static final String SYM_CONTENT_BAR_BUILDER_CLASS = "contentBarBuilderClass";
     public static final String SYM_CONTENT_BAR_BUILDER_METHOD = "contentBarBuilderMethod";
     public static final String SYM_MOMENTS_FEATURES_CLASS = "momentsFeaturesClass";
