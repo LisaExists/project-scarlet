@@ -81,6 +81,7 @@ public final class NetflixRuntimeSymbols {
     public static final String SYM_DEPP_FILTER_REGISTRY_CLASS = "deppFilterRegistryClass";
     public static final String SYM_DEPP_FILTER_SKIP_METHOD = "deppFilterSkipMethod";
     public static final String SYM_PINOT_SECTION_DATA_CLASS = "pinotSectionDataClass";
+    public static final String SYM_PINOT_LOGGING_DATA_CLASS = "pinotLoggingDataClass";
     public static final String SYM_PINOT_SECTION_LOGGING_FIELD = "pinotSectionLoggingField";
     public static final String SYM_PINOT_LOGGING_FEATURE_FIELD = "pinotLoggingFeatureField";
     public static final String SYM_BILLBOARD_BG_CONTROLLER_CLASS = "billboardBgControllerClass";
