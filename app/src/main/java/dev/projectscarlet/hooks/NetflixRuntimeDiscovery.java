@@ -51,7 +51,7 @@ public final class NetflixRuntimeDiscovery {
     private static final String PINOT_COMPOSITE_ELEMENT_ANCHOR =
             "PinotCompositeSectionData(type=";
     private static final String CONTENT_MENU_BUILDER_ANCHOR = "contentMenu";
-    private static final int RUNTIME_CACHE_SCHEMA = 7;
+    private static final int RUNTIME_CACHE_SCHEMA = 8;
     private static final String BOTTOM_TAB_INTERFACE =
             "com.netflix.android.widgetry.widget.tabs.BottomTab";
 
@@ -1430,10 +1430,33 @@ public final class NetflixRuntimeDiscovery {
                         || !java.util.Arrays.equals(candidate.getParameterTypes(),
                                 new Class<?>[]{elementBase})
                         || Modifier.isAbstract(candidate.getModifiers())
+                        || Modifier.isStatic(candidate.getModifiers())
                         || candidate.getDeclaringClass().isInterface()
                         || candidate.isBridge() || candidate.isSynthetic()) {
                     continue;
                 }
+
+                Class<?> owner = candidate.getDeclaringClass();
+                boolean hasElementTypeSet = false;
+                for (Field field : owner.getDeclaredFields()) {
+                    if (!Modifier.isStatic(field.getModifiers())
+                            && java.util.Set.class.isAssignableFrom(field.getType())) {
+                        hasElementTypeSet = true;
+                        break;
+                    }
+                }
+                if (!hasElementTypeSet) continue;
+
+                // The filter registry pairs its boolean skip predicate with a resolver
+                // returning a filter interface for the same element. This distinguishes it
+                // from unrelated element classifiers and feature-specific predicates.
+                Method filterResolver = findUniqueDeclaredMethod(owner, method ->
+                        !Modifier.isStatic(method.getModifiers())
+                                && method.getParameterTypes().length == 1
+                                && method.getParameterTypes()[0] == elementBase
+                                && method.getReturnType().isInterface());
+                if (filterResolver == null) continue;
+
                 if (match != null) return null;
                 candidate.setAccessible(true);
                 match = candidate;
