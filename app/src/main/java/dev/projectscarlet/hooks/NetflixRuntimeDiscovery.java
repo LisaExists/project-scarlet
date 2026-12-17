@@ -351,8 +351,6 @@ public final class NetflixRuntimeDiscovery {
                                 builderClass.getName());
                         resolvedClasses.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS,
                                 builderClass);
-                        putMethod(symbols, new LinkedHashMap<>(),
-                                NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD, builder);
                         // Store the live name for cache rebinding; executable Method is
                         // reconstructed by discoverExecutableTargets on every startup.
                         symbols.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD,
