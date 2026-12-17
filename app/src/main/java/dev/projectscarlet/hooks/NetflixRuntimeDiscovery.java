@@ -304,7 +304,7 @@ public final class NetflixRuntimeDiscovery {
                         NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS, elementBase);
             }
             Class<?> containerInterface = findUniqueListContainerInterface(
-                    deppElementClass.getInterfaces());
+                    deppElementClass, elementBase);
             if (containerInterface != null) {
                 putClass(symbols, resolvedClasses,
                         NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_INTERFACE, containerInterface);
@@ -1604,19 +1604,70 @@ public final class NetflixRuntimeDiscovery {
         return match;
     }
 
-    private static Class<?> findUniqueListContainerInterface(Class<?>[] interfaces) {
-        if (interfaces == null) return null;
+    static Class<?> findUniqueListContainerInterface(
+            Class<?> concreteElement, Class<?> elementBase
+    ) {
+        if (concreteElement == null || elementBase == null) return null;
+        java.util.Set<Class<?>> interfaces = new java.util.LinkedHashSet<>();
+        collectInterfaces(concreteElement, interfaces);
         Class<?> match = null;
         for (Class<?> candidate : interfaces) {
-            if (candidate == null || !candidate.isInterface()) continue;
             Method children = findUniqueDeclaredMethod(candidate, method ->
                     method.getParameterTypes().length == 0
-                            && List.class.isAssignableFrom(method.getReturnType()));
+                            && List.class.isAssignableFrom(method.getReturnType())
+                            && isListOfElementBase(method.getGenericReturnType(), elementBase));
             if (children == null) continue;
             if (match != null) return null;
             match = candidate;
         }
         return match;
+    }
+
+    private static void collectInterfaces(Class<?> type, java.util.Set<Class<?>> result) {
+        if (type == null) return;
+        for (Class<?> iface : type.getInterfaces()) {
+            if (result.add(iface)) collectInterfaces(iface, result);
+        }
+        collectInterfaces(type.getSuperclass(), result);
+    }
+
+    private static boolean isListOfElementBase(
+            java.lang.reflect.Type genericReturnType, Class<?> elementBase
+    ) {
+        if (!(genericReturnType instanceof java.lang.reflect.ParameterizedType)) return false;
+        java.lang.reflect.Type[] arguments =
+                ((java.lang.reflect.ParameterizedType) genericReturnType).getActualTypeArguments();
+        if (arguments.length != 1) return false;
+        return isElementTypeArgument(arguments[0], elementBase);
+    }
+
+    private static boolean isElementTypeArgument(
+            java.lang.reflect.Type type, Class<?> elementBase
+    ) {
+        if (type instanceof Class<?>) {
+            Class<?> candidate = (Class<?>) type;
+            return candidate == elementBase || candidate.isAssignableFrom(elementBase)
+                    || elementBase.isAssignableFrom(candidate);
+        }
+        if (type instanceof java.lang.reflect.ParameterizedType) {
+            return isElementTypeArgument(
+                    ((java.lang.reflect.ParameterizedType) type).getRawType(), elementBase);
+        }
+        if (type instanceof java.lang.reflect.WildcardType) {
+            java.lang.reflect.WildcardType wildcard =
+                    (java.lang.reflect.WildcardType) type;
+            for (java.lang.reflect.Type bound : wildcard.getUpperBounds()) {
+                if (isElementTypeArgument(bound, elementBase)) return true;
+            }
+            return false;
+        }
+        if (type instanceof java.lang.reflect.TypeVariable<?>) {
+            for (java.lang.reflect.Type bound :
+                    ((java.lang.reflect.TypeVariable<?>) type).getBounds()) {
+                if (isElementTypeArgument(bound, elementBase)) return true;
+            }
+        }
+        return false;
     }
 
     private static void discoverBottomTabImplementations(
