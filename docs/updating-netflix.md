@@ -21,7 +21,7 @@ The resolver contains semantic anchors for these target families:
 - **Hawkins theming:** color, dimension, typography, and view-token resolvers.
 - **Compose theming:** text styles, font weight/family, text units, snapshot state, corner/shape, border, spacing, and padding primitives.
 - **Android Views and Epoxy:** outline providers, Netflix button and image-border components, text views, and item decorations.
-- **UI declutter:** Pinot/DEPP element and container interfaces, Billboard controllers, the Home content-menu builder, BottomTab implementations, and the PlayerFeatureFlags Moments constructor. The generic DEPP row-skip/filter entrypoint is not yet resolved on the verified 9.96.1 APK, so the broad section-filter funnel remains fail-closed.
+- **UI declutter:** Pinot/DEPP element accessors, generic child-list interface, section/logging data fields, the paired DEPP skip registry predicate, Billboard controllers, the Home content-menu builder, BottomTab implementations, and the PlayerFeatureFlags Moments constructor. The 9.96.1 APK's skip predicate is identified structurally by its element-type `Set` and paired filter-interface resolver; runtime behavior still needs device validation.
 - **Playback QoL:** player UI/top-bar state, content advisory, brightness state/events, post-play experience, and action-event models.
 
 Discovery stores symbolic keys owned by Project Scarlet. NetflixRuntimeTargets holds the current process's live objects and semantic symbol map. Consumers receive this object directly; no hook component resolves a target by looking up a version-specific profile.
