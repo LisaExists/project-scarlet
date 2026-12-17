@@ -114,7 +114,7 @@ public final class NetflixRuntimeDiscovery {
                     Map<String, Method> cachedMethods = new LinkedHashMap<>();
                     Map<String, Field> cachedFields = new LinkedHashMap<>();
                     Map<String, Constructor<?>> cachedConstructors = new LinkedHashMap<>();
-                    discoverExecutableTargets(cachedSymbols, cachedClasses, cachedVodMethod,
+                    discoverExecutableTargets(null, cachedSymbols, cachedClasses, cachedVodMethod,
                             cachedMethods, cachedFields, cachedConstructors, classLoader);
                     NetflixRuntimeTargets targets = new NetflixRuntimeTargets(
                             cachedClasses, cachedMethods, cachedFields, cachedConstructors,
@@ -130,21 +130,22 @@ public final class NetflixRuntimeDiscovery {
             Map<String, String> symbols;
             Map<String, Class<?>> resolvedClasses = new LinkedHashMap<>();
             Method[] resolvedMethods = new Method[1];
-            try (DexKitBridge bridge = DexKitBridge.create(apkPath)) {
-                symbols = discoverSymbols(bridge, classLoader, resolvedMethods, resolvedClasses);
-            }
-
-            if (!symbols.containsKey(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS)
-                    && !symbols.containsKey(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS)) {
-                return new Result(null, resolvedClasses, null, fingerprint,
-                        "No unique supported runtime targets were found in the installed DEX.", false, null);
-            }
-
             Map<String, Method> runtimeMethods = new LinkedHashMap<>();
             Map<String, Field> runtimeFields = new LinkedHashMap<>();
             Map<String, Constructor<?>> runtimeConstructors = new LinkedHashMap<>();
-            discoverExecutableTargets(symbols, resolvedClasses, resolvedMethods[0],
-                    runtimeMethods, runtimeFields, runtimeConstructors, classLoader);
+            try (DexKitBridge bridge = DexKitBridge.create(apkPath)) {
+                symbols = discoverSymbols(bridge, classLoader, resolvedMethods, resolvedClasses);
+
+                if (!symbols.containsKey(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS)
+                        && !symbols.containsKey(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS)) {
+                    return new Result(null, resolvedClasses, null, fingerprint,
+                            "No unique supported runtime targets were found in the installed DEX.",
+                            false, null);
+                }
+
+                discoverExecutableTargets(bridge, symbols, resolvedClasses, resolvedMethods[0],
+                        runtimeMethods, runtimeFields, runtimeConstructors, classLoader);
+            }
             NetflixRuntimeTargets targets = new NetflixRuntimeTargets(
                     resolvedClasses, runtimeMethods, runtimeFields, runtimeConstructors,
                     symbols, Collections.emptyMap(), 0);
@@ -601,6 +602,7 @@ public final class NetflixRuntimeDiscovery {
     }
 
     private static void discoverExecutableTargets(
+            DexKitBridge bridge,
             Map<String, String> symbols,
             Map<String, Class<?>> classes,
             Method vodIngestMethod,
@@ -679,8 +681,14 @@ public final class NetflixRuntimeDiscovery {
             putMethod(symbols, methods, "adPlaygraphSkipToIndexMethod",
                     findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, int.class, long.class, long.class)));
             Class<?> ingestOwner = classes.get(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS);
-            putMethod(symbols, methods, "adPlaygraphSkipBreakMethod",
-                    findUniqueBrokerSkipMethod(bridge, broker, ingestOwner, classLoader));
+            String cachedSkipMethod = symbols.get("adPlaygraphSkipBreakMethod");
+            Method skipBreak = bridge == null
+                    ? findUniqueDeclaredMethod(broker, method ->
+                            cachedSkipMethod != null
+                                    && cachedSkipMethod.equals(method.getName())
+                                    && isVoidSignature(method, long.class, long.class))
+                    : findUniqueBrokerSkipMethod(bridge, broker, ingestOwner, classLoader);
+            putMethod(symbols, methods, "adPlaygraphSkipBreakMethod", skipBreak);
         }
 
         // Hawkins Compose and Android View color resolvers.
