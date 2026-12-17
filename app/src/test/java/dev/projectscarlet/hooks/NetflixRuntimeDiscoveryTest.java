@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
 import java.lang.reflect.Method;
+import java.util.List;
 
 import org.junit.Test;
 
@@ -39,7 +40,41 @@ public final class NetflixRuntimeDiscoveryTest {
     }
 
     @Test
-    public void bottomTabResolverRejectsNonInterfaces() {
-        assertNull(NetflixRuntimeDiscovery.resolveBottomTabVisibilityMethod(Object.class));
+    public void listContainerResolverFindsInheritedInterfaceWithElementTypedChildren() {
+        assertEquals(SyntheticChildren.class,
+                NetflixRuntimeDiscovery.findUniqueListContainerInterface(
+                        SyntheticServerElement.class, SyntheticElement.class));
     }
+
+    @Test
+    public void listContainerResolverRejectsAmbiguousElementLists() {
+        assertNull(NetflixRuntimeDiscovery.findUniqueListContainerInterface(
+                AmbiguousSyntheticServerElement.class, SyntheticElement.class));
+    }
+
+    private abstract static class SyntheticElement { }
+
+    private interface SyntheticChildren {
+        List<SyntheticElement> children();
+    }
+
+    private interface SyntheticContainer extends SyntheticChildren { }
+
+    private interface SyntheticEvents {
+        List<String> events();
+    }
+
+    private static final class SyntheticServerElement
+            implements SyntheticContainer, SyntheticEvents { }
+
+    private interface FirstSyntheticChildren {
+        List<SyntheticElement> firstChildren();
+    }
+
+    private interface SecondSyntheticChildren {
+        List<SyntheticElement> secondChildren();
+    }
+
+    private static final class AmbiguousSyntheticServerElement
+            implements FirstSyntheticChildren, SecondSyntheticChildren { }
 }
