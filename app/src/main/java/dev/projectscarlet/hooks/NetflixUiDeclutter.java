@@ -985,55 +985,29 @@ public final class NetflixUiDeclutter {
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
-            Class<?> bottomTabInterface = null;
-            try {
-                bottomTabInterface = Class.forName(BOTTOM_TAB_INTERFACE, false, classLoader);
-            } catch (ClassNotFoundException ignored) {
-                // R8 full-mode (Netflix 9.94.0+) may obfuscate BottomTab; verify via shared interface below.
+            Class<?> bottomTabInterface = profile.getClassTarget(
+                    NetflixRuntimeSymbols.SYM_BOTTOM_TAB_INTERFACE_CLASS);
+            Method interfaceVisibilityMethod = profile.getMethodTarget(
+                    NetflixRuntimeSymbols.SYM_BOTTOM_TAB_VISIBLE_METHOD);
+            if (bottomTabInterface == null || interfaceVisibilityMethod == null
+                    || interfaceVisibilityMethod.getReturnType() != boolean.class
+                    || interfaceVisibilityMethod.getParameterTypes().length != 0) {
+                throw new NoSuchMethodException("Runtime BottomTab visibility contract unavailable");
             }
-            String visibleMethodName = requireSymbol(
-                    profile, NetflixRuntimeSymbols.SYM_BOTTOM_TAB_VISIBLE_METHOD);
 
-            // Some Netflix releases (e.g. 9.94.0+) removed the dedicated Games bottom tab.
-            // Resolve each mapped tab class independently and hook whichever tabs exist in this build.
-            List<Class<?>> resolvedClasses = new ArrayList<>(3);
-            List<TabKind> resolvedKinds = new ArrayList<>(3);
-            String[][] tabSpecs = {
-                    {NetflixRuntimeSymbols.SYM_BOTTOM_TAB_GAMES_CLASS, TabKind.GAMES.name()},
-                    {NetflixRuntimeSymbols.SYM_BOTTOM_TAB_CLIPS_CLASS, TabKind.CLIPS.name()},
-                    {NetflixRuntimeSymbols.SYM_BOTTOM_TAB_UP_NEXT_CLASS, TabKind.NEW_AND_HOT.name()}
-            };
-            for (String[] spec : tabSpecs) {
-                String className = profile.getSymbol(spec[0]);
-                if (className == null || className.isEmpty()) {
+            int discoveredTabs = 0;
+            for (Map.Entry<String, Class<?>> entry : profile.getClasses().entrySet()) {
+                if (!entry.getKey().startsWith(
+                        NetflixRuntimeSymbols.SYM_BOTTOM_TAB_IMPLEMENTATION_CLASS_PREFIX)
+                        || !entry.getKey().endsWith("Class")) {
                     continue;
                 }
-                resolvedClasses.add(Class.forName(className, false, classLoader));
-                resolvedKinds.add(TabKind.valueOf(spec[1]));
+                hookBottomTab(funnelPending, bottomTabInterface,
+                        entry.getValue(), interfaceVisibilityMethod);
+                discoveredTabs++;
             }
-            if (resolvedClasses.isEmpty()) {
-                throw new NoSuchFieldException("No bottom tab classes present in profile");
-            }
-
-            if (bottomTabInterface == null && resolvedClasses.size() >= 2) {
-                Set<Class<?>> shared = new HashSet<>(Arrays.asList(resolvedClasses.get(0).getInterfaces()));
-                for (int i = 1; i < resolvedClasses.size(); i++) {
-                    shared.retainAll(Arrays.asList(resolvedClasses.get(i).getInterfaces()));
-                }
-                if (shared.isEmpty()) {
-                    throw new ClassCastException(
-                            "Mapped bottom tab classes share no common BottomTab interface");
-                }
-            }
-
-            for (int i = 0; i < resolvedClasses.size(); i++) {
-                hookBottomTab(
-                        funnelPending,
-                        bottomTabInterface,
-                        resolvedClasses.get(i),
-                        visibleMethodName,
-                        resolvedKinds.get(i)
-                );
+            if (discoveredTabs == 0) {
+                throw new NoSuchFieldException("No BottomTab implementations were discovered");
             }
 
             target.addAll(funnelPending);
@@ -1050,30 +1024,69 @@ public final class NetflixUiDeclutter {
             List<XposedInterface.HookHandle> funnelPending,
             Class<?> bottomTabInterface,
             Class<?> tabClass,
-            String visibleMethodName,
-            TabKind tabKind
+            Method interfaceVisibilityMethod
     ) throws Exception {
-        if (bottomTabInterface != null && !bottomTabInterface.isAssignableFrom(tabClass)) {
+        if (bottomTabInterface == null || !bottomTabInterface.isAssignableFrom(tabClass)) {
             throw new ClassCastException(tabClass.getName() + " does not implement BottomTab");
         }
-        Method visibleMethod = tabClass.getDeclaredMethod(visibleMethodName);
-        if (visibleMethod.getReturnType() != boolean.class) {
-            throw new NoSuchMethodException(tabClass.getName() + "." + visibleMethodName
-                    + " does not return boolean");
+        Method visibleMethod = findDeclaredOrSuperMethod(
+                tabClass, interfaceVisibilityMethod.getName(),
+                interfaceVisibilityMethod.getParameterTypes());
+        if (visibleMethod == null || visibleMethod.getReturnType() != boolean.class
+                || visibleMethod.getParameterTypes().length != 0) {
+            throw new NoSuchMethodException("Missing concrete BottomTab visibility method on "
+                    + tabClass.getName());
         }
         funnelPending.add(module.hook(visibleMethod).intercept(chain -> {
             touchSnapshotState();
-            if (enabled && shouldHideBottomTab(tabKind, config)) {
-                Object tabInstance = chain.getThisObject();
-                if (tabInstance != null && isProtectedBottomTabCached(tabInstance)) {
-                    logBounded("bottom_tab_protected_skip=" + tabInstance.getClass().getName());
-                    return chain.proceed();
-                }
+            if (!enabled) return chain.proceed();
+            Object tabInstance = chain.getThisObject();
+            if (tabInstance != null && isProtectedBottomTabCached(tabInstance)) {
+                return chain.proceed();
+            }
+            TabKind tabKind = classifyBottomTab(tabInstance, bottomTabInterface);
+            if (shouldHideBottomTab(tabKind, config)) {
                 logBounded("bottom_tab_hidden=" + tabKind.name());
                 return Boolean.FALSE;
             }
             return chain.proceed();
         }));
+    }
+
+    private TabKind classifyBottomTab(Object tabInstance, Class<?> bottomTabInterface) {
+        if (tabInstance == null || bottomTabInterface == null) return null;
+        TabKind match = null;
+        for (Method method : bottomTabInterface.getMethods()) {
+            if (method.getParameterTypes().length != 0
+                    || !method.getReturnType().isEnum()) {
+                continue;
+            }
+            try {
+                Object value = method.invoke(tabInstance);
+                TabKind candidate = tabKindFromSignal(value);
+                if (candidate == null) continue;
+                if (match != null && match != candidate) return null;
+                match = candidate;
+            } catch (Throwable ignored) {
+                // Optional enum-valued identity accessors are evaluated independently.
+            }
+        }
+        return match;
+    }
+
+    private static TabKind tabKindFromSignal(Object value) {
+        if (value == null) return null;
+        String signal = value instanceof Enum
+                ? ((Enum<?>) value).name()
+                : String.valueOf(value);
+        String normalized = signal.toLowerCase(java.util.Locale.US)
+                .replace("_", "").replace("-", "").replace(" ", "");
+        if (normalized.contains("game")) return TabKind.GAMES;
+        if (normalized.contains("clip")) return TabKind.CLIPS;
+        if (normalized.contains("newandhot") || normalized.contains("upnext")) {
+            return TabKind.NEW_AND_HOT;
+        }
+        return null;
     }
 
     private boolean isProtectedBottomTabCached(Object tabInstance) {
@@ -1104,34 +1117,22 @@ public final class NetflixUiDeclutter {
             }
             getIdMethod.setAccessible(true);
 
-            Class<?> builderClass = Class.forName(
-                    requireSymbol(profile, NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS),
-                    false,
-                    classLoader
-            );
-            String builderMethodName = requireSymbol(
-                    profile, NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD);
-
-            Method builderMethod = null;
-            for (Method method : builderClass.getDeclaredMethods()) {
-                if (method.isSynthetic() || method.isBridge()) {
-                    continue;
-                }
-                if (!Modifier.isStatic(method.getModifiers())) {
-                    continue;
-                }
-                if (builderMethodName.equals(method.getName())
-                        && method.getParameterTypes().length == 2
-                        && method.getReturnType() != void.class) {
-                    if (builderMethod != null) {
-                        throw new NoSuchMethodException("Ambiguous content bar builder method");
-                    }
-                    builderMethod = method;
-                }
+            Class<?> builderClass = profile.getClassTarget(
+                    NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS);
+            Method builderMethod = profile.getMethodTarget(
+                    NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD);
+            Class<?> serverElementClass = profile.getClassTarget(
+                    NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS);
+            if (builderClass == null || serverElementClass == null || builderMethod == null) {
+                throw new NoSuchMethodException("Home category builder targets are unavailable");
             }
-            if (builderMethod == null) {
-                throw new NoSuchMethodException("Missing 2-arg static method "
-                        + builderClass.getName() + "." + builderMethodName);
+            Class<?>[] builderParams = builderMethod.getParameterTypes();
+            if (builderMethod.getDeclaringClass() != builderClass
+                    || Modifier.isStatic(builderMethod.getModifiers())
+                    || builderParams.length != 2
+                    || builderParams[0] != serverElementClass
+                    || builderMethod.getReturnType() == void.class) {
+                throw new NoSuchMethodException("Discovered Home category builder signature changed");
             }
 
             genreItemClass = genreIface;
@@ -1263,56 +1264,24 @@ public final class NetflixUiDeclutter {
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
-            Class<?> momentsClass = Class.forName(
-                    requireSymbol(profile, NetflixRuntimeSymbols.SYM_MOMENTS_FEATURES_CLASS),
-                    false,
-                    classLoader
-            );
-            Method momentsEnabledMethod = momentsClass.getDeclaredMethod(
-                    requireSymbol(profile, NetflixRuntimeSymbols.SYM_MOMENTS_FEATURES_ENABLED_METHOD));
-            if (momentsEnabledMethod.getReturnType() != boolean.class) {
-                throw new NoSuchMethodException("MomentsFeatures enabled method does not return boolean");
+            Class<?> flagsClass = profile.getClassTarget(
+                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS);
+            Field momentsField = profile.getFieldTarget(
+                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD);
+            Field adsMomentsField = profile.getFieldTarget(
+                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD);
+            Method flagsBuildMethod = profile.getMethodTarget(
+                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD);
+            if (flagsClass == null || momentsField == null || adsMomentsField == null
+                    || flagsBuildMethod == null
+                    || momentsField.getDeclaringClass() != flagsClass
+                    || adsMomentsField.getDeclaringClass() != flagsClass
+                    || momentsField.getType() != boolean.class
+                    || adsMomentsField.getType() != boolean.class
+                    || flagsBuildMethod.getReturnType() != flagsClass
+                    || flagsBuildMethod.getParameterTypes().length != 0) {
+                throw new NoSuchFieldException("Validated PlayerFeatureFlags Moments targets unavailable");
             }
-
-            Class<?> flagsClass = Class.forName(
-                    requireSymbol(profile, NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS),
-                    false,
-                    classLoader
-            );
-            Field momentsField = flagsClass.getDeclaredField(
-                    requireSymbol(profile, NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD));
-            if (momentsField.getType() != boolean.class) {
-                throw new NoSuchFieldException("PlayerFeatureFlags momentsEnabled field is not boolean");
-            }
-            momentsField.setAccessible(true);
-
-            Field adsMomentsField = flagsClass.getDeclaredField(
-                    requireSymbol(profile, NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD));
-            if (adsMomentsField.getType() != boolean.class) {
-                throw new NoSuchFieldException(
-                        "PlayerFeatureFlags isMomentsForAdsPlanEnabled field is not boolean");
-            }
-            adsMomentsField.setAccessible(true);
-
-            Class<?> flagsBuilderClass = Class.forName(
-                    requireSymbol(profile, NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS),
-                    false,
-                    classLoader
-            );
-            Method flagsBuildMethod = flagsBuilderClass.getDeclaredMethod(
-                    requireSymbol(profile, NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD));
-            if (flagsBuildMethod.getReturnType() != flagsClass) {
-                throw new NoSuchMethodException("PlayerFeatureFlags builder does not return "
-                        + flagsClass.getName());
-            }
-
-            funnelPending.add(module.hook(momentsEnabledMethod).intercept(chain -> {
-                if (enabled && config.hideClips) {
-                    logBounded("moments_feature_hidden");
-                    return Boolean.FALSE;
-                }
-                return chain.proceed();
-            }));
 
             funnelPending.add(module.hook(flagsBuildMethod).intercept(chain -> {
                 Object flags = chain.proceed();
