@@ -10,6 +10,7 @@ import org.luckypray.dexkit.query.matchers.MethodMatcher;
 import org.luckypray.dexkit.query.matchers.MethodsMatcher;
 import org.luckypray.dexkit.result.FieldData;
 import org.luckypray.dexkit.result.MethodData;
+import org.luckypray.dexkit.result.UsingFieldData;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -457,15 +458,15 @@ public final class NetflixRuntimeDiscovery {
                     symbols, resolvedClasses);
         }
 
-        Class<?> flagsClass = resolvedClasses.get(
+        Class<?> discoveredFlagsClass = resolvedClasses.get(
                 NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS);
-        if (flagsClass != null) {
+        if (discoveredFlagsClass != null) {
             putUniqueClassByMatcher(bridge, classLoader,
                     NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS, symbols,
                     resolvedClasses,
                     ClassMatcher.create().methods(MethodsMatcher.create().add(
                             MethodMatcher.create().modifiers(Modifier.PUBLIC)
-                                    .returnType(flagsClass.getName()).paramTypes())));
+                                    .returnType(discoveredFlagsClass.getName()).paramTypes())));
         }
 
         Class<?> borderNodeClass = resolvedClasses.get(
@@ -1241,11 +1242,11 @@ public final class NetflixRuntimeDiscovery {
             if (matches == null || matches.size() != 1) return;
             MethodData toStringData = matches.get(0);
             if (!flagsClass.getName().equals(toStringData.getClassName())) return;
-            List<FieldData> usingFields = toStringData.getUsingFields();
+            List<UsingFieldData> usingFields = toStringData.getUsingFields();
             if (usingFields == null || usingFields.size() < 4) return;
 
-            FieldData moments = usingFields.get(2);
-            FieldData adsMoments = usingFields.get(3);
+            FieldData moments = usingFields.get(2).getField();
+            FieldData adsMoments = usingFields.get(3).getField();
             if (!flagsClass.getName().equals(moments.getClassName())
                     || !flagsClass.getName().equals(adsMoments.getClassName())
                     || !"boolean".equals(moments.getTypeName())
