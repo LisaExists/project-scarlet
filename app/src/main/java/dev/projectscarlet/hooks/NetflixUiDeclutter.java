@@ -1029,7 +1029,7 @@ public final class NetflixUiDeclutter {
         if (bottomTabInterface == null || !bottomTabInterface.isAssignableFrom(tabClass)) {
             throw new ClassCastException(tabClass.getName() + " does not implement BottomTab");
         }
-        Method visibleMethod = findDeclaredOrSuperMethod(
+        Method visibleMethod = resolveDeclaredOrSuperMethod(
                 tabClass, interfaceVisibilityMethod.getName(),
                 interfaceVisibilityMethod.getParameterTypes());
         if (visibleMethod == null || visibleMethod.getReturnType() != boolean.class
@@ -1090,14 +1090,9 @@ public final class NetflixUiDeclutter {
     }
 
     private boolean isProtectedBottomTabCached(Object tabInstance) {
-        Class<?> clazz = tabInstance.getClass();
-        Boolean cached = protectedTabClassCache.get(clazz);
-        if (cached != null) {
-            return cached;
-        }
-        boolean isProtected = isProtectedBottomTabObject(tabInstance);
-        protectedTabClassCache.put(clazz, isProtected);
-        return isProtected;
+        // The same implementation class may represent different enum-backed tabs. Do not
+        // cache this by class: always inspect the instance to avoid hiding Home/Search.
+        return isProtectedBottomTabObject(tabInstance);
     }
 
     // -------------------------------------------------------------------------
@@ -1465,6 +1460,25 @@ public final class NetflixUiDeclutter {
     // -------------------------------------------------------------------------
     // Helpers & diagnostics
     // -------------------------------------------------------------------------
+
+    private static Method resolveDeclaredOrSuperMethod(
+            Class<?> clazz, String name, Class<?>... parameterTypes
+    ) {
+        for (Class<?> current = clazz;
+             current != null && current != Object.class;
+             current = current.getSuperclass()) {
+            try {
+                Method method = current.getDeclaredMethod(name, parameterTypes);
+                method.setAccessible(true);
+                return method;
+            } catch (NoSuchMethodException ignored) {
+                // Search the next superclass.
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
 
     private static String requireSymbol(NetflixRuntimeTargets profile, String key) {
         String value = profile.getSymbol(key);
