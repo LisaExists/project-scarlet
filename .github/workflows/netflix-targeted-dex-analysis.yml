@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/netflix-targeted-dex-analysis.yml"
       - "scripts/extract_ad_evidence.py"
+      - "scripts/extract_depp_evidence.py"
       - "tools/fetch_netflix_apk.py"
       - "scripts/extract_player_flow.py"
       - "scripts/extract_player_sources.py"
@@ -146,6 +147,20 @@ jobs:
             echo "APK-wide JADX returned a non-zero status; preserving partial sources."
           fi
           test -d apk-wide-jadx/sources
+
+      - name: Extract DEPP and Pinot element resolver evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/extract_depp_evidence.py \
+            --sources apk-wide-jadx/sources \
+            --out analysis-report/depp
+          {
+            echo ""
+            echo "## DEPP / Pinot resolver evidence"
+            echo "- Indexed classes and methods that expose or consume the current Pinot element model."
+            echo "- See the uploaded depp-evidence.md for bounded implementations and structural candidates."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build structural evidence report
         shell: bash
