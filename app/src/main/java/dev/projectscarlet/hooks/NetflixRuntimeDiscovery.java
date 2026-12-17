@@ -506,6 +506,78 @@ public final class NetflixRuntimeDiscovery {
         return symbols;
     }
 
+    private static Method resolveGenreItemIdentifierMethod(
+            DexKitBridge bridge,
+            Map<String, String> symbols,
+            Map<String, Class<?>> classes,
+            ClassLoader classLoader
+    ) {
+        final String genreItemName =
+                "com.netflix.mediaclient.servicemgr.interface_.genre.GenreItem";
+        try {
+            Class<?> genreItem = Class.forName(genreItemName, false, classLoader);
+            String cachedName = symbols.get(
+                    NetflixRuntimeSymbols.SYM_GENRE_ITEM_IDENTIFIER_METHOD);
+            if (bridge == null) {
+                if (cachedName == null || cachedName.isEmpty()) return null;
+                Method rebound = null;
+                for (Method method : genreItem.getMethods()) {
+                    if (!cachedName.equals(method.getName())
+                            || method.getParameterTypes().length != 0
+                            || method.getReturnType() != String.class) {
+                        continue;
+                    }
+                    if (rebound != null) return null;
+                    rebound = method;
+                }
+                return rebound;
+            }
+
+            Class<?> builderClass = classes.get(
+                    NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS);
+            String builderMethod = symbols.get(
+                    NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD);
+            if (builderClass == null || builderMethod == null) return null;
+
+            List<Class<?>> interfaceGraph = new java.util.ArrayList<>();
+            interfaceGraph.add(genreItem);
+            for (int i = 0; i < interfaceGraph.size(); i++) {
+                for (Class<?> parent : interfaceGraph.get(i).getInterfaces()) {
+                    if (!interfaceGraph.contains(parent)) interfaceGraph.add(parent);
+                }
+            }
+
+            Method resolved = null;
+            for (Class<?> declaringInterface : interfaceGraph) {
+                if (!declaringInterface.isInterface()) continue;
+                var matches = bridge.findMethod(FindMethod.create().matcher(
+                        MethodMatcher.create()
+                                .declaredClass(declaringInterface.getName())
+                                .returnType(String.class.getName())
+                                .paramTypes()
+                                .callerMethods(MethodsMatcher.create().add(
+                                        MethodMatcher.create()
+                                                .declaredClass(builderClass.getName())
+                                                .name(builderMethod))));
+                if (matches == null) continue;
+                for (MethodData data : matches) {
+                    Method candidate = data.getMethodInstance(classLoader);
+                    if (candidate.getParameterTypes().length != 0
+                            || candidate.getReturnType() != String.class
+                            || !declaringInterface.isAssignableFrom(candidate.getDeclaringClass())
+                            && !candidate.getDeclaringClass().isAssignableFrom(declaringInterface)) {
+                        continue;
+                    }
+                    if (resolved != null && !resolved.equals(candidate)) return null;
+                    resolved = candidate;
+                }
+            }
+            return resolved;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private static Method findUniqueBrokerSkipMethod(
             DexKitBridge bridge, Class<?> broker, Class<?> ingestOwner, ClassLoader classLoader
     ) {
@@ -904,6 +976,14 @@ public final class NetflixRuntimeDiscovery {
             putMethod(symbols, methods,
                     NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD, builder);
         }
+
+        // GenreItem has multiple String accessors in this release. Resolve the genre-ID
+        // accessor as the unique String-returning method invoked by the discovered Home chip
+        // builder, rather than assuming a source-level method name or picking by return type.
+        Method genreIdentifier = resolveGenreItemIdentifierMethod(
+                bridge, symbols, classes, classLoader);
+        putMethod(symbols, methods,
+                NetflixRuntimeSymbols.SYM_GENRE_ITEM_IDENTIFIER_METHOD, genreIdentifier);
 
         // Compose shape/border/spacing constructors and methods.
         Class<?> shapeFactory = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_SHAPE_FACTORY_CLASS);
