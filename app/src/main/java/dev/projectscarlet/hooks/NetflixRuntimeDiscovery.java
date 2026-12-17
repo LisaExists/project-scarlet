@@ -51,6 +51,7 @@ public final class NetflixRuntimeDiscovery {
     private static final String PINOT_COMPOSITE_ELEMENT_ANCHOR =
             "PinotCompositeSectionData(type=";
     private static final String CONTENT_MENU_BUILDER_ANCHOR = "contentMenu";
+    private static final int RUNTIME_CACHE_SCHEMA = 2;
     private static final String BOTTOM_TAB_INTERFACE =
             "com.netflix.android.widgetry.widget.tabs.BottomTab";
 
@@ -101,7 +102,8 @@ public final class NetflixRuntimeDiscovery {
         }
 
         if (fingerprint.equalsIgnoreCase(cachedFingerprint)
-                && cachedSymbolsJson != null && !cachedSymbolsJson.isEmpty()) {
+                && cachedSymbolsJson != null && !cachedSymbolsJson.isEmpty()
+                && isCurrentCacheSchema(cachedSymbolsJson)) {
             Map<String, String> cachedSymbols = parseCache(cachedSymbolsJson);
             Map<String, Class<?>> cachedClasses =
                     cachedSymbols == null ? null : resolveCachedClasses(cachedSymbols, classLoader);
@@ -1256,14 +1258,16 @@ public final class NetflixRuntimeDiscovery {
 
         // The data accessor is the unique zero-argument base method whose declared return
         // contract accepts the semantically discovered PinotSectionData implementation.
+        final Class<?> resolvedSectionData = sectionData;
+        final Class<?> resolvedLoggingData = loggingData;
         Method dataMethod = bridge == null
                 ? findNamedDeclaredMethod(elementBase,
                         symbols.get(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_DATA_METHOD))
                 : findUniqueDeclaredMethod(elementBase, method ->
                         !Modifier.isStatic(method.getModifiers())
                                 && method.getParameterTypes().length == 0
-                                && sectionData != null
-                                && method.getReturnType().isAssignableFrom(sectionData));
+                                && resolvedSectionData != null
+                                && method.getReturnType().isAssignableFrom(resolvedSectionData));
         putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_DATA_METHOD,
                 dataMethod);
 
@@ -1281,9 +1285,9 @@ public final class NetflixRuntimeDiscovery {
             Field loggingField = bridge == null
                     ? findNamedField(sectionData,
                             symbols.get(NetflixRuntimeSymbols.SYM_PINOT_SECTION_LOGGING_FIELD))
-                    : findUniqueField(sectionData, field ->
+                    : findUniqueField(resolvedSectionData, field ->
                             !Modifier.isStatic(field.getModifiers())
-                                    && field.getType() == loggingData);
+                                    && field.getType() == resolvedLoggingData);
             putField(symbols, fields, NetflixRuntimeSymbols.SYM_PINOT_SECTION_LOGGING_FIELD,
                     loggingField);
 
@@ -1841,10 +1845,19 @@ public final class NetflixRuntimeDiscovery {
 
     private static String toCacheJson(Map<String, String> symbols) throws Exception {
         JSONObject object = new JSONObject();
+        object.put("_schema", RUNTIME_CACHE_SCHEMA);
         for (Map.Entry<String, String> entry : symbols.entrySet()) {
             object.put(entry.getKey(), entry.getValue());
         }
         return object.toString();
+    }
+
+    private static boolean isCurrentCacheSchema(String json) {
+        try {
+            return new JSONObject(json).optInt("_schema", 0) == RUNTIME_CACHE_SCHEMA;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static Map<String, String> parseCache(String json) {
