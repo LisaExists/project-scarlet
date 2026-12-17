@@ -1772,7 +1772,7 @@ public final class NetflixQolEngine {
                 }));
             }
             if (hookedAdvisory == 0) {
-                debugLog(Log.WARN, "ContentAdvisoryState matched 0 constructors on " + advisoryStateName);
+                debugLog(Log.WARN, "ContentAdvisoryState matched 0 constructors on " + advisoryStateClass.getName());
             }
         }
     }
