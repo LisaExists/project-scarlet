@@ -1209,6 +1209,15 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
             self.assertNotIn("NetflixMappingProfile", hook)
             self.assertNotIn("NetflixBuildRegistry", hook)
 
+        # Feature engines consume the already-bound Class/Method/Field objects; only
+        # stable public framework interfaces may still be loaded by their declared name.
+        self.assertIn("profile.getClassTarget(", self.ui_declutter)
+        self.assertIn("profile.getMethodTarget(", self.ui_declutter)
+        self.assertIn("profile.getFieldTarget(", self.ui_declutter)
+        self.assertNotIn("requireSymbol(profile", self.ui_declutter)
+        self.assertIn("profile.getClassTarget(", qol_src)
+        self.assertNotIn("profile.getSymbol(NetflixRuntimeSymbols.SYM_PLAYER_", qol_src)
+
     def test_runtime_discovery_cache_and_pr_build_artifact(self) -> None:
         self.assertIn('PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache"', self.scarlet_config)
         self.assertIn('PREF_RUNTIME_DISCOVERY_FINGERPRINT = "runtimeDiscoveryFingerprint"', self.scarlet_config)
