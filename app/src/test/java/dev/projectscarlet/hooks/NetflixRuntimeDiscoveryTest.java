@@ -64,7 +64,7 @@ public final class NetflixRuntimeDiscoveryTest {
         List<String> events();
     }
 
-    private static final class SyntheticServerElement
+    private abstract static class SyntheticServerElement
             implements SyntheticContainer, SyntheticEvents { }
 
     private interface FirstSyntheticChildren {
@@ -75,6 +75,6 @@ public final class NetflixRuntimeDiscoveryTest {
         List<SyntheticElement> secondChildren();
     }
 
-    private static final class AmbiguousSyntheticServerElement
+    private abstract static class AmbiguousSyntheticServerElement
             implements FirstSyntheticChildren, SecondSyntheticChildren { }
 }
