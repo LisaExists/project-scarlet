@@ -940,15 +940,11 @@ public final class NetflixRuntimeDiscovery {
             putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_BOTTOM_TAB_VISIBLE_METHOD, visible);
         }
 
-        // Player FeatureFlags builder returns the DEX-discovered feature flag class.
+        // This Netflix build constructs PlayerFeatureFlags directly. Intercept its constructor
+        // rather than assuming a no-argument builder exists; the first 12 and final 7
+        // parameters are booleans, with two identical reference parameters between them.
         Class<?> flags = classes.get(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS);
-        Class<?> flagsBuilder = classes.get(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS);
-        if (flagsBuilder != null && flags != null) {
-            Method buildFlags = findUniqueDeclaredMethod(flagsBuilder, m -> {
-                return m.getReturnType() == flags && m.getParameterTypes().length == 0;
-            });
-            putMethod(symbols, methods,
-                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD, buildFlags);
+        if (flags != null) {
             putField(symbols, fields, NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD,
                     findNamedField(flags, symbols.get(
                             NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD), boolean.class));
@@ -956,6 +952,10 @@ public final class NetflixRuntimeDiscovery {
                     NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD,
                     findNamedField(flags, symbols.get(
                             NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD), boolean.class));
+            Constructor<?> flagsConstructor = findUniqueDeclaredConstructor(
+                    flags, NetflixRuntimeDiscovery::isPlayerFeatureFlagsConstructor);
+            putConstructor(symbols, constructors,
+                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CONSTRUCTOR, flagsConstructor);
         }
 
         // Rebind the Home category builder by structure. Its first parameter is the live
@@ -1180,6 +1180,45 @@ public final class NetflixRuntimeDiscovery {
         if (constructor == null) return;
         symbols.put(key, constructor.getDeclaringClass().getName());
         targets.put(key, constructor);
+    }
+
+    private static Constructor<?> findUniqueDeclaredConstructor(
+            Class<?> owner, Predicate<Constructor<?>> predicate
+    ) {
+        if (owner == null || predicate == null) return null;
+        Constructor<?> match = null;
+        for (Constructor<?> constructor : owner.getDeclaredConstructors()) {
+            try {
+                if (!predicate.test(constructor)) continue;
+            } catch (Throwable ignored) {
+                continue;
+            }
+            if (match != null) return null;
+            match = constructor;
+        }
+        if (match != null) {
+            try {
+                match.setAccessible(true);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return match;
+    }
+
+    private static boolean isPlayerFeatureFlagsConstructor(Constructor<?> constructor) {
+        if (constructor == null) return false;
+        Class<?>[] parameters = constructor.getParameterTypes();
+        if (parameters.length != 21) return false;
+        for (int i = 0; i < 12; i++) {
+            if (parameters[i] != boolean.class) return false;
+        }
+        if (parameters[12].isPrimitive()
+                || parameters[13] != parameters[12]) return false;
+        for (int i = 14; i < 21; i++) {
+            if (parameters[i] != boolean.class) return false;
+        }
+        return true;
     }
 
     private static Method findUniqueDeclaredMethod(Class<?> owner, Predicate<Method> predicate) {
