@@ -1500,10 +1500,10 @@ public final class NetflixQolEngine {
                 }));
             }
             if (hookedCtors == 0) {
-                debugLog(Log.WARN, "PlayerUiState matched 0 primary constructors on " + uiStateName);
+                debugLog(Log.WARN, "PlayerUiState matched 0 primary constructors on " + uiStateClass.getName());
             }
         } catch (Throwable error) {
-            debugLog(Log.WARN, "PlayerUiState automation hook skipped for " + uiStateName + ": "
+            debugLog(Log.WARN, "PlayerUiState automation hook skipped for " + uiStateClass.getName() + ": "
                     + error.getClass().getSimpleName());
         }
     }
@@ -1810,7 +1810,7 @@ public final class NetflixQolEngine {
             }
             if (hookedChanged == 0) {
                 debugLog(Log.WARN, "PlayerBrightnessChangedEvent matched 0 (float) constructors on "
-                        + changedEventName);
+                        + changedEventClass.getName());
             }
         }
 
@@ -1856,7 +1856,7 @@ public final class NetflixQolEngine {
                 }));
             }
             if (hookedStarted == 0) {
-                debugLog(Log.WARN, "PlayerStarted matched 0 float constructors on " + playerStartedName);
+                debugLog(Log.WARN, "PlayerStarted matched 0 float constructors on " + playerStartedClass.getName());
             }
         }
 
@@ -1893,7 +1893,7 @@ public final class NetflixQolEngine {
             }
             if (hookedSlider == 0) {
                 debugLog(Log.WARN, "PlayerBrightnessSliderState matched 0 constructors on "
-                        + sliderStateName);
+                        + sliderStateClass.getName());
             }
         }
     }
