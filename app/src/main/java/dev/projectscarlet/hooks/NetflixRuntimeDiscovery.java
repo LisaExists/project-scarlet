@@ -941,9 +941,12 @@ public final class NetflixRuntimeDiscovery {
         Class<?> bottomTab = classes.get(
                 NetflixRuntimeSymbols.SYM_BOTTOM_TAB_INTERFACE_CLASS);
         if (bottomTab != null) {
-            Method visible = findUniqueDeclaredMethod(bottomTab, m -> {
-                return m.getReturnType() == boolean.class && m.getParameterTypes().length == 0;
-            });
+            // BottomTab also exposes a default zero-argument boolean helper. The actual
+            // visibility contract is the unique abstract zero-argument boolean method.
+            Method visible = findUniqueDeclaredMethod(bottomTab, m ->
+                    Modifier.isAbstract(m.getModifiers())
+                            && m.getReturnType() == boolean.class
+                            && m.getParameterTypes().length == 0);
             putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_BOTTOM_TAB_VISIBLE_METHOD, visible);
         }
 
