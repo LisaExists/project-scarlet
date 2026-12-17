@@ -1,10 +1,14 @@
 package dev.projectscarlet.hooks;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertNull;
 
 import java.lang.reflect.Method;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.Test;
 
@@ -52,7 +56,56 @@ public final class NetflixRuntimeDiscoveryTest {
                 AmbiguousSyntheticServerElement.class, SyntheticElement.class));
     }
 
+    @Test
+    public void deppRegistryPredicateRequiresElementSetAndFilterResolver() throws Exception {
+        Method registryPredicate = SyntheticRegistry.class.getDeclaredMethod(
+                "skip", SyntheticElement.class);
+        Method unrelatedPredicate = UnrelatedClassifier.class.getDeclaredMethod(
+                "skip", SyntheticElement.class);
+        Method nonInterfaceResolverPredicate = NoFilterRegistry.class.getDeclaredMethod(
+                "skip", SyntheticElement.class);
+
+        assertTrue(NetflixRuntimeDiscovery.hasDeppRegistryPredicateContract(
+                registryPredicate, SyntheticElement.class));
+        assertFalse(NetflixRuntimeDiscovery.hasDeppRegistryPredicateContract(
+                unrelatedPredicate, SyntheticElement.class));
+        assertFalse(NetflixRuntimeDiscovery.hasDeppRegistryPredicateContract(
+                nonInterfaceResolverPredicate, SyntheticElement.class));
+    }
+
     private abstract static class SyntheticElement { }
+
+    private interface SyntheticFilter { }
+
+    private static final class SyntheticRegistry {
+        private final Set<String> elementTypes = new HashSet<>();
+
+        boolean skip(SyntheticElement element) {
+            return elementTypes.contains(element.toString());
+        }
+
+        SyntheticFilter resolve(SyntheticElement element) {
+            return null;
+        }
+    }
+
+    private static final class UnrelatedClassifier {
+        boolean skip(SyntheticElement element) {
+            return false;
+        }
+    }
+
+    private static final class NoFilterRegistry {
+        private final Set<String> elementTypes = new HashSet<>();
+
+        boolean skip(SyntheticElement element) {
+            return elementTypes.contains(element.toString());
+        }
+
+        Object resolve(SyntheticElement element) {
+            return null;
+        }
+    }
 
     private interface SyntheticChildren {
         List<SyntheticElement> children();
