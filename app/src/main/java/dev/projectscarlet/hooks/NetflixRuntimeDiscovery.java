@@ -558,7 +558,7 @@ public final class NetflixRuntimeDiscovery {
                                 .callerMethods(MethodsMatcher.create().add(
                                         MethodMatcher.create()
                                                 .declaredClass(builderClass.getName())
-                                                .name(builderMethod))));
+                                                .name(builderMethod)))));
                 if (matches == null) continue;
                 for (MethodData data : matches) {
                     Method candidate = data.getMethodInstance(classLoader);
