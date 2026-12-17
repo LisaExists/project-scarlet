@@ -35,6 +35,10 @@ on:
         default: ""
         type: string
 
+concurrency:
+  group: android-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 env:
   # Edit APP_VERSION_NAME here to set the default app version for automated builds.
   # Leave APP_VERSION_CODE blank to auto-derive it as major*10000 + minor*100 + patch (e.g. 1.0.0 -> 10000).
