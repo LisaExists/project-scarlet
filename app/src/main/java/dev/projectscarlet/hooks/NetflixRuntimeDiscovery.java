@@ -2,11 +2,14 @@ package dev.projectscarlet.hooks;
 
 import org.luckypray.dexkit.DexKitBridge;
 import org.luckypray.dexkit.query.FindClass;
+import org.luckypray.dexkit.query.FindMethod;
 import org.luckypray.dexkit.query.matchers.ClassMatcher;
 import org.luckypray.dexkit.query.matchers.FieldMatcher;
 import org.luckypray.dexkit.query.matchers.FieldsMatcher;
 import org.luckypray.dexkit.query.matchers.MethodMatcher;
 import org.luckypray.dexkit.query.matchers.MethodsMatcher;
+import org.luckypray.dexkit.result.FieldData;
+import org.luckypray.dexkit.result.MethodData;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -42,6 +45,13 @@ public final class NetflixRuntimeDiscovery {
     private static final String PAUSE_METADATA_ANCHOR = "bookmarkMs";
     private static final String PLAYGRAPH_BROKER_ANCHOR = "AdsPlaygraphBroker";
     private static final String SEGMENT_TIMESTAMP_ANCHOR = "PlaylistTimestamp";
+    private static final String PINOT_SERVER_ELEMENT_ANCHOR =
+            "PinotSectionServerElement(data=";
+    private static final String PINOT_COMPOSITE_ELEMENT_ANCHOR =
+            "PinotCompositeSectionData(type=";
+    private static final String CONTENT_MENU_BUILDER_ANCHOR = "contentMenu";
+    private static final String BOTTOM_TAB_INTERFACE =
+            "com.netflix.android.widgetry.widget.tabs.BottomTab";
 
     private static volatile boolean nativeLoaded;
 
@@ -269,11 +279,46 @@ public final class NetflixRuntimeDiscovery {
                 NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS, symbols, resolvedClasses,
                 "SimpleVideoView", "%s detachPlaybackSession %s", "setSubtitleTrackById");
 
-        // Pinot, Billboard, ContentBar and feature-flag state used by UI declutter.
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixRuntimeSymbols.SYM_PINOT_SECTION_DATA_CLASS, symbols, resolvedClasses,
-                "PinotSectionData(__typename=", ", loggingData=",
-                "LoggingData(__typename=");
+        // The current Play Store build uses PinotServerElement (lGG) over the shared
+        // DEPP element base (lEN), and PinotCompositeSectionData implements the children
+        // contract. Resolve these by their diagnostic renderings, then retain only their
+        // runtime Class objects and the stable cache keys.
+        Class<?> serverElementClass = uniqueClass(
+                bridge, classLoader, PINOT_SERVER_ELEMENT_ANCHOR);
+        if (serverElementClass != null) {
+            symbols.put(NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS,
+                    serverElementClass.getName());
+            resolvedClasses.put(NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS,
+                    serverElementClass);
+        }
+
+        Class<?> compositeElementClass = uniqueClass(
+                bridge, classLoader, PINOT_COMPOSITE_ELEMENT_ANCHOR);
+        if (compositeElementClass != null) {
+            Class<?> elementBase = compositeElementClass.getSuperclass();
+            if (elementBase != null && elementBase != Object.class) {
+                symbols.put(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS,
+                        elementBase.getName());
+                resolvedClasses.put(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS,
+                        elementBase);
+            }
+            Class<?> containerInterface = findUniqueListContainerInterface(
+                    compositeElementClass.getInterfaces());
+            if (containerInterface != null) {
+                symbols.put(NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_INTERFACE,
+                        containerInterface.getName());
+                resolvedClasses.put(NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_INTERFACE,
+                        containerInterface);
+                Method children = findUniqueDeclaredMethod(containerInterface, method ->
+                        method.getParameterTypes().length == 0
+                                && List.class.isAssignableFrom(method.getReturnType()));
+                if (children != null) {
+                    symbols.put(NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_CHILDREN_METHOD,
+                            children.getName());
+                }
+            }
+        }
+
         putUniqueClassByStrings(bridge, classLoader,
                 NetflixRuntimeSymbols.SYM_BILLBOARD_BG_CONTROLLER_CLASS, symbols, resolvedClasses,
                 "ComposeLolomoBackgroundControllerImpl",
@@ -281,13 +326,37 @@ public final class NetflixRuntimeDiscovery {
         putUniqueClassByStrings(bridge, classLoader,
                 NetflixRuntimeSymbols.SYM_BILLBOARD_UI_BG_CLASS, symbols, resolvedClasses,
                 "LolomoUiBackground", "server dominantBackgroundColor was invalid");
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS, symbols, resolvedClasses,
-                "contentMenu", "games", "new&Hot");
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS, symbols, resolvedClasses,
-                "PlayerFeatureFlags(brightnessControlsSupported=", ", momentsEnabled=",
-                ", isMomentsForAdsPlanEnabled=");
+
+        // The modern Home chip builder is identified by its exact contentMenu fallback
+        // literal and its instance method taking the discovered Pinot server element.
+        Class<?> contentBarBuilder = uniqueClassByExactString(
+                bridge, classLoader, CONTENT_MENU_BUILDER_ANCHOR);
+        if (contentBarBuilder != null && serverElementClass != null) {
+            Method builder = findUniqueDeclaredMethod(contentBarBuilder, method -> {
+                Class<?>[] parameters = method.getParameterTypes();
+                return !Modifier.isStatic(method.getModifiers())
+                        && parameters.length == 2
+                        && parameters[0] == serverElementClass
+                        && !parameters[1].isPrimitive()
+                        && method.getReturnType() != void.class;
+            });
+            if (builder != null) {
+                symbols.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS,
+                        contentBarBuilder.getName());
+                resolvedClasses.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS,
+                        contentBarBuilder);
+            }
+        }
+
+        Class<?> flagsClass = uniqueClass(bridge, classLoader,
+                "PlayerFeatureFlags(brightnessControlsSupported=");
+        if (flagsClass != null) {
+            symbols.put(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS,
+                    flagsClass.getName());
+            resolvedClasses.put(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS,
+                    flagsClass);
+            discoverMomentsFlagFields(bridge, flagsClass, symbols);
+        }
 
         // Player QoL model and event classes. Inner event classes are matched on their
         // generated toString labels, then cross-checked against the shared outer event types.
@@ -373,9 +442,20 @@ public final class NetflixRuntimeDiscovery {
                                                 "androidx.recyclerview.widget.RecyclerView",
                                                 "androidx.recyclerview.widget.RecyclerView$State"))));
 
-        putKnownClass(classLoader,
-                "com.netflix.android.widgetry.widget.tabs.BottomTab",
-                "bottomTabInterface", symbols, resolvedClasses);
+        Class<?> bottomTabInterface = null;
+        try {
+            bottomTabInterface = Class.forName(BOTTOM_TAB_INTERFACE, false, classLoader);
+            symbols.put(NetflixRuntimeSymbols.SYM_BOTTOM_TAB_INTERFACE_CLASS,
+                    bottomTabInterface.getName());
+            resolvedClasses.put(NetflixRuntimeSymbols.SYM_BOTTOM_TAB_INTERFACE_CLASS,
+                    bottomTabInterface);
+        } catch (Throwable ignored) {
+            // The public interface may be renamed or removed in a future release.
+        }
+        if (bottomTabInterface != null) {
+            discoverBottomTabImplementations(bridge, classLoader, bottomTabInterface,
+                    symbols, resolvedClasses);
+        }
 
         Class<?> flagsClass = resolvedClasses.get(
                 NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS);
@@ -721,7 +801,8 @@ public final class NetflixRuntimeDiscovery {
 
         // UI declutter's BottomTab interface contract is stable even when implementations are
         // obfuscated. The enabled-visibility method is uniquely zero-argument boolean.
-        Class<?> bottomTab = classes.get("bottomTabInterface");
+        Class<?> bottomTab = classes.get(
+                NetflixRuntimeSymbols.SYM_BOTTOM_TAB_INTERFACE_CLASS);
         if (bottomTab != null) {
             Method visible = findUniqueDeclaredMethod(bottomTab, m -> {
                 return m.getReturnType() == boolean.class && m.getParameterTypes().length == 0;
@@ -738,6 +819,32 @@ public final class NetflixRuntimeDiscovery {
             });
             putMethod(symbols, methods,
                     NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD, buildFlags);
+            putField(symbols, fields, NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD,
+                    findNamedField(flags, symbols.get(
+                            NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD), boolean.class));
+            putField(symbols, fields,
+                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD,
+                    findNamedField(flags, symbols.get(
+                            NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD), boolean.class));
+        }
+
+        // Rebind the Home category builder by structure. Its first parameter is the live
+        // server-element class and its second parameter is the current Home state object.
+        Class<?> contentBarBuilder = classes.get(
+                NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS);
+        Class<?> serverElement = classes.get(
+                NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS);
+        if (contentBarBuilder != null && serverElement != null) {
+            Method builder = findUniqueDeclaredMethod(contentBarBuilder, method -> {
+                Class<?>[] parameters = method.getParameterTypes();
+                return !Modifier.isStatic(method.getModifiers())
+                        && parameters.length == 2
+                        && parameters[0] == serverElement
+                        && !parameters[1].isPrimitive()
+                        && method.getReturnType() != void.class;
+            });
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD, builder);
         }
 
         // Compose shape/border/spacing constructors and methods.
@@ -1054,6 +1161,117 @@ public final class NetflixRuntimeDiscovery {
             }
         }
         return match;
+    }
+
+    private static Class<?> uniqueClassByExactString(
+            DexKitBridge bridge, ClassLoader classLoader, String anchor) {
+        try {
+            var matches = bridge.findClass(FindClass.create()
+                    .matcher(ClassMatcher.create().usingEqStrings(anchor)));
+            if (matches == null || matches.size() != 1) return null;
+            return Class.forName(matches.get(0).getName(), false, classLoader);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Class<?> findUniqueListContainerInterface(Class<?>[] interfaces) {
+        if (interfaces == null) return null;
+        Class<?> match = null;
+        for (Class<?> candidate : interfaces) {
+            if (candidate == null || !candidate.isInterface()) continue;
+            Method children = findUniqueDeclaredMethod(candidate, method ->
+                    method.getParameterTypes().length == 0
+                            && List.class.isAssignableFrom(method.getReturnType()));
+            if (children == null) continue;
+            if (match != null) return null;
+            match = candidate;
+        }
+        return match;
+    }
+
+    private static void discoverBottomTabImplementations(
+            DexKitBridge bridge,
+            ClassLoader classLoader,
+            Class<?> bottomTabInterface,
+            Map<String, String> symbols,
+            Map<String, Class<?>> resolvedClasses
+    ) {
+        try {
+            var matches = bridge.findClass(FindClass.create().matcher(
+                    ClassMatcher.create().addInterface(bottomTabInterface.getName())));
+            if (matches == null || matches.isEmpty()) return;
+            int index = 0;
+            for (var candidateData : matches) {
+                try {
+                    Class<?> candidate = Class.forName(
+                            candidateData.getName(), false, classLoader);
+                    if (candidate == bottomTabInterface || candidate.isInterface()
+                            || Modifier.isAbstract(candidate.getModifiers())
+                            || !bottomTabInterface.isAssignableFrom(candidate)) {
+                        continue;
+                    }
+                    String key = NetflixRuntimeSymbols.SYM_BOTTOM_TAB_IMPLEMENTATION_CLASS_PREFIX
+                            + index + "Class";
+                    symbols.put(key, candidate.getName());
+                    resolvedClasses.put(key, candidate);
+                    index++;
+                } catch (Throwable ignored) {
+                    // One unavailable tab implementation must not block other tabs.
+                }
+            }
+        } catch (Throwable ignored) {
+            // Bottom tab discovery is optional; no class is guessed from old names.
+        }
+    }
+
+    private static void discoverMomentsFlagFields(
+            DexKitBridge bridge,
+            Class<?> flagsClass,
+            Map<String, String> symbols
+    ) {
+        // The generated toString labels surround the moments values in semantic order.
+        // DexKit's usingFields result preserves the field-access order in that method.
+        try {
+            var matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().usingStrings(
+                            "PlayerFeatureFlags(brightnessControlsSupported=",
+                            ", momentsEnabled=",
+                            ", isMomentsForAdsPlanEnabled=")));
+            if (matches == null || matches.size() != 1) return;
+            MethodData toStringData = matches.get(0);
+            if (!flagsClass.getName().equals(toStringData.getClassName())) return;
+            List<FieldData> usingFields = toStringData.getUsingFields();
+            if (usingFields == null || usingFields.size() < 4) return;
+
+            FieldData moments = usingFields.get(2);
+            FieldData adsMoments = usingFields.get(3);
+            if (!flagsClass.getName().equals(moments.getClassName())
+                    || !flagsClass.getName().equals(adsMoments.getClassName())
+                    || !"boolean".equals(moments.getTypeName())
+                    || !"boolean".equals(adsMoments.getTypeName())
+                    || moments.getName().equals(adsMoments.getName())) {
+                return;
+            }
+            symbols.put(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD,
+                    moments.getName());
+            symbols.put(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD,
+                    adsMoments.getName());
+        } catch (Throwable ignored) {
+            // Without a uniquely matched toString and typed field sequence, Moments stays off.
+        }
+    }
+
+    private static Field findNamedField(Class<?> owner, String name, Class<?> expectedType) {
+        if (owner == null || name == null || name.isEmpty()) return null;
+        try {
+            Field field = owner.getDeclaredField(name);
+            if (expectedType != null && field.getType() != expectedType) return null;
+            field.setAccessible(true);
+            return field;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static void putUniqueClassByStrings(DexKitBridge bridge, ClassLoader classLoader,
