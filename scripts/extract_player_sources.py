@@ -5,6 +5,9 @@ import argparse, csv, hashlib
 from pathlib import Path
 
 FOCUS_FILES = {
+    # Current Play Store APK (9.96.1) ad/ingest graph classes from DEX evidence.
+    "C0105kPg.java", "C0112kPo.java", "C0114kPq.java", "kIR.java", "kII.java",
+    "kPE.java", "kPJ.java", "kVs.java", "C0169kUk.java", "EnumC0167kUh.java", "kWN.java",
     "C0262jIl.java", "C0267jIq.java", "C0310jMp.java",
     "C0331jNr.java", "C0365jPp.java", "C0388jQr.java",
     "C5603nhk.java", "ngW.java",
