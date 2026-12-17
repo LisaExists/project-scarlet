@@ -63,6 +63,6 @@ dependencies {
     implementation("androidx.core:core:1.15.0")
     implementation("androidx.activity:activity:1.10.0")
     // Runtime DEX semantic search; no version-specific obfuscated symbol tables.
-    implementation("org.luckypray:dexkit:2.3.1")
+    implementation("org.luckypray:dexkit:2.3.0")
     testImplementation("junit:junit:4.13.2")
 }
