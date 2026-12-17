@@ -328,24 +328,39 @@ public final class NetflixRuntimeDiscovery {
                 NetflixRuntimeSymbols.SYM_BILLBOARD_UI_BG_CLASS, symbols, resolvedClasses,
                 "LolomoUiBackground", "server dominantBackgroundColor was invalid");
 
-        // The modern Home chip builder is identified by its exact contentMenu fallback
-        // literal and its instance method taking the discovered Pinot server element.
-        Class<?> contentBarBuilder = uniqueClassByExactString(
-                bridge, classLoader, CONTENT_MENU_BUILDER_ANCHOR);
-        if (contentBarBuilder != null && serverElementClass != null) {
-            Method builder = findUniqueDeclaredMethod(contentBarBuilder, method -> {
-                Class<?>[] parameters = method.getParameterTypes();
-                return !Modifier.isStatic(method.getModifiers())
-                        && parameters.length == 2
-                        && parameters[0] == serverElementClass
-                        && !parameters[1].isPrimitive()
-                        && method.getReturnType() != void.class;
-            });
-            if (builder != null) {
-                symbols.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS,
-                        contentBarBuilder.getName());
-                resolvedClasses.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS,
-                        contentBarBuilder);
+        // Resolve the builder method directly rather than looking up its containing
+        // class by the generic "contentMenu" string (also present in Compose callers).
+        // The two-argument shape and first parameter bind it to the live server element.
+        if (serverElementClass != null) {
+            try {
+                var builderMatches = bridge.findMethod(FindMethod.create().matcher(
+                        MethodMatcher.create()
+                                .paramTypes(serverElementClass.getName(), (String) null)
+                                .usingStrings(CONTENT_MENU_BUILDER_ANCHOR)));
+                if (builderMatches != null && builderMatches.size() == 1) {
+                    MethodData builderData = builderMatches.get(0);
+                    Method builder = builderData.getMethodInstance(classLoader);
+                    Class<?>[] parameters = builder.getParameterTypes();
+                    if (!Modifier.isStatic(builder.getModifiers())
+                            && parameters.length == 2
+                            && parameters[0] == serverElementClass
+                            && !parameters[1].isPrimitive()
+                            && builder.getReturnType() != void.class) {
+                        Class<?> builderClass = builder.getDeclaringClass();
+                        symbols.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS,
+                                builderClass.getName());
+                        resolvedClasses.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS,
+                                builderClass);
+                        putMethod(symbols, new LinkedHashMap<>(),
+                                NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD, builder);
+                        // Store the live name for cache rebinding; executable Method is
+                        // reconstructed by discoverExecutableTargets on every startup.
+                        symbols.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD,
+                                builder.getName());
+                    }
+                }
+            } catch (Throwable ignored) {
+                // A missing/ambiguous builder leaves only Home chips disabled.
             }
         }
 
@@ -1162,18 +1177,6 @@ public final class NetflixRuntimeDiscovery {
             }
         }
         return match;
-    }
-
-    private static Class<?> uniqueClassByExactString(
-            DexKitBridge bridge, ClassLoader classLoader, String anchor) {
-        try {
-            var matches = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create().usingEqStrings(anchor)));
-            if (matches == null || matches.size() != 1) return null;
-            return Class.forName(matches.get(0).getName(), false, classLoader);
-        } catch (Throwable ignored) {
-            return null;
-        }
     }
 
     private static Class<?> findUniqueListContainerInterface(Class<?>[] interfaces) {
