@@ -43,7 +43,7 @@ The VOD ingest target is handed to VodAdBreakBlocker as a live Method. Pause-eve
 
 ## Cache format
 
-The cache is a JSON object containing a numeric resolver-schema marker and Scarlet semantic keys mapped to discovered class/member names. The current schema is version 3; increment it whenever target resolution or rebinding semantics change. A separate preference stores the complete APK fingerprint. At process startup:
+The cache is a JSON object containing a numeric resolver-schema marker and Scarlet semantic keys mapped to discovered class/member names. The current schema is version 4; increment it whenever target resolution or rebinding semantics change. A separate preference stores the complete APK fingerprint. At process startup:
 
 - fingerprint the installed APK again;
 - reject the cache if the fingerprint or resolver-schema marker differs;
