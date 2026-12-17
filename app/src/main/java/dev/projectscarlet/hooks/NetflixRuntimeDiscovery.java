@@ -160,12 +160,11 @@ public final class NetflixRuntimeDiscovery {
                                                         Map<String, Class<?>> resolvedClasses) {
         Map<String, String> symbols = new LinkedHashMap<>();
 
-        // The diagnostic rendering is emitted by a nested HydrationRequestObservation
-        // value class, not by the ingest method itself. Resolve that anchor class first,
-        // walk to its enclosing owner, then select the ingest Method by its full parameter
-        // contract and the semantic adBreaks List field on the adverts argument.
+        // The diagnostic rendering is in a nested HydrationRequestObservation class,
+        // not in the ingest method itself. Resolve the anchor class, move to its enclosing
+        // owner, and identify the ingest method by its complete structural contract.
         Class<?> vodAnchorClass = uniqueClass(bridge, classLoader, VOD_INGEST_ANCHOR);
-        Class<?> vodIngestOwner = enclosingOwner(vodAnchorClass, classLoader);
+        Class<?> vodIngestOwner = enclosingOwner(vodAnchorClass);
         Method executable = findUniqueVodIngestMethod(vodIngestOwner);
         if (executable != null) {
             resolvedMethods[0] = executable;
@@ -1099,15 +1098,42 @@ public final class NetflixRuntimeDiscovery {
         }
     }
 
-    private static Class<?> enclosingOwner(Class<?> candidate, ClassLoader classLoader) {
+    private static Class<?> enclosingOwner(Class<?> candidate) {
         if (candidate == null) return null;
         try {
             Class<?> enclosing = candidate.getEnclosingClass();
             if (enclosing != null) return enclosing;
             Class<?> declaring = candidate.getDeclaringClass();
-            if (declaring != null) return declaring;
-            String name = candidate.getName();
-            int nestedSeparator = name.lastIndexOf('    private static void putUniqueClass(DexKitBridge bridge, ClassLoader classLoader,
+            return declaring != null ? declaring : candidate;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Method findUniqueVodIngestMethod(Class<?> owner) {
+        if (owner == null) return null;
+        Method match = null;
+        for (Method method : owner.getDeclaredMethods()) {
+            Class<?>[] parameters = method.getParameterTypes();
+            if (method.isBridge() || method.isSynthetic()
+                    || method.getReturnType() == void.class || method.getReturnType().isPrimitive()
+                    || parameters.length != 6 || parameters[0] != long.class
+                    || parameters[1].isPrimitive() || !hasAdBreaksListField(parameters[1])
+                    || parameters[2] != String.class || parameters[3] != String.class
+                    || parameters[4].isPrimitive() || parameters[5] != List.class) {
+                continue;
+            }
+            if (match != null) return null;
+            match = method;
+        }
+        return match;
+    }
+
+    private static boolean hasAdBreaksListField(Class<?> owner) {
+        return findAdBreaksListField(owner) != null;
+    }
+
+    private static void putUniqueClass(DexKitBridge bridge, ClassLoader classLoader,
                                        String anchor, String symbol, Map<String, String> out,
                                        Map<String, Class<?>> resolvedClasses) {
         var matches = bridge.findClass(FindClass.create()
@@ -1122,23 +1148,6 @@ public final class NetflixRuntimeDiscovery {
             resolvedClasses.put(symbol, resolved);
         } catch (Throwable ignored) {
             // A DEX candidate that cannot be loaded by Netflix's classloader is not a target.
-        }
-    }
-
-    private static Method validateMethod(MethodData data, ClassLoader classLoader) {
-        try {
-            Method method = data.getMethodInstance(classLoader);
-            Class<?>[] parameters = method.getParameterTypes();
-            if (method.isBridge() || method.isSynthetic() || method.getReturnType() == void.class
-                    || parameters.length != 6 || parameters[0] != long.class
-                    || parameters[2] != String.class || parameters[3] != String.class
-                    || parameters[5] != List.class || parameters[1].isPrimitive()
-                    || findUniqueListField(parameters[1]) == null) {
-                return null;
-            }
-            return method;
-        } catch (Throwable ignored) {
-            return null;
         }
     }
 
@@ -1160,6 +1169,7 @@ public final class NetflixRuntimeDiscovery {
     }
 
     private static Method findUniqueIngestMethod(Class<?> owner, String methodName) {
+        if (owner == null) return null;
         Method match = null;
         for (Method method : owner.getDeclaredMethods()) {
             Class<?>[] parameters = method.getParameterTypes();
@@ -1188,212 +1198,25 @@ public final class NetflixRuntimeDiscovery {
         return match;
     }
 
-    private static String toCacheJson(Map<String, String> symbols) throws Exception {
-        JSONObject object = new JSONObject();
-        for (Map.Entry<String, String> entry : symbols.entrySet()) {
-            object.put(entry.getKey(), entry.getValue());
-        }
-        return object.toString();
-    }
-
-    private static Map<String, String> parseCache(String json) {
-        try {
-            JSONObject object = new JSONObject(json);
-            Map<String, String> symbols = new LinkedHashMap<>();
-            java.util.Iterator<String> keys = object.keys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                Object value = object.opt(key);
-                if (value instanceof String && !((String) value).isEmpty()) {
-                    symbols.put(key, (String) value);
-                }
-            }
-            return symbols.isEmpty() ? null : symbols;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static Map<String, Class<?>> resolveCachedClasses(Map<String, String> symbols,
-                                                                 ClassLoader classLoader) {
-        Map<String, Class<?>> resolved = new LinkedHashMap<>();
-        for (Map.Entry<String, String> entry : symbols.entrySet()) {
-            if (!entry.getKey().endsWith("Class")
-                    && !entry.getKey().endsWith("Interface")) continue;
-            try {
-                resolved.put(entry.getKey(),
-                        Class.forName(entry.getValue(), false, classLoader));
-            } catch (Throwable ignored) {
-                return null;
-            }
-        }
-        return resolved;
-    }
-
-    private static boolean validateCachedSymbols(Map<String, String> symbols,
-                                                  ClassLoader classLoader) {
-        for (Map.Entry<String, String> entry : symbols.entrySet()) {
-            if (!entry.getKey().endsWith("Class")) continue;
-            try {
-                Class.forName(entry.getValue(), false, classLoader);
-            } catch (Throwable ignored) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static String sha256File(String path) {
-        if (path == null || path.isEmpty()) return null;
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (FileInputStream input = new FileInputStream(new File(path))) {
-                byte[] buffer = new byte[64 * 1024];
-                int read;
-                while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
-            }
-            StringBuilder out = new StringBuilder(64);
-            for (byte value : digest.digest()) out.append(String.format(Locale.US, "%02x", value & 0xff));
-            return out.toString();
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-}
-);
-            if (nestedSeparator > 0) {
-                return Class.forName(name.substring(0, nestedSeparator), false, classLoader);
-            }
-            return candidate;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static Method findUniqueVodIngestMethod(Class<?> owner) {
-        if (owner == null) return null;
-        Method match = null;
-        for (Method method : owner.getDeclaredMethods()) {
-            Class<?>[] parameters = method.getParameterTypes();
-            if (method.isBridge() || method.isSynthetic()
-                    || method.getReturnType() == void.class || method.getReturnType().isPrimitive()
-                    || parameters.length != 6 || parameters[0] != long.class
-                    || parameters[1].isPrimitive()
-                    || !hasAdBreaksListField(parameters[1])
-                    || parameters[2] != String.class || parameters[3] != String.class
-                    || parameters[4].isPrimitive()
-                    || parameters[5] != List.class) {
-                continue;
-            }
-            if (match != null) return null;
-            match = method;
-        }
-        return match;
-    }
-
-    private static boolean hasAdBreaksListField(Class<?> owner) {
-        return findAdBreaksListField(owner) != null;
-    }
-
     private static Field findAdBreaksListField(Class<?> owner) {
         if (owner == null) return null;
-        Field named = null;
+        Field match = null;
         for (Field field : owner.getDeclaredFields()) {
             if (!"adBreaks".equals(field.getName())
                     || !List.class.isAssignableFrom(field.getType())) continue;
-            if (named != null) return null;
-            named = field;
+            if (match != null) return null;
+            match = field;
         }
-        if (named != null) {
+        if (match != null) {
             try {
-                named.setAccessible(true);
-                return named;
+                match.setAccessible(true);
+                return match;
             } catch (Throwable ignored) {
                 return null;
             }
         }
-        // Some Netflix releases may rename the backing field. Only use a structural
-        // fallback when there is exactly one List field; multiple Lists are ambiguous.
+        // Only accept a structural fallback when a single List field exists.
         return findUniqueListField(owner);
-    }
-
-    private static void putUniqueClass(DexKitBridge bridge, ClassLoader classLoader,
-                                       String anchor, String symbol, Map<String, String> out,
-                                       Map<String, Class<?>> resolvedClasses) {
-        var matches = bridge.findClass(FindClass.create()
-                .matcher(ClassMatcher.create().usingStrings(anchor)));
-        if (matches == null || matches.size() != 1) {
-            return;
-        }
-        String name = matches.get(0).getName();
-        try {
-            Class<?> resolved = Class.forName(name, false, classLoader);
-            out.put(symbol, name);
-            resolvedClasses.put(symbol, resolved);
-        } catch (Throwable ignored) {
-            // A DEX candidate that cannot be loaded by Netflix's classloader is not a target.
-        }
-    }
-
-    private static Method validateMethod(MethodData data, ClassLoader classLoader) {
-        try {
-            Method method = data.getMethodInstance(classLoader);
-            Class<?>[] parameters = method.getParameterTypes();
-            if (method.isBridge() || method.isSynthetic() || method.getReturnType() == void.class
-                    || parameters.length != 6 || parameters[0] != long.class
-                    || parameters[2] != String.class || parameters[3] != String.class
-                    || parameters[5] != List.class || parameters[1].isPrimitive()
-                    || findUniqueListField(parameters[1]) == null) {
-                return null;
-            }
-            return method;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    /**
-     * Rebinds a cached semantic result to a live Method object. The cache stores only names;
-     * reflection revalidates the full signature and uniqueness on every process start.
-     */
-    private static Method resolveCachedVodMethod(Map<String, String> symbols,
-                                                  ClassLoader classLoader) {
-        String className = symbols.get(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS);
-        String methodName = symbols.get(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD);
-        if (className == null || methodName == null) return null;
-        try {
-            Class<?> owner = Class.forName(className, false, classLoader);
-            return findUniqueIngestMethod(owner, methodName);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static Method findUniqueIngestMethod(Class<?> owner, String methodName) {
-        Method match = null;
-        for (Method method : owner.getDeclaredMethods()) {
-            Class<?>[] parameters = method.getParameterTypes();
-            if (!methodName.equals(method.getName()) || method.isBridge() || method.isSynthetic()
-                    || method.getReturnType() == void.class || parameters.length != 6
-                    || parameters[0] != long.class || parameters[2] != String.class
-                    || parameters[3] != String.class || parameters[5] != List.class
-                    || parameters[1].isPrimitive() || findUniqueListField(parameters[1]) == null) {
-                continue;
-            }
-            if (match != null) return null;
-            match = method;
-        }
-        return match;
-    }
-
-    private static Field findUniqueListField(Class<?> owner) {
-        Field match = null;
-        for (Field field : owner.getDeclaredFields()) {
-            if (!List.class.isAssignableFrom(field.getType())) continue;
-            if (match != null) return null;
-            match = field;
-        }
-        return match;
     }
 
     private static String toCacheJson(Map<String, String> symbols) throws Exception {
