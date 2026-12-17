@@ -1106,23 +1106,18 @@ public final class NetflixUiDeclutter {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
             Class<?> genreIface = Class.forName(GENRE_ITEM_INTERFACE, false, classLoader);
-            Method getIdMethod = null;
-            for (Method method : genreIface.getMethods()) {
-                if (method.isSynthetic() || method.isBridge()
-                        || Modifier.isStatic(method.getModifiers())
-                        || method.getParameterTypes().length != 0
-                        || method.getReturnType() != String.class) {
-                    continue;
-                }
-                if (getIdMethod != null) {
-                    throw new NoSuchMethodException(
-                            "GenreItem exposes multiple zero-argument String methods");
-                }
-                getIdMethod = method;
-            }
-            if (getIdMethod == null) {
+            Method getIdMethod = profile.getMethodTarget(
+                    NetflixRuntimeSymbols.SYM_GENRE_ITEM_IDENTIFIER_METHOD);
+            if (getIdMethod == null
+                    || getIdMethod.isSynthetic()
+                    || getIdMethod.isBridge()
+                    || Modifier.isStatic(getIdMethod.getModifiers())
+                    || getIdMethod.getParameterTypes().length != 0
+                    || getIdMethod.getReturnType() != String.class
+                    || (!genreIface.isAssignableFrom(getIdMethod.getDeclaringClass())
+                    && !getIdMethod.getDeclaringClass().isAssignableFrom(genreIface))) {
                 throw new NoSuchMethodException(
-                        "GenreItem has no unique zero-argument String identifier method");
+                        "Runtime GenreItem identifier method is missing or invalid");
             }
             getIdMethod.setAccessible(true);
 
