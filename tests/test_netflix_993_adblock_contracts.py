@@ -1144,6 +1144,18 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("owner.getDeclaredMethods()", resolver)
         self.assertIn("sha256File(apkPath)", resolver)
 
+        # Runtime cache and UI-declutter discovery must be semantic, version-independent,
+        # and validated against the full Pinot element contract.
+        self.assertIn("RUNTIME_CACHE_SCHEMA = 5", resolver)
+        self.assertIn("isCurrentCacheSchema(cachedSymbolsJson)", resolver)
+        self.assertIn("resolveDeppElementTypeMethod", resolver)
+        self.assertIn("findUniqueListContainerInterface", resolver)
+        self.assertIn("isListOfElementBase", resolver)
+        self.assertIn("resolveUniqueDeppSkipMethod", resolver)
+        self.assertIn("resolveBottomTabVisibilityMethod", resolver)
+        self.assertNotIn("AdBreakRequestResultCallbackWithSink", resolver)
+        self.assertIn("collectInterfaces(concreteElement, interfaces)", resolver)
+
         self.assertIn('implementation("org.luckypray:dexkit:2.3.0")', self.build_gradle)
         self.assertIn("NetflixRuntimeDiscovery.resolve(", self.scarlet_module)
         self.assertIn("PREF_RUNTIME_DISCOVERY_FINGERPRINT", self.scarlet_module)
