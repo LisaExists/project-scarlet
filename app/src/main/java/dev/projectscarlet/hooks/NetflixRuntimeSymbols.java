@@ -99,6 +99,7 @@ public final class NetflixRuntimeSymbols {
     public static final String SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS = "playerFeatureFlagsBuilderClass";
     public static final String SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD = "playerFeatureFlagsBuilderMethod";
     public static final String SYM_PLAYER_FEATURE_FLAGS_CLASS = "playerFeatureFlagsClass";
+    public static final String SYM_PLAYER_FEATURE_FLAGS_CONSTRUCTOR = "playerFeatureFlagsConstructor";
     public static final String SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD = "playerFeatureFlagsMomentsField";
     public static final String SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD = "playerFeatureFlagsAdsMomentsField";
     public static final String SYM_PLAYER_UI_STATE_CLASS = "playerUiStateClass";
