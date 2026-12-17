@@ -43,14 +43,16 @@ The VOD ingest target is handed to VodAdBreakBlocker as a live Method. Pause-eve
 
 ## Cache format
 
-The cache is a JSON object mapping Scarlet semantic keys to discovered class/member names. A separate preference stores the complete APK fingerprint. At process startup:
+The cache is a JSON object containing a numeric resolver-schema marker and Scarlet semantic keys mapped to discovered class/member names. The current schema is version 3; increment it whenever target resolution or rebinding semantics change. A separate preference stores the complete APK fingerprint. At process startup:
 
 - fingerprint the installed APK again;
-- reject the cache if the fingerprint differs;
+- reject the cache if the fingerprint or resolver-schema marker differs;
 - load cached classes with the current Netflix ClassLoader;
 - rebind methods, fields, and constructors;
 - rerun structural validation before exposing the target set;
 - perform a cold DexKit scan if the cache is stale or incomplete.
+
+Callback implementations are discovered from concrete, non-static methods accepting the semantically resolved ad-break result envelope. The former release-specific callback base-class name is not required.
 
 Never persist reflected runtime objects. They are scoped to the current process and class loader.
 
