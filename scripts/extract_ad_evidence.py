@@ -98,7 +98,7 @@ def main():
     report = [
         "# Project Scarlet — Netflix APK static-analysis index", "",
         "This artifact contains derived structural metadata only. It excludes the APK and full decompiled source tree.", "",
-        "## Reproducibility", f"- APKMirror release URL: {args.release_url}",
+        "## Reproducibility", f"- APK source URL: {args.release_url}",
         f"- JADX version: {args.jadx_version}", *apk_facts(args.apk), "",
         "## JADX output", f"- Decompiled Java files: {len(files):,}", "",
         "## Android manifest", *manifest_facts(args.resources), "",

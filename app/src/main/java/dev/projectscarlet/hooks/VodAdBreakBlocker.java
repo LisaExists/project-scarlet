@@ -15,9 +15,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * Runtime blocker for Netflix VOD in-stream advertisements (pre-roll, mid-roll,
  * and post-roll, including multi-ad pods).
  *
- * <p>Resolves its target repository class and ingest method from the active
- * {@link NetflixMappingProfile} (e.g. {@code o.jHW.a(long, Adverts, String, String, Steering, List)}
- * on Netflix 9.93.0) and structurally validates the parameter and field contracts at install time.
+ * <p>Receives the exact ingest {@link Method} discovered from the installed DEX and
+ * structurally validates its parameter and payload field contracts at install time.
  *
  * <p>When the manifest supplies non-empty {@code adBreaks}, this hook returns
  * {@code null} — executing Netflix's exact native ad-free code path without
@@ -27,68 +26,52 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class VodAdBreakBlocker {
     private static final String TAG = "ProjectScarlet";
-    // Built-in Netflix 9.93.0 reference defaults preserved for static/unit contract checks
-    static final String REPOSITORY_CLASS = "o.jHW";
-    static final String ADVERTS_CLASS = "o.jCh";
-    static final String AD_BREAK_CLASS = "o.jCc";
-    static final String STEERING_CLASS = "o.jOV";
-    static final String VOD_PROVIDER_CLASS = "o.jIt";
-    static final String INGEST_METHOD = "a";
     private static final int MAX_LOG_EVENTS = 200;
 
     private final XposedModule module;
-    private final ClassLoader classLoader;
-    private final String apkPath;
     private final AtomicLong eventCounter = new AtomicLong();
     private final List<XposedInterface.HookHandle> handles = new ArrayList<>();
 
     private volatile boolean enabled;
     private volatile boolean debugLogging;
-    private volatile NetflixMappingProfile mappingProfile;
-    private volatile boolean profileExplicitlySet;
-    private boolean installed;
-    private Class<?> advertsClass;
-    private Field adBreaksField;
+    /** Exact ingest Method resolved by DexKit in the current Netflix process. */
+    private volatile Method runtimeIngestMethod;
+    private volatile Class<?> advertsClass;
+    private volatile Field adBreaksField;
     private volatile Class<?> adBreakClass;
     private volatile Field locationMsField;
     private volatile Field isPrerollField;
     private volatile Field adsField;
+    private boolean installed;
 
-    VodAdBreakBlocker(XposedModule module, ClassLoader classLoader, String apkPath) {
-        this(module, classLoader, apkPath, null, false);
-    }
-
-    VodAdBreakBlocker(
-            XposedModule module,
-            ClassLoader classLoader,
-            String apkPath,
-            NetflixMappingProfile profile
-    ) {
-        this(module, classLoader, apkPath, profile, true);
-    }
-
-    private VodAdBreakBlocker(
-            XposedModule module,
-            ClassLoader classLoader,
-            String apkPath,
-            NetflixMappingProfile profile,
-            boolean profileExplicitlySet
-    ) {
+    VodAdBreakBlocker(XposedModule module) {
         this.module = module;
-        this.classLoader = classLoader;
-        this.apkPath = apkPath;
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = profileExplicitlySet;
     }
 
     void setDebugLogging(boolean enabled) {
         this.debugLogging = enabled;
     }
 
-    synchronized void setMappingProfile(NetflixMappingProfile profile) {
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = true;
-        if (enabled && !installed && profile != null) {
+    synchronized void setRuntimeTargets(NetflixRuntimeTargets targets) {
+        if (targets == null) {
+            runtimeIngestMethod = null;
+            advertsClass = null;
+            adBreaksField = null;
+            adBreakClass = null;
+            locationMsField = null;
+            isPrerollField = null;
+            adsField = null;
+        } else {
+            runtimeIngestMethod = targets.getMethodTarget(
+                    "vodAdBlockerMethod");
+            advertsClass = targets.getClassTarget("vodAdvertsClass");
+            adBreaksField = targets.getFieldTarget("vodAdBreaksField");
+            adBreakClass = targets.getClassTarget("adPlaygraphBreakClass");
+            locationMsField = targets.getFieldTarget("vodAdBreakLocationField");
+            isPrerollField = targets.getFieldTarget("vodAdBreakPrerollField");
+            adsField = targets.getFieldTarget("vodAdBreakAdsField");
+        }
+        if (enabled && !installed && runtimeIngestMethod != null) {
             install();
         }
     }
@@ -114,51 +97,27 @@ final class VodAdBreakBlocker {
         installed = false;
     }
 
-    private NetflixMappingProfile resolveActiveProfile() {
-        NetflixMappingProfile current = mappingProfile;
-        if (current != null) {
-            return current;
-        }
-        if (profileExplicitlySet) {
-            return null;
-        }
-        return NetflixBuildRegistry.resolveForApk(apkPath, null).profile;
-    }
-
     private void install() {
-        NetflixMappingProfile profile = resolveActiveProfile();
-        if (profile == null) {
-            debugLog(Log.WARN,
-                    "VOD ad blocker refused: Netflix build has no verified mapping profile.");
+        Method ingestMethod = runtimeIngestMethod;
+        if (ingestMethod == null) {
+            debugLog(Log.WARN, "VOD ad blocker refused: DexKit did not resolve an ingest Method.");
             return;
         }
 
         List<XposedInterface.HookHandle> pending = new ArrayList<>();
         try {
-            String repoClassName = profile.symbol(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS);
-            String ingestMethodName = profile.symbol(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD);
-            if (repoClassName == null || ingestMethodName == null) {
-                throw new IllegalStateException("Missing VOD ad blocker symbols in profile");
+            Class<?>[] ingestParameters = ingestMethod.getParameterTypes();
+            if (ingestMethod.isBridge() || ingestMethod.isSynthetic()
+                    || ingestParameters.length != 6 || ingestParameters[0] != long.class
+                    || ingestParameters[2] != String.class || ingestParameters[3] != String.class
+                    || ingestParameters[5] != List.class) {
+                throw new IllegalStateException("Runtime VOD ingest signature changed");
             }
-
-            Class<?> repository = Class.forName(repoClassName, false, classLoader);
-            Method ingestMethod = findIngestMethod(repository, ingestMethodName);
-            advertsClass = ingestMethod.getParameterTypes()[1];
-            adBreaksField = requireField(advertsClass, "adBreaks", List.class);
-
-            // Reset ad-break item reflection cache; binds eagerly on 9.93.0 or lazily on newer builds
-            adBreakClass = null;
-            locationMsField = null;
-            isPrerollField = null;
-            adsField = null;
-            String knownBreakClass = profile.symbol("vodAdBreakClass");
-            if (knownBreakClass == null
-                    && NetflixBuildRegistry.NETFLIX_993_CLASSES4_SHA256.equals(
-                            profile.classes4Sha256)) {
-                knownBreakClass = AD_BREAK_CLASS;
-            }
-            if (knownBreakClass != null) {
-                bindAdBreakClass(Class.forName(knownBreakClass, false, classLoader));
+            if (advertsClass == null || advertsClass != ingestParameters[1]
+                    || adBreaksField == null
+                    || adBreaksField.getDeclaringClass() != advertsClass
+                    || !List.class.isAssignableFrom(adBreaksField.getType())) {
+                throw new NoSuchFieldException("DexKit did not resolve the VOD adverts List field");
             }
 
             pending.add(module.hook(ingestMethod).intercept(chain -> {
@@ -179,8 +138,9 @@ final class VodAdBreakBlocker {
 
             handles.addAll(pending);
             installed = true;
-            debugLog(Log.INFO, "VOD ad blocker installed on " + repoClassName + "."
-                    + ingestMethodName + " (Netflix " + profile.versionName + ").");
+            debugLog(Log.INFO, "VOD ad blocker installed on "
+                    + ingestMethod.getDeclaringClass().getName() + "." + ingestMethod.getName()
+                    + " using DexKit-resolved Method.");
         } catch (Throwable error) {
             for (XposedInterface.HookHandle handle : pending) {
                 try {
@@ -194,48 +154,6 @@ final class VodAdBreakBlocker {
         }
     }
 
-    private static Method findIngestMethod(Class<?> repository, String methodName)
-            throws NoSuchMethodException {
-        Method match = null;
-        for (Method method : repository.getDeclaredMethods()) {
-            if (!methodName.equals(method.getName()) || method.getReturnType() == void.class) {
-                continue;
-            }
-            Class<?>[] params = method.getParameterTypes();
-            if (params.length != 6
-                    || params[0] != long.class
-                    || params[2] != String.class
-                    || params[3] != String.class
-                    || params[5] != List.class) {
-                continue;
-            }
-            try {
-                requireField(params[1], "adBreaks", List.class);
-            } catch (NoSuchFieldException ignored) {
-                continue;
-            }
-            if (match != null) {
-                throw new NoSuchMethodException(
-                        "Ambiguous VOD ingest method " + repository.getName() + "." + methodName);
-            }
-            match = method;
-        }
-        if (match == null) {
-            throw new NoSuchMethodException(
-                    "Missing VOD ingest method " + repository.getName() + "." + methodName);
-        }
-        return match;
-    }
-
-    private void bindAdBreakClass(Class<?> candidate) throws NoSuchFieldException {
-        Field loc = requireField(candidate, "locationMs", long.class);
-        Field preroll = requireField(candidate, "isPreroll", boolean.class);
-        Field ads = requireField(candidate, "ads", List.class);
-        this.locationMsField = loc;
-        this.isPrerollField = preroll;
-        this.adsField = ads;
-        this.adBreakClass = candidate;
-    }
 
     private SuppressionSummary inspectAdverts(Object adverts) {
         if (adverts == null || advertsClass == null || !advertsClass.isInstance(adverts)) {
@@ -247,18 +165,6 @@ final class VodAdBreakBlocker {
                 return SuppressionSummary.NONE;
             }
             List<?> breaks = (List<?>) rawBreaks;
-            if (adBreakClass == null && !breaks.isEmpty()) {
-                for (Object item : breaks) {
-                    if (item != null) {
-                        try {
-                            bindAdBreakClass(item.getClass());
-                        } catch (Throwable ignored) {
-                            // Still suppress non-empty breaks even if optional metadata differs.
-                        }
-                        break;
-                    }
-                }
-            }
             return summarizeBreaks(breaks, adBreakClass, locationMsField, isPrerollField, adsField);
         } catch (Throwable error) {
             return SuppressionSummary.NONE;
@@ -306,22 +212,6 @@ final class VodAdBreakBlocker {
             }
         }
         return new SuppressionSummary(total, preroll, nonPreroll, prehydratedAds);
-    }
-
-    private static Field requireField(Class<?> owner, String name, Class<?> expectedType)
-            throws NoSuchFieldException {
-        Field field = owner.getDeclaredField(name);
-        if (expectedType.isPrimitive()) {
-            if (field.getType() != expectedType) {
-                throw new NoSuchFieldException(
-                        "Unexpected type for " + owner.getName() + "." + name);
-            }
-        } else if (!expectedType.isAssignableFrom(field.getType())) {
-            throw new NoSuchFieldException(
-                    "Unexpected type for " + owner.getName() + "." + name);
-        }
-        field.setAccessible(true);
-        return field;
     }
 
     private void logBounded(String details) {

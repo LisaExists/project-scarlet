@@ -14,8 +14,8 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Runtime blocker for Netflix On-Pause display advertisements.
  *
- * <p>Resolves the {@code PlayerPaused(PauseAdsPlayerData)} event class from the active
- * {@link NetflixMappingProfile} (e.g. {@code o.nkh$V} on Netflix 9.93.0). Normal
+ * <p>Receives the {@code PlayerPaused(PauseAdsPlayerData)} event class and its unique
+ * payload constructor/field as live reflection targets discovered from the installed DEX. Normal
  * pause-button handling, PiP updates, and non-ad UI subscribers only check
  * {@code instanceof PlayerPaused} and do not read its {@code PauseAdsPlayerData} payload.
  * Netflix itself passes {@code null} for ad-free accounts and kids profiles so the
@@ -27,61 +27,40 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class PauseAdBlocker {
     private static final String TAG = "ProjectScarlet";
-    // Built-in Netflix 9.93.0 reference defaults preserved for static/unit contract checks
-    static final String PLAYER_EVENT_BASE_CLASS = "o.nkh";
-    static final String PLAYER_PAUSED_EVENT_CLASS = "o.nkh$V";
-    static final String PAUSE_ADS_DATA_CLASS =
-            "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData";
-    static final String PAUSE_ADS_DATA_FIELD = "e";
     private static final int MAX_LOG_EVENTS = 200;
 
     private final XposedModule module;
-    private final ClassLoader classLoader;
-    private final String apkPath;
     private final AtomicLong eventCounter = new AtomicLong();
     private final List<XposedInterface.HookHandle> handles = new ArrayList<>();
 
     private volatile boolean enabled;
     private volatile boolean debugLogging;
-    private volatile NetflixMappingProfile mappingProfile;
-    private volatile boolean profileExplicitlySet;
+    private volatile Class<?> runtimePausedEventClass;
+    private volatile Constructor<?> runtimePausedEventConstructor;
+    private volatile Field runtimePausePayloadField;
     private boolean installed;
 
-    PauseAdBlocker(XposedModule module, ClassLoader classLoader, String apkPath) {
-        this(module, classLoader, apkPath, null, false);
-    }
-
-    PauseAdBlocker(
-            XposedModule module,
-            ClassLoader classLoader,
-            String apkPath,
-            NetflixMappingProfile profile
-    ) {
-        this(module, classLoader, apkPath, profile, true);
-    }
-
-    private PauseAdBlocker(
-            XposedModule module,
-            ClassLoader classLoader,
-            String apkPath,
-            NetflixMappingProfile profile,
-            boolean profileExplicitlySet
-    ) {
+    PauseAdBlocker(XposedModule module) {
         this.module = module;
-        this.classLoader = classLoader;
-        this.apkPath = apkPath;
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = profileExplicitlySet;
     }
 
     void setDebugLogging(boolean enabled) {
         this.debugLogging = enabled;
     }
 
-    synchronized void setMappingProfile(NetflixMappingProfile profile) {
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = true;
-        if (enabled && !installed && profile != null) {
+    synchronized void setRuntimeTargets(NetflixRuntimeTargets targets) {
+        if (targets == null) {
+            runtimePausedEventClass = null;
+            runtimePausedEventConstructor = null;
+            runtimePausePayloadField = null;
+        } else {
+            runtimePausedEventClass = targets.getClassTarget(
+                    "pauseAdEventClass");
+            runtimePausedEventConstructor = targets.getConstructorTarget("pauseAdEventConstructor");
+            runtimePausePayloadField = targets.getFieldTarget("pauseAdPayloadField");
+        }
+        if (enabled && !installed && runtimePausedEventClass != null
+                && runtimePausedEventConstructor != null && runtimePausePayloadField != null) {
             install();
         }
     }
@@ -107,64 +86,24 @@ final class PauseAdBlocker {
         installed = false;
     }
 
-    private NetflixMappingProfile resolveActiveProfile() {
-        NetflixMappingProfile current = mappingProfile;
-        if (current != null) {
-            return current;
-        }
-        if (profileExplicitlySet) {
-            return null;
-        }
-        return NetflixBuildRegistry.resolveForApk(apkPath, null).profile;
-    }
-
     private void install() {
-        NetflixMappingProfile profile = resolveActiveProfile();
-        if (profile == null) {
+        Class<?> pausedEventClass = runtimePausedEventClass;
+        Constructor<?> constructor = runtimePausedEventConstructor;
+        Field payloadField = runtimePausePayloadField;
+        if (pausedEventClass == null || constructor == null || payloadField == null) {
             debugLog(Log.WARN,
-                    "Pause-ad blocker refused: Netflix build has no verified mapping profile.");
+                    "Pause-ad blocker refused: DexKit did not resolve the event constructor and payload field.");
             return;
         }
 
         List<XposedInterface.HookHandle> pending = new ArrayList<>();
         try {
-            String pausedEventClassName = profile.symbol(
-                    NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS);
-            if (pausedEventClassName == null || pausedEventClassName.isEmpty()) {
-                throw new IllegalStateException("Missing pauseAdEventClass symbol in profile");
-            }
-            Class<?> pausedEventClass = Class.forName(pausedEventClassName, false, classLoader);
-
-            int dollarIdx = pausedEventClassName.indexOf('$');
-            if (dollarIdx > 0) {
-                String baseEventClassName = pausedEventClassName.substring(0, dollarIdx);
-                Class<?> baseEventClass = Class.forName(baseEventClassName, false, classLoader);
-                if (!baseEventClass.isAssignableFrom(pausedEventClass)) {
-                    throw new ClassCastException(pausedEventClassName
-                            + " does not extend " + baseEventClassName);
-                }
-            }
-
-            Constructor<?> constructor;
-            Class<?> pauseAdsDataClass = null;
-            try {
-                pauseAdsDataClass = Class.forName(PAUSE_ADS_DATA_CLASS, false, classLoader);
-            } catch (ClassNotFoundException ignored) {
-                // R8 full-mode may obfuscate PauseAdsPlayerData; derive from unique 1-arg constructor.
-            }
-            if (pauseAdsDataClass != null) {
-                Field dataField = findPayloadField(pausedEventClass, pauseAdsDataClass);
-                if (dataField == null) {
-                    throw new NoSuchFieldException("Missing PauseAdsPlayerData field on "
-                            + pausedEventClassName);
-                }
-                constructor = pausedEventClass.getDeclaredConstructor(pauseAdsDataClass);
-            } else {
-                constructor = findUniquePayloadConstructor(pausedEventClass);
-                if (constructor == null) {
-                    throw new NoSuchMethodException("Missing unique 1-arg payload constructor on "
-                            + pausedEventClassName);
-                }
+            Class<?>[] parameters = constructor.getParameterTypes();
+            if (constructor.getDeclaringClass() != pausedEventClass
+                    || parameters.length != 1
+                    || parameters[0] != payloadField.getType()
+                    || payloadField.getDeclaringClass() != pausedEventClass) {
+                throw new IllegalStateException("Pause-event constructor/field targets disagree");
             }
 
             pending.add(module.hook(constructor).intercept(chain -> {
@@ -181,8 +120,8 @@ final class PauseAdBlocker {
 
             handles.addAll(pending);
             installed = true;
-            debugLog(Log.INFO, "Pause-ad blocker installed on " + pausedEventClassName
-                    + ".<init> (Netflix " + profile.versionName + ").");
+            debugLog(Log.INFO, "Pause-ad blocker installed on "
+                    + pausedEventClass.getName() + ".<init> (DexKit runtime target).");
         } catch (Throwable error) {
             for (XposedInterface.HookHandle handle : pending) {
                 try {
@@ -196,36 +135,6 @@ final class PauseAdBlocker {
         }
     }
 
-    private static Field findPayloadField(Class<?> pausedEventClass, Class<?> pauseAdsDataClass) {
-        Field match = null;
-        for (Field field : pausedEventClass.getDeclaredFields()) {
-            if (field.getType() == pauseAdsDataClass) {
-                if (match != null) {
-                    return null; // Ambiguous
-                }
-                match = field;
-            }
-        }
-        return match;
-    }
-
-    private static Constructor<?> findUniquePayloadConstructor(Class<?> pausedEventClass) {
-        Constructor<?> match = null;
-        for (Constructor<?> ctor : pausedEventClass.getDeclaredConstructors()) {
-            Class<?>[] params = ctor.getParameterTypes();
-            if (params.length != 1 || params[0].isPrimitive() || params[0] == String.class) {
-                continue;
-            }
-            if (findPayloadField(pausedEventClass, params[0]) == null) {
-                continue;
-            }
-            if (match != null) {
-                return null; // Ambiguous
-            }
-            match = ctor;
-        }
-        return match;
-    }
 
     static boolean shouldSuppressPauseAd(Object pauseAdsPlayerData) {
         return pauseAdsPlayerData != null;

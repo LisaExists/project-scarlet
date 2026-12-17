@@ -300,7 +300,7 @@
                                     android:layout_marginStart="10dp"
                                     android:layout_marginEnd="8dp"
                                     android:layout_weight="1"
-                                    android:text="@string/mapping_card_title"
+                                    android:text="@string/runtime_discovery_card_title"
                                     android:textAppearance="?attr/textAppearanceTitleMedium"
                                     android:textColor="?attr/colorOnSurface"
                                     android:textStyle="bold" />
@@ -314,7 +314,7 @@
                                     android:paddingTop="4dp"
                                     android:paddingEnd="10dp"
                                     android:paddingBottom="4dp"
-                                    android:text="@string/mapping_badge_checking"
+                                    android:text="@string/runtime_discovery_badge_pending"
                                     android:textAppearance="?attr/textAppearanceLabelSmall"
                                     android:textStyle="bold" />
                             </LinearLayout>
@@ -350,7 +350,7 @@
                                         android:layout_height="wrap_content"
                                         android:layout_marginTop="2dp"
                                         android:fontFamily="monospace"
-                                        android:text="@string/mapping_hash_checking"
+                                        android:text="@string/runtime_discovery_fingerprint_pending"
                                         android:textAppearance="?attr/textAppearanceBodySmall"
                                         android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -359,7 +359,7 @@
                                         android:layout_width="match_parent"
                                         android:layout_height="wrap_content"
                                         android:layout_marginTop="6dp"
-                                        android:text="@string/mapping_active_none"
+                                        android:text="@string/runtime_discovery_pending_detail"
                                         android:textAppearance="?attr/textAppearanceBodySmall"
                                         android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -374,37 +374,7 @@
                                 </LinearLayout>
                             </com.google.android.material.card.MaterialCardView>
 
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="10dp"
-                                android:orientation="horizontal">
-
-                                <com.google.android.material.button.MaterialButton
-                                    android:id="@+id/btn_check_mapping_updates"
-                                    style="@style/Widget.Material3.Button.TonalButton"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:ellipsize="end"
-                                    android:maxLines="1"
-                                    android:text="@string/mapping_action_check_updates"
-                                    app:icon="@drawable/ic_refresh"
-                                    app:iconGravity="textStart" />
-
-                                <com.google.android.material.button.MaterialButton
-                                    android:id="@+id/btn_import_mapping"
-                                    style="@style/Widget.Material3.Button.OutlinedButton"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginStart="8dp"
-                                    android:layout_weight="1"
-                                    android:ellipsize="end"
-                                    android:maxLines="1"
-                                    android:text="@string/mapping_action_import"
-                                    app:icon="@drawable/ic_file_upload"
-                                    app:iconGravity="textStart" />
-                            </LinearLayout>
+                            
 
                             <LinearLayout
                                 android:layout_width="match_parent"
@@ -422,15 +392,7 @@
                                     app:icon="@drawable/ic_content_copy"
                                     app:iconGravity="textStart" />
 
-                                <com.google.android.material.button.MaterialButton
-                                    android:id="@+id/btn_reset_mapping"
-                                    style="@style/Widget.Material3.Button.TextButton"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/mapping_action_reset"
-                                    android:visibility="gone"
-                                    app:icon="@drawable/ic_refresh"
-                                    app:iconGravity="textStart" />
+                                
                             </LinearLayout>
                         </LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
