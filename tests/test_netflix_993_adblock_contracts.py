@@ -1213,7 +1213,7 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         # stable public framework interfaces may still be loaded by their declared name.
         self.assertIn("profile.getClassTarget(", self.ui_declutter)
         self.assertIn("profile.getMethodTarget(", self.ui_declutter)
-        self.assertIn("profile.getFieldTarget(", self.ui_declutter)
+        self.assertIn("targets.getFieldTarget(", self.ui_declutter)
         self.assertNotIn("requireSymbol(profile", self.ui_declutter)
         self.assertIn("profile.getClassTarget(", qol_src)
         self.assertNotIn("profile.getSymbol(NetflixRuntimeSymbols.SYM_PLAYER_", qol_src)
