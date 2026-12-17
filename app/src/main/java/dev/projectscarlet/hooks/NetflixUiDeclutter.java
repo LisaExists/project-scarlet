@@ -707,7 +707,7 @@ public final class NetflixUiDeclutter {
     }
 
     // -------------------------------------------------------------------------
-    // Funnel A: Starcourt / DEPP Element Skip (o.kzT.a(o.ksO) -> boolean)
+    // Funnel A: DEPP section and entity filtering
     // -------------------------------------------------------------------------
 
     private boolean installDeppFilterFunnel(
@@ -876,7 +876,7 @@ public final class NetflixUiDeclutter {
     }
 
     // -------------------------------------------------------------------------
-    // Funnel B: Billboard Backdrop Controller (o.lOG & o.lRb)
+    // Funnel B: Billboard backdrop controller
     // -------------------------------------------------------------------------
 
     private boolean installBillboardBackdropFunnel(
@@ -1082,7 +1082,7 @@ public final class NetflixUiDeclutter {
     }
 
     // -------------------------------------------------------------------------
-    // Funnel D: Top Home Category Filter Chips (o.lRY.e)
+    // Funnel D: Home category filter chips
     // -------------------------------------------------------------------------
 
     private boolean installTopChipsFunnel(
@@ -1245,7 +1245,7 @@ public final class NetflixUiDeclutter {
     }
 
     // -------------------------------------------------------------------------
-    // Funnel E: Player & Details Moments ("Clip") Button (o.joN & o.ntF/o.ntD)
+    // Funnel E: Player and Details Moments controls
     // -------------------------------------------------------------------------
 
     private boolean installMomentsFunnel(
@@ -1336,15 +1336,7 @@ public final class NetflixUiDeclutter {
         }
     }
 
-    /**
-     * Resolves {@code SnapshotMutableStateImpl.setValue(Object)}:
-     * <ol>
-     *   <li>Explicit {@code setMethodName} from profile (when R8 splits getter/setter names).</li>
-     *   <li>Legacy {@code getMethodName} (same-name builds where getter and setter share a name).</li>
-     *   <li>Safe structural fallback: unique declared {@code public void <m>(Object)} on
-     *       {@code stateClass}, excluding {@code equals}, bridge, synthetic, and static methods.</li>
-     * </ol>
-     */
+    /** Touches the Compose snapshot state through the live getter target discovered for this APK. */
     private void touchSnapshotState() {
         Object state = composeRevisionState;
         Method getter = snapshotGetMethod;
