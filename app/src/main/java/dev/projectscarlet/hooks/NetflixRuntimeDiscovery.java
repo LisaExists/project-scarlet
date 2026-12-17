@@ -1646,8 +1646,7 @@ public final class NetflixRuntimeDiscovery {
     ) {
         if (type instanceof Class<?>) {
             Class<?> candidate = (Class<?>) type;
-            return candidate == elementBase || candidate.isAssignableFrom(elementBase)
-                    || elementBase.isAssignableFrom(candidate);
+            return candidate == elementBase || elementBase.isAssignableFrom(candidate);
         }
         if (type instanceof java.lang.reflect.ParameterizedType) {
             return isElementTypeArgument(
