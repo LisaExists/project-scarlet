@@ -1140,7 +1140,7 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("owner.getDeclaredMethods()", resolver)
         self.assertIn("sha256File(apkPath)", resolver)
 
-        self.assertIn('implementation("org.luckypray:dexkit:2.3.1")', self.build_gradle)
+        self.assertIn('implementation("org.luckypray:dexkit:2.3.0")', self.build_gradle)
         self.assertIn("NetflixRuntimeDiscovery.resolve(", self.scarlet_module)
         self.assertIn("PREF_RUNTIME_DISCOVERY_FINGERPRINT", self.scarlet_module)
         self.assertIn("PREF_RUNTIME_DISCOVERY_CACHE", self.scarlet_module)
