@@ -876,17 +876,11 @@ class NetflixUiDeclutterContractTests(unittest.TestCase):
         self.assertIn('", momentsEnabled=", ", isMomentsForAdsPlanEnabled=", sbA, this.u, this.t', ntd)
         self.assertIn('", liveInteractiveMomentsEnabled=", ", areAnimationsEnabled=", sbA, this.k, this.q', ntd)
 
-        for sym in (
-            "SYM_MOMENTS_FEATURES_CLASS",
-            "SYM_MOMENTS_FEATURES_ENABLED_METHOD",
-            "SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS",
-            "SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD",
-            "SYM_PLAYER_FEATURE_FLAGS_CLASS",
-            "SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD",
-            "SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD",
-        ):
-            with self.subTest(symbol=sym):
-                self.assertIn(sym, declutter)
+        self.assertIn("SYM_PLAYER_FEATURE_FLAGS_CLASS", declutter)
+        self.assertIn("SYM_PLAYER_FEATURE_FLAGS_CONSTRUCTOR", declutter)
+        self.assertIn("getConstructorTarget", declutter)
+        self.assertIn("arguments[2] = Boolean.FALSE", declutter)
+        self.assertIn("arguments[3] = Boolean.FALSE", declutter)
 
 
 class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
@@ -1102,6 +1096,9 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("CONTENT_MENU_BUILDER_ANCHOR", resolver)
         self.assertIn("SYM_BOTTOM_TAB_IMPLEMENTATION_CLASS_PREFIX", resolver)
         self.assertIn("discoverMomentsFlagFields", resolver)
+        self.assertIn("findUniqueDeclaredConstructor", resolver)
+        self.assertIn("isPlayerFeatureFlagsConstructor", resolver)
+        self.assertIn("SYM_PLAYER_FEATURE_FLAGS_CONSTRUCTOR", resolver)
         self.assertIn('"pauseAdPayloadField"', resolver)
         self.assertIn("public final Method vodIngestMethod", resolver)
         self.assertIn("public final Map<String, Class<?>> resolvedClasses", resolver)
