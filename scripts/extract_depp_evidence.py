@@ -65,7 +65,7 @@ def main() -> int:
             class_match = CLASS_RE.match(line)
             if class_match:
                 current_class = class_match.group(1)
-                if re.search(r"\blEN(?:<|\b)", line) or "InterfaceC0384lEt" in line or "InterfaceC0422lGk" in line:
+                if re.search(r"\blEN(?:<|\b)", line):
                     class_rows.append((
                         package, current_class, path.relative_to(args.sources).as_posix(), line.strip()
                     ))
@@ -115,7 +115,10 @@ def main() -> int:
 
     selected = args.out / "selected-java"
     selected.mkdir(parents=True, exist_ok=True)
+    # Keep every file containing a method whose signature exposes lEN, even when the
+    # interface/class declaration itself has no obfuscated type in its header.
     names = {Path(row[2]).name for row in class_rows}
+    names.update(Path(row[2]).name for row in candidates)
     for path in files:
         if path.name not in names:
             continue
