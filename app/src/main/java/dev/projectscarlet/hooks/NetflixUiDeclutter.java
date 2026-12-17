@@ -1106,9 +1106,23 @@ public final class NetflixUiDeclutter {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
             Class<?> genreIface = Class.forName(GENRE_ITEM_INTERFACE, false, classLoader);
-            Method getIdMethod = genreIface.getMethod("getId");
-            if (getIdMethod.getReturnType() != String.class) {
-                throw new NoSuchMethodException("GenreItem.getId does not return String");
+            Method getIdMethod = null;
+            for (Method method : genreIface.getMethods()) {
+                if (method.isSynthetic() || method.isBridge()
+                        || Modifier.isStatic(method.getModifiers())
+                        || method.getParameterTypes().length != 0
+                        || method.getReturnType() != String.class) {
+                    continue;
+                }
+                if (getIdMethod != null) {
+                    throw new NoSuchMethodException(
+                            "GenreItem exposes multiple zero-argument String methods");
+                }
+                getIdMethod = method;
+            }
+            if (getIdMethod == null) {
+                throw new NoSuchMethodException(
+                        "GenreItem has no unique zero-argument String identifier method");
             }
             getIdMethod.setAccessible(true);
 
