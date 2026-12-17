@@ -57,9 +57,7 @@ Turn off any combination of clutter without leaving awkward blank spaces behind:
 ### What You Need
 - **Android 8.0 or newer**
 - A **rooted device** running **LSPosed** or **Vector** with **libxposed API 102** support
-- **Netflix for Android** (`com.netflix.mediaclient`) — built-in support currently covers:
-  - `9.94.0` (builds `74897` and `74816`)
-  - `9.93.0` (build `74889`)
+- **Netflix for Android** (`com.netflix.mediaclient`). The current static-analysis baseline is `9.96.1` (build `74920`); runtime compatibility still requires device validation. The resolver is not gated to a hardcoded version list.
 
 ### Setup
 1. Grab the latest APK from [GitHub Releases](https://github.com/LisaExists/project-scarlet/releases) and install it.
