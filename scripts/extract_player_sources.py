@@ -30,6 +30,7 @@ FOCUS_FILES = {
     "C0418lGg.java", "C0515lTm.java", "C4086nht.java", "C4138njT.java",
     "C5845oiS.java", "C1946mSt.java", "C5857oik.java", "plZ.java",
     "C4078nhj.java", "C4705nxl.java", "C4066nhX.java", "C3855ndK.java",
+    "GenreItem.java", "DefaultGenreItem.java", "BottomTab.java",
     "C4024ngh.java", "C5204oPe.java", "C5201oPb.java", "C5220oPx.java",
     # Process services and Binder/service-connection classes observed in the cold-start log.
     "dQb.java", "dQc.java", "dQh.java", "dQe.java", "dQi.java", "dQj.java",
