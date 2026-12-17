@@ -93,6 +93,7 @@ public final class NetflixRuntimeSymbols {
     public static final String SYM_BOTTOM_TAB_IMPLEMENTATION_CLASS_PREFIX = "bottomTabImplementation";
     public static final String SYM_CONTENT_BAR_BUILDER_CLASS = "contentBarBuilderClass";
     public static final String SYM_CONTENT_BAR_BUILDER_METHOD = "contentBarBuilderMethod";
+    public static final String SYM_GENRE_ITEM_IDENTIFIER_METHOD = "genreItemIdentifierMethod";
     public static final String SYM_MOMENTS_FEATURES_CLASS = "momentsFeaturesClass";
     public static final String SYM_MOMENTS_FEATURES_ENABLED_METHOD = "momentsFeaturesEnabledMethod";
     public static final String SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS = "playerFeatureFlagsBuilderClass";
