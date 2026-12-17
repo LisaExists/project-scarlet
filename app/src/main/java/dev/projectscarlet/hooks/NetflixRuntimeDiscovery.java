@@ -51,7 +51,7 @@ public final class NetflixRuntimeDiscovery {
     private static final String PINOT_COMPOSITE_ELEMENT_ANCHOR =
             "PinotCompositeSectionData(type=";
     private static final String CONTENT_MENU_BUILDER_ANCHOR = "contentMenu";
-    private static final int RUNTIME_CACHE_SCHEMA = 6;
+    private static final int RUNTIME_CACHE_SCHEMA = 7;
     private static final String BOTTOM_TAB_INTERFACE =
             "com.netflix.android.widgetry.widget.tabs.BottomTab";
 
@@ -1429,6 +1429,8 @@ public final class NetflixRuntimeDiscovery {
                 if (candidate.getReturnType() != boolean.class
                         || !java.util.Arrays.equals(candidate.getParameterTypes(),
                                 new Class<?>[]{elementBase})
+                        || Modifier.isAbstract(candidate.getModifiers())
+                        || candidate.getDeclaringClass().isInterface()
                         || candidate.isBridge() || candidate.isSynthetic()) {
                     continue;
                 }
