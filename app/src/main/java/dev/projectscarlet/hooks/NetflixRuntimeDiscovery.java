@@ -536,6 +536,9 @@ public final class NetflixRuntimeDiscovery {
                 constructors.put("pauseAdEventConstructor", pauseCtor);
                 pauseCtor.setAccessible(true);
                 symbols.put("pauseAdEventConstructor", pauseCtor.getName());
+                Field payloadField = findUniqueField(
+                        pauseEvent, field -> field.getType() == pauseCtor.getParameterTypes()[0]);
+                putField(symbols, fields, "pauseAdPayloadField", payloadField);
             }
         }
 
