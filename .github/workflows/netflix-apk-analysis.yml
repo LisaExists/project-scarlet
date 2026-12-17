@@ -7,6 +7,9 @@ on:
       - ".github/workflows/netflix-apk-analysis.yml"
       - "tools/fetch_netflix_apk.py"
       - "scripts/extract_ad_evidence.py"
+      - "scripts/extract_player_flow.py"
+      - "scripts/extract_player_sources.py"
+      - "scripts/scan_dex_class_defs.py"
   pull_request:
     types: [opened, synchronize, reopened]
   workflow_dispatch:
@@ -158,6 +161,27 @@ jobs:
             cat analysis-report/report.md
           } >> "$GITHUB_STEP_SUMMARY"
           cat analysis-report/report.md
+
+      - name: Extract runtime-discovery source and DEX evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/extract_player_flow.py \
+            --sources jadx-output/sources \
+            --out analysis-report/player-flow
+          python scripts/extract_player_sources.py \
+            --sources jadx-output/sources \
+            --out analysis-report/player-source-evidence \
+            --max-contexts 250
+          python scripts/scan_dex_class_defs.py \
+            --apk "$APK_PATH" \
+            --out analysis-report/dex-class-defs
+          {
+            echo ""
+            echo "## Runtime-discovery evidence"
+            echo "- Focused class/method indexes and bounded source excerpts were generated from the same Google Play APK."
+            echo "- DEX class definitions were scanned across all packaged DEX files."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload structural evidence and APK metadata
         uses: actions/upload-artifact@v4
