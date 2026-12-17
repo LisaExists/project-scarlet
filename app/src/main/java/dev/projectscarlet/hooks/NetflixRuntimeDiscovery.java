@@ -690,7 +690,7 @@ public final class NetflixRuntimeDiscovery {
         // Resolve DEPP's element accessors, section logging metadata and filter entry point
         // from the live element/container contracts. Missing or ambiguous members remain
         // absent, so the corresponding declutter funnel fails closed.
-        discoverDeppTargets(bridge, classes, symbols, methods, fields);
+        discoverDeppTargets(bridge, classLoader, classes, symbols, methods, fields);
 
         Class<?> advertsClass = vodIngestMethod == null
                 ? null : vodIngestMethod.getParameterTypes()[1];
@@ -1228,6 +1228,7 @@ public final class NetflixRuntimeDiscovery {
 
     private static void discoverDeppTargets(
             DexKitBridge bridge,
+            ClassLoader classLoader,
             Map<String, Class<?>> classes,
             Map<String, String> symbols,
             Map<String, Method> methods,
@@ -1236,116 +1237,199 @@ public final class NetflixRuntimeDiscovery {
         Class<?> elementBase = classes.get(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS);
         if (elementBase == null) return;
 
-        Method typeMethod = null;
-        Method dataMethod = null;
-        if (bridge == null) {
-            typeMethod = findNamedDeclaredMethod(elementBase,
-                    symbols.get(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_TYPE_METHOD));
-            dataMethod = findNamedDeclaredMethod(elementBase,
-                    symbols.get(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_DATA_METHOD));
-        } else {
-            typeMethod = findUniqueDeclaredMethod(elementBase, method ->
-                    !Modifier.isStatic(method.getModifiers())
-                            && method.getParameterTypes().length == 0
-                            && method.getReturnType() == String.class);
-            dataMethod = findUniqueDeclaredMethod(elementBase, method ->
-                    !Modifier.isStatic(method.getModifiers())
-                            && method.getParameterTypes().length == 0
-                            && !method.getReturnType().isPrimitive()
-                            && method.getReturnType() != void.class
-                            && method.getReturnType() != String.class
-                            && method.getReturnType() != Object.class);
+        Class<?> serverElement = classes.get(NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS);
+        Class<?> sectionData = classes.get(NetflixRuntimeSymbols.SYM_PINOT_SECTION_DATA_CLASS);
+        Class<?> loggingData = classes.get(NetflixRuntimeSymbols.SYM_PINOT_LOGGING_DATA_CLASS);
+
+        if (bridge != null) {
+            if (sectionData == null) {
+                sectionData = uniqueClass(bridge, classLoader, "PinotSectionData(__typename=");
+                putClass(symbols, classes, NetflixRuntimeSymbols.SYM_PINOT_SECTION_DATA_CLASS,
+                        sectionData);
+            }
+            if (loggingData == null) {
+                loggingData = uniqueClass(bridge, classLoader, "LoggingData(__typename=");
+                putClass(symbols, classes, NetflixRuntimeSymbols.SYM_PINOT_LOGGING_DATA_CLASS,
+                        loggingData);
+            }
         }
-        putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_TYPE_METHOD,
-                typeMethod);
+
+        // The data accessor is the unique zero-argument base method whose declared return
+        // contract accepts the semantically discovered PinotSectionData implementation.
+        Method dataMethod = bridge == null
+                ? findNamedDeclaredMethod(elementBase,
+                        symbols.get(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_DATA_METHOD))
+                : findUniqueDeclaredMethod(elementBase, method ->
+                        !Modifier.isStatic(method.getModifiers())
+                                && method.getParameterTypes().length == 0
+                                && sectionData != null
+                                && method.getReturnType().isAssignableFrom(sectionData));
         putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_DATA_METHOD,
                 dataMethod);
 
-        // The DEPP data accessor's declared return type is the section payload contract.
-        // Its nested logging object is accepted only when both sides of the field relation
-        // are unique and the leaf is a non-static String field.
-        Class<?> sectionData = dataMethod == null ? null : dataMethod.getReturnType();
-        if (sectionData != null && sectionData != Object.class) {
-            symbols.put(NetflixRuntimeSymbols.SYM_PINOT_SECTION_DATA_CLASS,
-                    sectionData.getName());
-            classes.put(NetflixRuntimeSymbols.SYM_PINOT_SECTION_DATA_CLASS, sectionData);
+        // Both DEPP type and identity accessors return String. Resolve the type accessor by
+        // tracing which concrete server-element getter reads the first String field emitted
+        // after the data/context fields in its diagnostic toString().
+        Method typeMethod = bridge == null
+                ? findNamedDeclaredMethod(elementBase,
+                        symbols.get(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_TYPE_METHOD))
+                : resolveDeppElementTypeMethod(bridge, elementBase, serverElement);
+        putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_TYPE_METHOD,
+                typeMethod);
 
-            Field loggingField = null;
-            if (bridge == null) {
-                loggingField = findNamedField(sectionData,
-                        symbols.get(NetflixRuntimeSymbols.SYM_PINOT_SECTION_LOGGING_FIELD));
-            } else {
-                loggingField = findUniqueField(sectionData, field ->
-                        !Modifier.isStatic(field.getModifiers())
-                                && !field.getType().isPrimitive()
-                                && field.getType() != String.class
-                                && findUniqueField(field.getType(), nested ->
-                                        !Modifier.isStatic(nested.getModifiers())
-                                                && nested.getType() == String.class) != null);
-            }
+        if (sectionData != null && loggingData != null) {
+            Field loggingField = bridge == null
+                    ? findNamedField(sectionData,
+                            symbols.get(NetflixRuntimeSymbols.SYM_PINOT_SECTION_LOGGING_FIELD))
+                    : findUniqueField(sectionData, field ->
+                            !Modifier.isStatic(field.getModifiers())
+                                    && field.getType() == loggingData);
             putField(symbols, fields, NetflixRuntimeSymbols.SYM_PINOT_SECTION_LOGGING_FIELD,
                     loggingField);
 
-            if (loggingField != null) {
-                Field featureField = bridge == null
-                        ? findNamedField(loggingField.getType(),
-                                symbols.get(NetflixRuntimeSymbols.SYM_PINOT_LOGGING_FEATURE_FIELD))
-                        : findUniqueField(loggingField.getType(), field ->
-                                !Modifier.isStatic(field.getModifiers())
-                                        && field.getType() == String.class);
-                putField(symbols, fields,
-                        NetflixRuntimeSymbols.SYM_PINOT_LOGGING_FEATURE_FIELD, featureField);
-            }
+            Field featureField = bridge == null
+                    ? findNamedField(loggingData,
+                            symbols.get(NetflixRuntimeSymbols.SYM_PINOT_LOGGING_FEATURE_FIELD))
+                    : resolveLoggingFeatureField(bridge, loggingData);
+            putField(symbols, fields, NetflixRuntimeSymbols.SYM_PINOT_LOGGING_FEATURE_FIELD,
+                    featureField);
         }
 
-        // The filter registry is the unique static boolean predicate accepting the DEPP
-        // element base. Do not select among multiple candidates: that would risk intercepting
-        // unrelated filtering logic.
+        // Resolve the DEPP skip predicate by its complete executable contract. A single
+        // candidate is required across the DEX; ambiguity deliberately disables this funnel.
         Class<?> registryClass = classes.get(NetflixRuntimeSymbols.SYM_DEPP_FILTER_REGISTRY_CLASS);
-        Method skipMethod = null;
-        if (bridge == null) {
-            skipMethod = findNamedDeclaredMethod(registryClass,
-                    symbols.get(NetflixRuntimeSymbols.SYM_DEPP_FILTER_SKIP_METHOD),
-                    elementBase);
-        } else {
-            try {
-                var matches = bridge.findMethod(FindMethod.create().matcher(
-                        MethodMatcher.create()
-                                .modifiers(Modifier.STATIC)
-                                .returnType("boolean")
-                                .paramTypes(elementBase.getName())));
-                if (matches != null) {
-                    for (MethodData data : matches) {
-                        Method candidate = data.getMethodInstance(
-                                elementBase.getClassLoader());
-                        if (candidate.getReturnType() != boolean.class
-                                || !Modifier.isStatic(candidate.getModifiers())
-                                || !java.util.Arrays.equals(candidate.getParameterTypes(),
-                                        new Class<?>[]{elementBase})) {
-                            continue;
-                        }
-                        if (skipMethod != null) {
-                            skipMethod = null;
-                            registryClass = null;
-                            break;
-                        }
-                        skipMethod = candidate;
-                        registryClass = candidate.getDeclaringClass();
-                    }
-                }
-            } catch (Throwable ignored) {
-                skipMethod = null;
-                registryClass = null;
-            }
-        }
-        if (registryClass != null && skipMethod != null
-                && skipMethod.getDeclaringClass() == registryClass) {
-            symbols.put(NetflixRuntimeSymbols.SYM_DEPP_FILTER_REGISTRY_CLASS,
-                    registryClass.getName());
-            classes.put(NetflixRuntimeSymbols.SYM_DEPP_FILTER_REGISTRY_CLASS, registryClass);
+        Method skipMethod = bridge == null
+                ? findNamedDeclaredMethod(registryClass,
+                        symbols.get(NetflixRuntimeSymbols.SYM_DEPP_FILTER_SKIP_METHOD), elementBase)
+                : resolveUniqueDeppSkipMethod(bridge, elementBase, classLoader);
+        if (skipMethod != null) {
+            registryClass = skipMethod.getDeclaringClass();
+            putClass(symbols, classes, NetflixRuntimeSymbols.SYM_DEPP_FILTER_REGISTRY_CLASS,
+                    registryClass);
             putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_DEPP_FILTER_SKIP_METHOD,
                     skipMethod);
         }
+    }
+
+    private static Method resolveDeppElementTypeMethod(
+            DexKitBridge bridge, Class<?> elementBase, Class<?> serverElement
+    ) {
+        if (elementBase == null || serverElement == null) return null;
+        try {
+            var toStringMatches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().declaredClass(serverElement.getName())
+                            .usingStrings(PINOT_SERVER_ELEMENT_ANCHOR)));
+            if (toStringMatches == null || toStringMatches.size() != 1) return null;
+            List<UsingFieldData> toStringFields = toStringMatches.get(0).getUsingFields();
+            if (toStringFields == null) return null;
+
+            FieldData typeField = null;
+            for (UsingFieldData used : toStringFields) {
+                FieldData field = used.getField();
+                if (field != null && "java.lang.String".equals(field.getTypeName())) {
+                    typeField = field;
+                    break;
+                }
+            }
+            if (typeField == null) return null;
+
+            Method match = null;
+            for (Method baseMethod : elementBase.getDeclaredMethods()) {
+                if (baseMethod.isBridge() || baseMethod.isSynthetic()
+                        || !Modifier.isAbstract(baseMethod.getModifiers())
+                        || baseMethod.getReturnType() != String.class
+                        || baseMethod.getParameterTypes().length != 0) {
+                    continue;
+                }
+                var implementationMatches = bridge.findMethod(FindMethod.create().matcher(
+                        MethodMatcher.create().declaredClass(serverElement.getName())
+                                .name(baseMethod.getName())
+                                .returnType(String.class.getName())
+                                .paramTypes()));
+                if (implementationMatches == null || implementationMatches.size() != 1) continue;
+                List<UsingFieldData> usedFields = implementationMatches.get(0).getUsingFields();
+                if (usedFields == null) continue;
+                boolean readsTypeField = false;
+                for (UsingFieldData used : usedFields) {
+                    FieldData field = used.getField();
+                    if (field != null
+                            && serverElement.getName().equals(field.getClassName())
+                            && typeField.getName().equals(field.getName())
+                            && typeField.getTypeName().equals(field.getTypeName())) {
+                        readsTypeField = true;
+                        break;
+                    }
+                }
+                if (!readsTypeField) continue;
+                if (match != null) return null;
+                baseMethod.setAccessible(true);
+                match = baseMethod;
+            }
+            return match;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Field resolveLoggingFeatureField(DexKitBridge bridge, Class<?> loggingData) {
+        if (loggingData == null) return null;
+        try {
+            var matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().declaredClass(loggingData.getName())
+                            .usingStrings("LoggingData(__typename=", ", trackId=", ", feature=")));
+            if (matches == null || matches.size() != 1) return null;
+            List<UsingFieldData> usedFields = matches.get(0).getUsingFields();
+            if (usedFields == null) return null;
+
+            FieldData feature = null;
+            // In the generated LoggingData toString, feature is the final String member
+            // after __typename and trackId. Select that field by semantic rendering order.
+            for (UsingFieldData used : usedFields) {
+                FieldData field = used.getField();
+                if (field != null && "java.lang.String".equals(field.getTypeName())) {
+                    feature = field;
+                }
+            }
+            if (feature == null || !loggingData.getName().equals(feature.getClassName())) return null;
+            return findNamedField(loggingData, feature.getName());
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Method resolveUniqueDeppSkipMethod(
+            DexKitBridge bridge, Class<?> elementBase, ClassLoader classLoader
+    ) {
+        if (elementBase == null) return null;
+        try {
+            var matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().returnType("boolean")
+                            .paramTypes(elementBase.getName())));
+            if (matches == null) return null;
+            Method match = null;
+            for (MethodData data : matches) {
+                Method candidate = data.getMethodInstance(classLoader);
+                if (candidate.getReturnType() != boolean.class
+                        || !java.util.Arrays.equals(candidate.getParameterTypes(),
+                                new Class<?>[]{elementBase})
+                        || candidate.isBridge() || candidate.isSynthetic()) {
+                    continue;
+                }
+                if (match != null) return null;
+                candidate.setAccessible(true);
+                match = candidate;
+            }
+            return match;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void putClass(Map<String, String> symbols, Map<String, Class<?>> classes,
+                                 String key, Class<?> value) {
+        if (value == null) return;
+        symbols.put(key, value.getName());
+        classes.put(key, value);
     }
 
     private static Method findNamedDeclaredMethod(Class<?> owner, String name,
