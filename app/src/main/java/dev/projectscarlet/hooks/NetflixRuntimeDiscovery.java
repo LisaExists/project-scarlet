@@ -636,6 +636,7 @@ public final class NetflixRuntimeDiscovery {
 
             Map<String, Class<?>> candidates = new java.util.TreeMap<>();
             Map<String, Method> callbackMethods = new java.util.TreeMap<>();
+            java.util.Set<String> ambiguousOwners = new java.util.HashSet<>();
             for (MethodData data : matches) {
                 try {
                     Method callback = data.getMethodInstance(classLoader);
@@ -650,10 +651,12 @@ public final class NetflixRuntimeDiscovery {
                         continue;
                     }
                     String ownerName = owner.getName();
+                    if (ambiguousOwners.contains(ownerName)) continue;
                     if (callbackMethods.containsKey(ownerName)) {
                         // An owner with more than one candidate callback method is ambiguous.
                         callbackMethods.remove(ownerName);
                         candidates.remove(ownerName);
+                        ambiguousOwners.add(ownerName);
                         continue;
                     }
                     candidates.put(ownerName, owner);
