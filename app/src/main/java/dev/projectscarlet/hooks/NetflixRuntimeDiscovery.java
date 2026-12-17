@@ -283,36 +283,31 @@ public final class NetflixRuntimeDiscovery {
                 NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS, symbols, resolvedClasses,
                 "SimpleVideoView", "%s detachPlaybackSession %s", "setSubtitleTrackById");
 
-        // The current Play Store build uses PinotServerElement (lGG) over the shared
-        // DEPP element base (lEN), and PinotCompositeSectionData implements the children
-        // contract. Resolve these by their diagnostic renderings, then retain only their
-        // runtime Class objects and the stable cache keys.
+        // Resolve the concrete server element and optional composite container by their
+        // generated diagnostic renderings. The concrete server element itself is a valid
+        // DEPP element subclass and is preferred when the separate composite model is absent.
         Class<?> serverElementClass = uniqueClass(
                 bridge, classLoader, PINOT_SERVER_ELEMENT_ANCHOR);
         if (serverElementClass != null) {
-            symbols.put(NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS,
-                    serverElementClass.getName());
-            resolvedClasses.put(NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS,
-                    serverElementClass);
+            putClass(symbols, resolvedClasses,
+                    NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS, serverElementClass);
         }
 
         Class<?> compositeElementClass = uniqueClass(
                 bridge, classLoader, PINOT_COMPOSITE_ELEMENT_ANCHOR);
-        if (compositeElementClass != null) {
-            Class<?> elementBase = compositeElementClass.getSuperclass();
+        Class<?> deppElementClass = serverElementClass != null
+                ? serverElementClass : compositeElementClass;
+        if (deppElementClass != null) {
+            Class<?> elementBase = deppElementClass.getSuperclass();
             if (elementBase != null && elementBase != Object.class) {
-                symbols.put(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS,
-                        elementBase.getName());
-                resolvedClasses.put(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS,
-                        elementBase);
+                putClass(symbols, resolvedClasses,
+                        NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS, elementBase);
             }
             Class<?> containerInterface = findUniqueListContainerInterface(
-                    compositeElementClass.getInterfaces());
+                    deppElementClass.getInterfaces());
             if (containerInterface != null) {
-                symbols.put(NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_INTERFACE,
-                        containerInterface.getName());
-                resolvedClasses.put(NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_INTERFACE,
-                        containerInterface);
+                putClass(symbols, resolvedClasses,
+                        NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_INTERFACE, containerInterface);
                 Method children = findUniqueDeclaredMethod(containerInterface, method ->
                         method.getParameterTypes().length == 0
                                 && List.class.isAssignableFrom(method.getReturnType()));
