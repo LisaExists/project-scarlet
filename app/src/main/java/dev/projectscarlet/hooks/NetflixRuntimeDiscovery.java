@@ -505,6 +505,41 @@ public final class NetflixRuntimeDiscovery {
         return symbols;
     }
 
+    private static Method findUniqueBrokerSkipMethod(
+            DexKitBridge bridge, Class<?> broker, Class<?> ingestOwner, ClassLoader classLoader
+    ) {
+        if (broker == null || ingestOwner == null) return null;
+        try {
+            var matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().declaredClass(broker.getName())
+                            .returnType("void").paramTypes("long", "long")));
+            if (matches == null || matches.isEmpty()) return null;
+
+            Method match = null;
+            for (MethodData data : matches) {
+                boolean usesIngestCoordinator = false;
+                List<UsingFieldData> usedFields = data.getUsingFields();
+                if (usedFields == null) continue;
+                for (UsingFieldData usedField : usedFields) {
+                    FieldData field = usedField.getField();
+                    if (broker.getName().equals(field.getClassName())
+                            && ingestOwner.getName().equals(field.getTypeName())) {
+                        usesIngestCoordinator = true;
+                        break;
+                    }
+                }
+                if (!usesIngestCoordinator) continue;
+                Method candidate = data.getMethodInstance(classLoader);
+                if (!isVoidSignature(candidate, long.class, long.class)) continue;
+                if (match != null) return null;
+                match = candidate;
+            }
+            return match;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private static void discoverCallbackImplementations(
             DexKitBridge bridge,
             ClassLoader classLoader,
@@ -643,8 +678,9 @@ public final class NetflixRuntimeDiscovery {
                     findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, long.class, java.util.ArrayList.class)));
             putMethod(symbols, methods, "adPlaygraphSkipToIndexMethod",
                     findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, int.class, long.class, long.class)));
+            Class<?> ingestOwner = classes.get(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS);
             putMethod(symbols, methods, "adPlaygraphSkipBreakMethod",
-                    findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, long.class, long.class)));
+                    findUniqueBrokerSkipMethod(bridge, broker, ingestOwner, classLoader));
         }
 
         // Hawkins Compose and Android View color resolvers.
