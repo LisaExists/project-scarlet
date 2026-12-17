@@ -122,10 +122,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p analysis-dex
+          unzip -p "$APK_PATH" classes3.dex > analysis-dex/classes3.dex
           unzip -p "$APK_PATH" classes4.dex > analysis-dex/classes4.dex
+          test -s analysis-dex/classes3.dex
           test -s analysis-dex/classes4.dex
+          echo "classes3.dex size: $(stat -c '%s' analysis-dex/classes3.dex) bytes"
           echo "classes4.dex size: $(stat -c '%s' analysis-dex/classes4.dex) bytes"
-          sha256sum analysis-dex/classes4.dex | tee analysis-dex/classes4.sha256
+          sha256sum analysis-dex/classes3.dex analysis-dex/classes4.dex | tee analysis-dex/player-depp.sha256
 
       - name: Decompile player DEX only
         continue-on-error: true
@@ -137,18 +140,18 @@ jobs:
             2>&1 | tee targeted-jadx.log
           mkdir -p targeted-jadx/resources
 
-      - name: Decompile APK-wide cross-DEX sources
+      - name: Decompile DEPP cross-DEX sources
         continue-on-error: true
         shell: bash
         run: |
           set -uo pipefail
           mkdir -p apk-wide-jadx
           if "$JADX_BIN" --show-bad-code --threads-count 2 \
-              --output-dir apk-wide-jadx "$APK_PATH" \
+              --output-dir apk-wide-jadx analysis-dex/classes3.dex analysis-dex/classes4.dex \
               2>&1 | tee apk-wide-jadx.log; then
-            echo "APK-wide JADX pass completed cleanly."
+            echo "Targeted DEPP/Pinot cross-DEX JADX pass completed cleanly."
           else
-            echo "APK-wide JADX returned a non-zero status; preserving partial sources."
+            echo "Targeted cross-DEX JADX returned a non-zero status; preserving partial sources."
           fi
           test -d apk-wide-jadx/sources
 
@@ -194,7 +197,7 @@ jobs:
           else
             echo "APK-wide JADX source directory was not produced." > analysis-report/apk-wide-pass-status.txt
           fi
-          cp analysis-dex/classes4.sha256 analysis-report/
+          cp analysis-dex/player-depp.sha256 analysis-report/
           python scripts/scan_dex_class_defs.py --apk "$APK_PATH" --out analysis-report/dex-class-defs
           SCARLET_EVIDENCE_DIR=analysis-report python -m unittest discover -s tests -p 'test_*.py' -v
           if grep -q "ERROR - finished with errors" targeted-jadx.log; then
@@ -206,7 +209,7 @@ jobs:
             echo "# Project Scarlet — targeted Netflix player DEX run"
             echo ""
             echo "- APK SHA-256: $APK_SHA256"
-            echo "- DEX scope: classes4.dex only"
+            echo "- DEX scope: classes3.dex + classes4.dex (DEPP/Pinot model + player pipeline)"
             echo "- JADX: $("$JADX_BIN" --version)"
             echo ""
             cat analysis-report/report.md
