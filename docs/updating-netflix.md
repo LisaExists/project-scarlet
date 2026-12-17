@@ -21,7 +21,7 @@ The resolver contains semantic anchors for these target families:
 - **Hawkins theming:** color, dimension, typography, and view-token resolvers.
 - **Compose theming:** text styles, font weight/family, text units, snapshot state, corner/shape, border, spacing, and padding primitives.
 - **Android Views and Epoxy:** outline providers, Netflix button and image-border components, text views, and item decorations.
-- **UI declutter:** DEPP element/container contracts, section data, billboard controller, bottom-tab models, top-chip builder, and Moments feature contracts.
+- **UI declutter:** Pinot/DEPP element and container interfaces, Billboard controllers, the Home content-menu builder, BottomTab implementations, and the PlayerFeatureFlags Moments constructor. The generic DEPP row-skip/filter entrypoint is not yet resolved on the verified 9.96.1 APK, so the broad section-filter funnel remains fail-closed.
 - **Playback QoL:** player UI/top-bar state, content advisory, brightness state/events, post-play experience, and action-event models.
 
 Discovery stores symbolic keys owned by Project Scarlet. NetflixRuntimeTargets holds the current process's live objects and semantic symbol map. Consumers receive this object directly; no hook component resolves a target by looking up a version-specific profile.
@@ -75,6 +75,18 @@ Older .scarlet.json backups may contain a customMappingJson field. That field is
 7. Add tests for the semantic anchor, structural checks, ambiguous matches, cache rebinding, and fail-closed behavior.
 
 A new Netflix version must never require adding a version/hash mapping entry. If the evidence is not strong enough to distinguish one target safely, omit the symbol and keep the dependent feature disabled.
+
+## Play Store analysis workflow
+
+The three Netflix analysis workflows acquire the current base APK from Google Play using the same EFF `apkeep` and AAS-token path used by the former mapping updater:
+
+- `.github/workflows/netflix-apk-analysis.yml`
+- `.github/workflows/netflix-targeted-dex-analysis.yml`
+- `.github/workflows/netflix-callback-source-extraction.yml`
+
+They call `tools/fetch_netflix_apk.py --source google-play` and use the repository Actions secrets `GOOGLE_PLAY_EMAIL` and `GOOGLE_PLAY_AAS_TOKEN`. APKMirror is not used as a fallback. The workflow records the downloaded APK SHA-256, version, and DEX evidence so resolver changes can be traced to the exact Play Store artifact.
+
+The runtime resolvers have been checked against Netflix 9.96.1 (build 74920), APK SHA-256 `f0511d591cec4b6662aaf171505997027a39c5f4e9204e840b3695b455f1fb56`. The VOD hydration anchor is in a nested class, the playgraph skip-break overload is disambiguated by its broker-to-ingest field reference, the Home chip identifier is resolved through the content-menu builder call graph, and Moments flags are cleared at the matching PlayerFeatureFlags constructor.
 
 ## Verification
 
