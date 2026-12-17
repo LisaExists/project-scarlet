@@ -1137,7 +1137,7 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
             self.assertNotIn("NetflixMappingProfile", hook)
 
         self.assertNotIn("NetflixBuildRegistry", self.scarlet_module)
-        self.assertIn("getMethodInstance(classLoader)", resolver)
+        self.assertIn("owner.getDeclaredMethods()", resolver)
         self.assertIn("sha256File(apkPath)", resolver)
 
         self.assertIn('implementation("org.luckypray:dexkit:2.3.1")', self.build_gradle)
