@@ -101,15 +101,20 @@
 
     <string name="status_runtime_discovery_cached_title">Runtime discovery cached</string>
     <string name="status_runtime_discovery_cached_detail">The last Netflix launch resolved %1$d runtime targets for Netflix %2$s. The cache is revalidated against the installed APK on the next launch.</string>
+    <string name="status_runtime_discovery_active_title">Scarlet active • Runtime discovery ready</string>
+    <string name="status_runtime_discovery_active_detail">DexKit resolves and caches hook targets automatically inside Netflix %1$s on launch. No mapping file is required.</string>
     <string name="status_runtime_discovery_waiting_title">Waiting for Netflix discovery</string>
     <string name="status_runtime_discovery_waiting_detail">Open Netflix once. Project Scarlet will inspect its installed DEX at runtime; no version-specific mapping file is required.</string>
     <string name="runtime_discovery_card_title">DexKit Runtime Discovery</string>
     <string name="runtime_discovery_badge_not_installed">Not Installed</string>
     <string name="runtime_discovery_badge_cached">Targets Cached</string>
+    <string name="runtime_discovery_badge_active">Active</string>
     <string name="runtime_discovery_badge_pending">Launch Netflix</string>
     <string name="runtime_discovery_fingerprint_format">APK SHA-256  %1$s…</string>
+    <string name="runtime_discovery_fingerprint_active">Cached locally inside Netflix on launch</string>
     <string name="runtime_discovery_fingerprint_pending">Waiting for the first Netflix launch</string>
     <string name="runtime_discovery_cached_format">Last scan: %1$d runtime symbols cached</string>
+    <string name="runtime_discovery_active_detail">Targets are resolved by DexKit inside Netflix and cached locally per APK; automatically invalidated when Netflix updates.</string>
     <string name="runtime_discovery_pending_detail">Launch Netflix to discover targets automatically. The cache is invalidated when the installed APK changes.</string>
     <string name="runtime_discovery_copy_payload_format">Netflix %1$s (%2$d)\nDexKit symbols cached: %3$d\nAPK SHA-256: %4$s</string>
     <string name="runtime_discovery_copy_success">Runtime discovery info copied</string>

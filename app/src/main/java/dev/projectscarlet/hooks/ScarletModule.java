@@ -30,7 +30,6 @@ public final class ScarletModule extends XposedModule {
     private String targetDataDir;
     private ClassLoader targetClassLoader;
     private String discoveryError;
-    private NetflixMappingProfile activeProfile;
     private NetflixRuntimeTargets activeTargets;
     private boolean unsupportedLogged;
     private SharedPreferences remotePreferences;
@@ -79,7 +78,6 @@ public final class ScarletModule extends XposedModule {
             preferenceListener = (preferences, key) -> {
                 if (key == null
                         || ScarletConfig.PREF_DEBUG_LOGGING.equals(key)
-                        || ScarletConfig.PREF_CUSTOM_MAPPING_JSON.equals(key)
                         || ScarletConfig.PREF_OBSERVE_AD_BREAK_CALLBACKS.equals(key)
                         || ScarletConfig.PREF_OBSERVE_AD_PLAYGRAPH.equals(key)
                         || ScarletConfig.PREF_BLOCK_VIDEO_ADS.equals(key)
@@ -119,8 +117,10 @@ public final class ScarletModule extends XposedModule {
             }
             reconcilePreference(remotePreferences);
         } catch (Throwable error) {
-            log(Log.ERROR, TAG, "Could not initialize Scarlet hooks: "
-                    + error.getClass().getSimpleName());
+            String message = error.getMessage();
+            log(Log.WARN, TAG, "Could not initialize Scarlet hooks: "
+                    + error.getClass().getSimpleName()
+                    + (message != null && !message.isEmpty() ? ": " + message : ""));
             disableAllHooks();
         }
     }
@@ -143,8 +143,8 @@ public final class ScarletModule extends XposedModule {
             qolEngine.setDebugLogging(debugLogging);
         }
 
-        NetflixMappingProfile resolvedProfile = activeProfile;
-        if (resolvedProfile == null || activeTargets == null) {
+        NetflixRuntimeTargets resolvedTargets = activeTargets;
+        if (resolvedTargets == null) {
             File[] localCacheFiles = resolveLocalCacheFiles(targetDataDir);
             String[] localCache = readLocalDiscoveryCache(localCacheFiles);
             String cachedFingerprint = localCache != null
@@ -156,19 +156,14 @@ public final class ScarletModule extends XposedModule {
             NetflixRuntimeDiscovery.Result discovery = NetflixRuntimeDiscovery.resolve(
                     detectedApkPath,
                     targetClassLoader,
-                    null,
                     cachedFingerprint,
                     cachedJson,
                     resolveModuleNativeLibDir()
             );
             discoveryError = discovery.error;
-            if (discovery.isUsable() && discovery.targets != null) {
-                resolvedProfile = discovery.profile;
-                activeProfile = resolvedProfile;
-                activeTargets = discovery.targets;
-                if (probe != null) {
-                    probe.setRuntimeTargets(discovery.targets);
-                }
+            if (discovery.isUsable()) {
+                resolvedTargets = discovery.targets;
+                activeTargets = resolvedTargets;
                 if (vodAdBreakBlocker != null) {
                     vodAdBreakBlocker.setRuntimeTargets(discovery.targets);
                 }
@@ -181,18 +176,13 @@ public final class ScarletModule extends XposedModule {
                 if (themeEngine != null) {
                     themeEngine.setRuntimeTargets(discovery.targets);
                 }
-                if (uiDeclutter != null) {
-                    uiDeclutter.setRuntimeTargets(discovery.targets);
-                }
-                if (qolEngine != null) {
-                    qolEngine.setRuntimeTargets(discovery.targets);
-                }
-                setProfileOnAllHooks(resolvedProfile);
+                setRuntimeTargetsOnAllHooks(resolvedTargets);
+                boolean cacheWriteOk = false;
                 if (!discovery.fromCache && discovery.apkFingerprint != null
                         && discovery.cacheJson != null) {
                     // Remote preferences are read-only in libxposed API 102 target processes;
                     // persist the verified cache inside Netflix's own writable app cache dir.
-                    writeLocalDiscoveryCache(
+                    cacheWriteOk = writeLocalDiscoveryCache(
                             localCacheFiles,
                             discovery.apkFingerprint,
                             discovery.cacheJson
@@ -200,17 +190,26 @@ public final class ScarletModule extends XposedModule {
                 }
                 unsupportedLogged = false;
                 if (debugLogging) {
-                    log(Log.INFO, TAG, "Resolved " + resolvedProfile.symbolCount()
-                            + " Netflix symbols using DexKit"
-                            + (discovery.fromCache ? " (cache)." : "."));
+                    log(Log.INFO, TAG, "DexKit discovery ok ("
+                            + (discovery.fromCache ? "cache" : "fresh")
+                            + "): symbols=" + resolvedTargets.getSymbols().size()
+                            + " vod=" + (resolvedTargets.hasMethod(
+                                    NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD) ? 1 : 0)
+                            + " pause=" + (resolvedTargets.hasConstructor(
+                                    "pauseAdEventConstructor") ? 1 : 0)
+                            + " theme=" + (resolvedTargets.hasMethod(
+                                    NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_METHOD) ? 1 : 0)
+                            + " declutter=" + (resolvedTargets.hasDeclutterSymbols() ? 1 : 0)
+                            + " qol=" + (resolvedTargets.hasClass(
+                                    NetflixRuntimeSymbols.SYM_PLAYER_UI_STATE_CLASS) ? 1 : 0)
+                            + " colors=" + resolvedTargets.getResourceColorRoles().size()
+                            + (discovery.fromCache ? "" : " cacheWriteOk=" + cacheWriteOk));
                 }
             } else {
-                activeProfile = null;
                 activeTargets = null;
-                clearRuntimeTargetsOnAllHooks();
-                setProfileOnAllHooks(null);
+                setRuntimeTargetsOnAllHooks(null);
                 disableAllHooks();
-                if (debugLogging && !unsupportedLogged) {
+                if (!unsupportedLogged) {
                     unsupportedLogged = true;
                     log(Log.WARN, TAG, "Runtime discovery did not find safe hook targets: "
                             + (discoveryError == null ? "unknown reason" : discoveryError));
@@ -322,140 +321,38 @@ public final class ScarletModule extends XposedModule {
     }
 
     static File[] resolveLocalCacheFiles(String dataDir) {
-        String effectiveDataDir = (dataDir != null && !dataDir.isEmpty())
-                ? dataDir
-                : ("/data/user/0/" + ScarletConfig.TARGET_PACKAGE);
-        return new File[]{
-                new File(new File(effectiveDataDir, "cache"), LOCAL_DISCOVERY_CACHE_FILE),
-                new File(new File(effectiveDataDir, "code_cache"), LOCAL_DISCOVERY_CACHE_FILE)
-        };
+        return NetflixRuntimeDiscovery.resolveLocalCacheFiles(dataDir, ScarletConfig.TARGET_PACKAGE);
     }
 
     static String[] readLocalDiscoveryCache(File[] cacheFiles) {
-        if (cacheFiles == null) {
-            return null;
-        }
-        for (File cacheFile : cacheFiles) {
-            String[] parsed = readLocalDiscoveryCache(cacheFile);
-            if (parsed != null) {
-                return parsed;
-            }
-        }
-        return null;
-    }
-
-    static String[] readLocalDiscoveryCache(File cacheFile) {
-        if (cacheFile == null) {
-            return null;
-        }
-        try {
-            if (!cacheFile.isFile()) {
-                return null;
-            }
-            long length = cacheFile.length();
-            if (length <= 0L || length > MAX_LOCAL_CACHE_BYTES) {
-                return null;
-            }
-            byte[] bytes;
-            try (FileInputStream in = new FileInputStream(cacheFile);
-                 ByteArrayOutputStream out = new ByteArrayOutputStream((int) length)) {
-                byte[] buffer = new byte[4096];
-                int read;
-                while ((read = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, read);
-                }
-                bytes = out.toByteArray();
-            }
-            String content = new String(bytes, StandardCharsets.UTF_8);
-            int newline = content.indexOf('\n');
-            if (newline <= 0 || newline + 1 >= content.length()) {
-                return null;
-            }
-            String fingerprint = content.substring(0, newline).trim();
-            String cacheJson = content.substring(newline + 1).trim();
-            if (fingerprint.isEmpty() || cacheJson.isEmpty()) {
-                return null;
-            }
-            return new String[]{fingerprint, cacheJson};
-        } catch (Throwable ignored) {
-            return null;
-        }
+        return NetflixRuntimeDiscovery.readLocalDiscoveryCache(cacheFiles);
     }
 
     static boolean writeLocalDiscoveryCache(File[] cacheFiles, String fingerprint, String cacheJson) {
-        if (cacheFiles == null) {
-            return false;
-        }
-        for (File cacheFile : cacheFiles) {
-            if (writeLocalDiscoveryCache(cacheFile, fingerprint, cacheJson)) {
-                return true;
-            }
-        }
-        return false;
+        return NetflixRuntimeDiscovery.writeLocalDiscoveryCache(cacheFiles, fingerprint, cacheJson);
     }
 
-    static boolean writeLocalDiscoveryCache(File cacheFile, String fingerprint, String cacheJson) {
-        if (cacheFile == null
-                || fingerprint == null || fingerprint.isEmpty()
-                || cacheJson == null || cacheJson.isEmpty()) {
-            return false;
-        }
-        try {
-            File parent = cacheFile.getParentFile();
-            if (parent != null && !parent.exists()) {
-                parent.mkdirs();
-            }
-            byte[] payload = (fingerprint.trim() + "\n" + cacheJson).getBytes(StandardCharsets.UTF_8);
-            File tempFile = new File(parent, cacheFile.getName() + ".tmp");
-            try (FileOutputStream out = new FileOutputStream(tempFile)) {
-                out.write(payload);
-            }
-            if (!tempFile.renameTo(cacheFile)) {
-                try (FileOutputStream out = new FileOutputStream(cacheFile)) {
-                    out.write(payload);
-                }
-                tempFile.delete();
-            }
-            return cacheFile.isFile() && cacheFile.length() > 0L;
-        } catch (Throwable ignored) {
-            // Best-effort local cache persistence must never break hooks.
-            return false;
-        }
-    }
-
-    private void clearRuntimeTargetsOnAllHooks() {
+    private void setRuntimeTargetsOnAllHooks(NetflixRuntimeTargets targets) {
         if (probe != null) {
-            probe.setRuntimeTargets(null);
+            probe.setRuntimeTargets(targets);
         }
         if (playgraphProbe != null) {
-            playgraphProbe.setRuntimeTargets(null);
+            playgraphProbe.setRuntimeTargets(targets);
         }
         if (vodAdBreakBlocker != null) {
-            vodAdBreakBlocker.setRuntimeTargets(null);
+            vodAdBreakBlocker.setRuntimeTargets(targets);
         }
         if (pauseAdBlocker != null) {
-            pauseAdBlocker.setRuntimeTargets(null);
+            pauseAdBlocker.setRuntimeTargets(targets);
         }
         if (themeEngine != null) {
-            themeEngine.setRuntimeTargets(null);
+            themeEngine.setRuntimeTargets(targets);
         }
         if (uiDeclutter != null) {
-            uiDeclutter.setRuntimeTargets(null);
+            uiDeclutter.setRuntimeTargets(targets);
         }
         if (qolEngine != null) {
-            qolEngine.setRuntimeTargets(null);
-        }
-    }
-
-    private void setProfileOnAllHooks(NetflixMappingProfile profile) {
-        if (probe != null) {
-            probe.setMappingProfile(profile);
-        }
-        if (uiDeclutter != null) {
-            uiDeclutter.setMappingProfile(profile);
-        }
-        if (qolEngine != null) {
-            qolEngine.setMappingProfile(profile);
+            qolEngine.setRuntimeTargets(targets);
         }
     }
 

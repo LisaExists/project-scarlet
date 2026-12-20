@@ -33,12 +33,17 @@ class Netflix993AdBreakEvidenceTests(unittest.TestCase):
                 raise unittest.SkipTest(
                     f"Missing evidence file: {path}. Set SCARLET_EVIDENCE_DIR to the extracted report directory."
                 )
+        cls.dex_digest = cls.dex_fingerprint.read_text(encoding="utf-8").split()[0].lower()
+        if cls.dex_digest != EXPECTED_DEX_SHA256:
+            raise unittest.SkipTest(
+                "Netflix 9.93 fixture assertions do not apply to this Play Store APK "
+                f"(classes4.dex SHA-256: {cls.dex_digest})."
+            )
         cls.hierarchy = read_tsv(cls.hierarchy_path)
         cls.methods = read_tsv(cls.methods_path)
 
     def test_exact_player_dex_fingerprint(self) -> None:
-        digest = self.dex_fingerprint.read_text(encoding="utf-8").split()[0]
-        self.assertEqual(EXPECTED_DEX_SHA256, digest)
+        self.assertEqual(EXPECTED_DEX_SHA256, self.dex_digest)
 
     def test_callback_base_and_interface_are_present(self) -> None:
         rows = [
@@ -106,6 +111,28 @@ class Netflix993AdBreakEvidenceTests(unittest.TestCase):
         self.assertEqual(1, len(rows))
         self.assertIn("InterfaceC1224kaW", rows[0]["implements"])
         self.assertNotIn("InterfaceC1217kaW", rows[0]["implements"])
+
+
+class CurrentPlayStoreDexEvidenceTests(unittest.TestCase):
+    """Version-independent checks for evidence generated from the APK fetched in CI."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        duplicates_path = EVIDENCE_DIR / "dex-class-defs" / "duplicate-class-defs.tsv"
+        summary_path = EVIDENCE_DIR / "dex-class-defs" / "dex-summary.tsv"
+        for path in (duplicates_path, summary_path):
+            if not path.is_file():
+                raise unittest.SkipTest(f"Missing current-APK DEX evidence: {path}")
+        cls.duplicates = read_tsv(duplicates_path)
+        cls.dex_summary = read_tsv(summary_path)
+
+    def test_play_store_apk_has_no_duplicate_class_definitions(self) -> None:
+        self.assertEqual([], self.duplicates)
+
+    def test_play_store_apk_contains_multiple_dex_files(self) -> None:
+        dex_names = {row["dex"] for row in self.dex_summary}
+        self.assertIn("classes.dex", dex_names)
+        self.assertGreaterEqual(len(dex_names), 4)
 
 
 if __name__ == "__main__":

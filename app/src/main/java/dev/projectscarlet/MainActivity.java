@@ -140,50 +140,32 @@ public final class MainActivity extends AppCompatActivity
         final long versionCode;
         final String sourceDir;
         final long lastUpdateTime;
-        final String classes4Sha256;
-        final boolean hashingInProgress;
-
         InstalledNetflixInfo(
                 boolean installed,
                 String versionName,
                 long versionCode,
                 String sourceDir,
-                long lastUpdateTime,
-                String classes4Sha256,
-                boolean hashingInProgress
+                long lastUpdateTime
         ) {
             this.installed = installed;
             this.versionName = versionName;
             this.versionCode = versionCode;
             this.sourceDir = sourceDir;
             this.lastUpdateTime = lastUpdateTime;
-            this.classes4Sha256 = classes4Sha256;
-            this.hashingInProgress = hashingInProgress;
         }
 
         static InstalledNetflixInfo notInstalled() {
-            return new InstalledNetflixInfo(false, null, 0L, null, 0L, null, false);
-        }
-
-        static InstalledNetflixInfo checking(
-                String versionName,
-                long versionCode,
-                String sourceDir,
-                long lastUpdateTime
-        ) {
-            return new InstalledNetflixInfo(
-                    true, versionName, versionCode, sourceDir, lastUpdateTime, null, true);
+            return new InstalledNetflixInfo(false, null, 0L, null, 0L);
         }
 
         static InstalledNetflixInfo resolved(
                 String versionName,
                 long versionCode,
                 String sourceDir,
-                long lastUpdateTime,
-                String classes4Sha256
+                long lastUpdateTime
         ) {
             return new InstalledNetflixInfo(
-                    true, versionName, versionCode, sourceDir, lastUpdateTime, classes4Sha256, false);
+                    true, versionName, versionCode, sourceDir, lastUpdateTime);
         }
 
         String displayVersionName() {
@@ -1009,8 +991,6 @@ public final class MainActivity extends AppCompatActivity
                 updateThemePreviewStrip(savedCss, canToggle, canToggle && customThemeEnabled);
                 updateDeclutterHeaderSummary(canToggle);
 
-                // Legacy mapping profiles are retained only for old backup data; runtime hooks
-                // deliberately ignore them and resolve installed DEX symbols through DexKit.
             }
         } catch (Throwable error) {
             latestServiceSnapshot = ServiceSnapshot.error(error.getClass().getSimpleName());
@@ -1062,7 +1042,7 @@ public final class MainActivity extends AppCompatActivity
         // Version metadata is informational only. Hook compatibility is resolved inside the
         // Netflix process by DexKit, not by hashing classes4.dex or matching a profile registry.
         installedNetflixInfo = InstalledNetflixInfo.resolved(
-                versionName, versionCode, sourceDir, lastUpdateTime, null);
+                versionName, versionCode, sourceDir, lastUpdateTime);
         renderStatusHero();
         renderNetflixMappingCard();
     }
@@ -1132,8 +1112,8 @@ public final class MainActivity extends AppCompatActivity
         int cachedTargets = runtimeDiscoveredSymbolCount();
         if (cachedTargets > 0) {
             applyStatusHero(
-                    HeroTone.ATTENTION,
-                    R.drawable.ic_info,
+                    HeroTone.HEALTHY,
+                    R.drawable.ic_check_circle,
                     getString(R.string.status_runtime_discovery_cached_title),
                     frameworkLine,
                     getString(
@@ -1143,11 +1123,13 @@ public final class MainActivity extends AppCompatActivity
             );
         } else {
             applyStatusHero(
-                    HeroTone.ATTENTION,
-                    R.drawable.ic_info,
-                    getString(R.string.status_runtime_discovery_waiting_title),
+                    HeroTone.HEALTHY,
+                    R.drawable.ic_check_circle,
+                    getString(R.string.status_runtime_discovery_active_title),
                     frameworkLine,
-                    getString(R.string.status_runtime_discovery_waiting_detail)
+                    getString(
+                            R.string.status_runtime_discovery_active_detail,
+                            installedNetflixInfo.displayVersionName())
             );
         }
     }
@@ -1176,11 +1158,16 @@ public final class MainActivity extends AppCompatActivity
 
         String fingerprint = runtimeDiscoveryFingerprint == null
                 ? "" : runtimeDiscoveryFingerprint.trim();
+        boolean moduleReady = latestServiceSnapshot.connected
+                && latestServiceSnapshot.apiSupported
+                && latestServiceSnapshot.isStrictNetflixScope();
         if (fingerprint.length() >= 12) {
             mappingInstalledHash.setText(getString(
                     R.string.runtime_discovery_fingerprint_format,
                     fingerprint.substring(0, 12)
             ));
+        } else if (moduleReady) {
+            mappingInstalledHash.setText(R.string.runtime_discovery_fingerprint_active);
         } else {
             mappingInstalledHash.setText(R.string.runtime_discovery_fingerprint_pending);
         }
@@ -1195,6 +1182,14 @@ public final class MainActivity extends AppCompatActivity
             mappingCompatBadge.setText(R.string.runtime_discovery_badge_cached);
             mappingActiveProfile.setText(getString(
                     R.string.runtime_discovery_cached_format, cachedTargets));
+        } else if (moduleReady) {
+            applyPillColors(
+                    mappingCompatBadge,
+                    com.google.android.material.R.attr.colorPrimaryContainer,
+                    com.google.android.material.R.attr.colorOnPrimaryContainer
+            );
+            mappingCompatBadge.setText(R.string.runtime_discovery_badge_active);
+            mappingActiveProfile.setText(R.string.runtime_discovery_active_detail);
         } else {
             applyPillColors(
                     mappingCompatBadge,
@@ -1587,7 +1582,7 @@ public final class MainActivity extends AppCompatActivity
     }
 
     // -------------------------------------------------------------------------
-    // Phase 1-3 QoL Controls, .scarlet.json Backup/Restore & Mapping Updates
+    // Phase 1-3 QoL Controls and .scarlet.json Backup/Restore
     // -------------------------------------------------------------------------
 
     private void setQolControls(

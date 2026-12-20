@@ -1,11 +1,10 @@
 # Project Scarlet Theme System — Developer Documentation
 
-This document describes the architecture, data model, CSS parser, Netflix 9.93.0 runtime hooks, live preview pipeline, customization workflows, testing strategy, and intentional safety exclusions of the Project Scarlet Theme System (`dev.projectscarlet`).
+This document describes the architecture, data model, CSS parser, runtime-discovered Netflix hooks, live preview pipeline, customization workflows, testing strategy, and intentional safety exclusions of the Project Scarlet Theme System (`dev.projectscarlet`).
 
-> **Scope & Build Pinning**: All runtime hooks are strictly scoped to `com.netflix.mediaclient` `9.93.0` (build `74889`, `classes4.dex` SHA-256 `46240b89fcc0924457f4776784edc176b4c9f092d371e52f370734e573601d76`), disabled by default, quiet by default, and **fail closed** on unknown builds or core reflection mismatches.
+> **Runtime scope:** Hooks are restricted to `com.netflix.mediaclient`, disabled by default, quiet by default, and **fail closed** when semantic targets are missing or ambiguous. The installed APK is fingerprinted and DexKit resolves target classes/members at runtime; release names and DEX hashes are not compatibility gates.
 
-
-> **Runtime migration status (December 2026):** The legacy 9.93.0 mappings described below are historical implementation details and test fixtures, not a current runtime compatibility guarantee. The DexKit migration now resolves selected ad-blocking and playgraph targets directly from the installed APK. Theme/Hawkins methods, player UI classes, and AAPT2 resource IDs do not yet have runtime resolvers on this branch, so those theme hooks must remain fail-closed until that separate discovery work is complete. See [Netflix Runtime Discovery](updating-netflix.md) for the current resolver lifecycle and supported target set.
+> **Historical evidence:** The 9.93.0 decompilation references and resource IDs in this document record the investigation that identified the original hook behavior. They are not runtime constants, mapping entries, or a promise that those obfuscated names persist. Current code uses `NetflixRuntimeSymbols` and `NetflixRuntimeTargets`; see [Netflix Runtime Discovery](updating-netflix.md).
 
 ---
 
@@ -15,8 +14,8 @@ This document describes the architecture, data model, CSS parser, Netflix 9.93.0
 2. [`ScarletTheme` Schema & Extensibility](#2-scarlettheme-schema--extensibility)
 3. [`ScarletThemeCss` Parser & Formatter](#3-scarletthemecss-parser--formatter)
 4. [Token Derivation, Alpha Preservation & Guards](#4-token-derivation-alpha-preservation--guards)
-5. [Netflix 9.93.0 Runtime Mappings (Android & Hawkins Compose)](#5-netflix-9930-runtime-mappings-android--hawkins-compose)
-6. [Hook Safety, Build Pinning & Fail-Closed Design](#6-hook-safety-build-pinning--fail-closed-design)
+5. [Historical Netflix Target Evidence (Android & Hawkins Compose)](#5-historical-netflix-target-evidence-android--hawkins-compose)
+6. [Hook Safety, Runtime Discovery & Fail-Closed Design](#6-hook-safety-runtime-discovery--fail-closed-design)
 7. [Supported Colour Properties (12 Tokens)](#7-supported-colour-properties-12-tokens)
 8. [Supported Structural, Layout & Typography Properties (8 Tokens)](#8-supported-structural-layout--typography-properties-8-tokens)
 9. [Built-in Presets & Official Catppuccin Palettes](#9-built-in-presets--official-catppuccin-palettes)
@@ -77,7 +76,7 @@ flowchart LR
 | `ScarletThemeCss` | `app/src/main/java/dev/projectscarlet/theme/ScarletThemeCss.java` | Pure-Java CSS custom-property parser, validator, derived-token generator, and lossless `:root { ... }` formatter. |
 | `CustomThemeStore` | `app/src/main/java/dev/projectscarlet/theme/CustomThemeStore.java` | Local private JSON-backed `SharedPreferences` (`scarlet_custom_themes`) for user-saved custom themes (never modifies built-in presets). |
 | `ScarletModule` | `app/src/main/java/dev/projectscarlet/hooks/ScarletModule.java` | Xposed API 102 entry point inside `com.netflix.mediaclient`; listens to Remote Preferences and enables `NetflixThemeEngine` whenever `enableCustomTheme || previewThemeActive`. |
-| `NetflixThemeEngine` | `app/src/main/java/dev/projectscarlet/hooks/NetflixThemeEngine.java` | Installs build-pinned Hawkins Compose, Compose shape/border/spacing primitive, Android View/Epoxy/Resources, Activity window, letterboxing lock, and collapsible Floating Preview Panel hooks; triggers live Compose recomposition (`o.ayz.d`/`o.ayw.a`) and active View tree invalidation. |
+| `NetflixThemeEngine` | `app/src/main/java/dev/projectscarlet/hooks/NetflixThemeEngine.java` | Installs feature hooks only from the current `NetflixRuntimeTargets`; Hawkins, Compose, View/Epoxy, Activity, and player targets are semantically discovered and structurally validated before use. |
 | `ThemeEditorActivity` | `app/src/main/java/dev/projectscarlet/ThemeEditorActivity.java` | Material 3 categorized Theme Studio (`Colours`, `Appearance`, `CSS`), Saved Themes manager, In-Netflix Live Preview launcher, and `PREF_PREVIEW_TOKEN`-authenticated HUD callback handler (with `EXTRA_PREVIEW_DRAFT_CSS` round-trip). |
 | `ThemeTokenSpecimenView` | `app/src/main/java/dev/projectscarlet/ThemeTokenSpecimenView.java` | Honest Material 3 token & style specimen (8 labeled swatch pills + real Android `GradientDrawable`/`TextView` samples over a checkerboard backdrop) styled live by `ScarletTheme`'s production resolvers. Replaces the old `NetflixPreviewView` Canvas mockup. |
 
@@ -230,9 +229,9 @@ When a CSS theme omits secondary color tokens, `ScarletThemeCss.buildColorsWithD
 
 ---
 
-## 5. Netflix 9.93.0 Runtime Mappings (Android & Hawkins Compose)
+## 5. Historical Netflix Target Evidence (Android & Hawkins Compose)
 
-All hook targets below were verified directly against decompiled Netflix `9.93.0` (build `74889`).
+The following class and member names are historical evidence from the Netflix `9.93.0` (build `74889`) decompilation. They explain the behavior and structural shapes used when designing semantic resolvers. **They are not looked up by name at runtime and must not be copied into runtime hook code.** Current discovery uses stable strings, class relationships, and structural signatures.
 
 ### Compose Hawkins & Primitive Hooks
 
@@ -258,37 +257,27 @@ All hook targets below were verified directly against decompiled Netflix `9.93.0
 | **XML & Programmatic Shapes** | Android Framework & `classes3.dex` | `GradientDrawable.{setCornerRadius, setCornerRadii, setStroke, inflate}` & `o.gTJ.<init>(o.gTG)` | Scales View `<shape>` corners (guarded by `shouldScaleGradientCornerPx`, `< 999px`), stroke widths (`resolveBorderWidthPx`), and `o.gTJ` ripple `ShapeDrawable` mask (`RoundRectShape`). |
 | **Epoxy List Spacing** | `classes.dex` | `o.bXm.getItemOffsets(Rect, View, RecyclerView, RecyclerView.s)` | Scales Epoxy `ItemDecoration` insets via `resolveSpacingPx` (skipping video player contexts); refreshed live via `RecyclerView.invalidateItemDecorations()`. |
 | **View Typography** | `classes2.dex` & `classes3.dex` | `o.fRJ.e(View, Token$d)` & `o.gTW.<init>(Context, AttributeSet, int)` | Applies `fontScale`, `fontFamily` + `fontWeightOffset` (`Typeface.create(base, weight, italic)` on API 28+), and `letterSpacingSp` to Hawkins Views and `NetflixTextView` (`o.gTW`) using `WeakHashMap` baselines. |
-| **Android Resources & Attributes** | Android Framework | `Resources.getColor`, `Resources.getColorStateList`, `TypedArray.getColor`, `TypedArray.getColorStateList`, `Resources.Theme.resolveAttribute` | Remaps verified Netflix 9.93.0 `0x7f06xxxx` color IDs via `resolveResourceColor(..., !isVideoPlayerResumed())` (single-state `ColorStateList`s only via `shouldRemapColorStateList`), plus a scoped `isNetflixBrandRedRgb` fallback for `0x7f06xxxx` and `0x7f04xxxx` color attributes. |
+| **Android Resources & Attributes** | Android Framework | `Resources.getColor`, `Resources.getColorStateList`, `TypedArray.getColor`, `TypedArray.getColorStateList`, `Resources.Theme.resolveAttribute` | Resolves semantic color roles from the currently loaded Netflix resource entry names. Unknown resources remain unchanged; no release-specific resource IDs or RGB heuristics are used. Stateful selectors are left untouched. |
 | **Activity Window & Panel** | Android Framework | `Activity.onResume()` & `Activity.onWindowFocusChanged(boolean)` | Tracks current resumed `Activity`, applies status/nav/opaque `DecorView` colors on non-player activities, locks video player windows to `#FF000000`, and syncs the collapsible Floating Preview Panel (guarded by `HUD_BUILD_DEPTH`). |
-| **Letterboxing Guards** | Framework + `classes3.dex` | `View.setBackgroundColor(int)` (`0x7f0b00a8`), `o.jfT.onAttachedToWindow()`, `o.jfX.<init>(Context)` | Enforces pure `#FF000000` on `PlayerFragment` root (`0x7f0b00a8`), `PlaylistVideoView` (`o.jfT`), and `SimpleVideoView` (`o.jfX`). |
+| **Letterboxing Guards** | Framework + runtime-discovered player classes | `View.setBackgroundColor(int)` and discovered player/video-surface classes | Enforces pure `#FF000000` on the discovered player content root and video surfaces; no historical view IDs or obfuscated class names are used as runtime selectors. |
 
-### Verified Netflix 9.93.0 Android Color Resource IDs (`resolveResourceColor`)
+### Runtime Android Resource Role Resolution
 
-| Target Theme Role | Verified `0x7f06xxxx` Resource IDs (Sample / Key IDs) |
-| --- | --- |
-| `--accent` | `0x7f06003e`, `0x7f0609f2`, `0x7f0609b0`, `0x7f0602d4`, `0x7f0604ec`, `0x7f0609e1` (`#e52115` BottomNav badge), `0x7f0609d2` (`#f6121d`), `0x7f0609af`, `0x7f060065` (`#d0021b`) — plus any `0x7f06xxxx` matching `isNetflixBrandRedRgb` (`#E50914`, `#E52115`, `#F6121D`, `#B20710`, `#C11119`, `#D0021B`) |
-| `--accent-pressed` | `0x7f0609d3`, `0x7f060972` (`#b20710`), `0x7f0603ef`, `0x7f0604ae` |
-| `--background` *(guarded off in player)* | `0x7f060033`, `0x7f060023`, `0x7f060024`, `0x7f0604da`, `0x7f060126`, `0x7f060986`, `0x7f0609c6`, `0x7f0609e9`, `0x7f060a1f` |
-| `--nav-bar` *(applies `surfaceOpacity`)* | `0x7f060039`, `0x7f06001c`, `0x7f060091` |
-| `--surface-low` *(applies `surfaceOpacity`)* | `0x7f0604e4`, `0x7f0604f8`, `0x7f060a20`, `0x7f0600ca`, `0x7f060603`, `0x7f060998`, `0x7f0609e5` |
-| `--surface` *(applies `surfaceOpacity`)* | `0x7f06003c` (`#221f1f`), `0x7f060082`, `0x7f0605f6`, `0x7f0605fe`, `0x7f0608cb`, `0x7f0602f4`, `0x7f0602f5`, `0x7f0604d4`, `0x7f0604e6`, `0x7f0600cb`, `0x7f06091a`, `0x7f06091b`, `0x7f0609d5` |
-| `--surface-high` *(applies `surfaceOpacity`)* | `0x7f0600cc`, `0x7f0600b5`, `0x7f0608ca`, `0x7f0600a8`, `0x7f0600cd`, `0x7f0609b2`, `0x7f0600b3`, `0x7f0602f0`, `0x7f060050`, `0x7f0608c9`, `0x7f0605fa`, `0x7f060038`, `0x7f0600ce`, `0x7f0600cf`, and aliases |
-| `--text-primary` | `0x7f060a27`, `0x7f0602c4`, `0x7f0604dd`, `0x7f0609d9`, `0x7f060040`, `0x7f060985`, `0x7f0609ea`, `0x7f0600d7`, `0x7f0604e7`, `0x7f0605f9`, `0x7f0605fb`, and aliases |
-| `--text-secondary` | `0x7f0602d6`, `0x7f060a14`, `0x7f0605f5`, `0x7f0600d6`, `0x7f0605fd`, `0x7f06099a`, `0x7f0609eb`, `0x7f0600d5`, `0x7f0600d4`, `0x7f0600d3`, `0x7f0609bb`, `0x7f0600d2`, `0x7f0600d1`, `0x7f0600d0`, and aliases |
+Resource IDs are process/package artifacts and are not persisted between Netflix releases. The current theme engine obtains resource entry names from the active Netflix Resources object and maps recognized semantic names to Scarlet theme roles. The old ID list from the 9.93.0 investigation is intentionally not used. Unknown entries, non-color resources, and stateful selectors are left unchanged.
 
 ---
 
-## 6. Hook Safety, Build Pinning & Fail-Closed Design
+## 6. Hook Safety, Runtime Discovery & Fail-Closed Design
 
-1. **Exact Build Gate (`Netflix993Build`)**:
-   - Before reflecting on any Netflix symbol, `NetflixThemeEngine.install()` runs `Netflix993Build.matches(apkPath)`.
-   - It opens the base APK `ZipFile`, computes the SHA-256 of `classes4.dex`, and requires an exact match against `46240b89fcc0924457f4776784edc176b4c9f092d371e52f370734e573601d76`. Unknown Netflix versions refuse installation silently (or log a debug warning when `debugLogging = true`).
+1. **APK Fingerprint & DexKit Discovery**:
+   - At process startup, `NetflixRuntimeDiscovery` fingerprints the complete installed APK. The cached symbolic result is accepted only when the fingerprint matches.
+   - On a cache miss, DexKit searches semantic DEX anchors and structural matchers. Unique candidates are rebound through the current Netflix `ClassLoader`; ambiguous or mismatched targets are omitted. No release-specific hash allow-list is consulted.
 2. **Process & Framework Guards (`ScarletModule`)**:
    - Both `onModuleLoaded` and `onPackageReady` immediately return for any process/package other than `com.netflix.mediaclient`.
    - Requires `getApiVersion() >= XposedInterface.API_102` and `(getFrameworkProperties() & PROP_CAP_REMOTE) != 0L`.
    - `META-INF/xposed/module.prop` declares `staticScope=true` with `scope.list` restricted solely to `com.netflix.mediaclient`.
 3. **Fail-Closed Atomic Rollback for Core Hooks**:
-   - Core hooks (`Token.d`, `o.fDg.e`, `o.fRG.a`, `o.fRG.e`, `Resources.getColor`, `Activity.onResume`, `Activity.onWindowFocusChanged`, `View.setBackgroundColor`) are verified and collected into a `pending` list.
+   - Core hooks are installed only after their live runtime targets and framework signatures are validated and collected into a `pending` list.
    - If any core signature check or `module.hook(...)` call throws, the `catch` block immediately unhooks every handle in `pending`, leaves `installed = false`, and logs a single error class name — never leaving half-installed hooks.
    - Optional secondary hook groups (`o.fDf.c`, `Resources.getColorStateList`, `TypedArray.*`, `Resources.Theme.resolveAttribute`, `o.jfT`/`o.jfX`, `o.fDl`, `o.Wr`/`o.Wx`, `o.Gl`/`o.Ge`/`o.Gj`, `o.NA$i`/`o.OT`/`o.Pa`, `o.dSM`/`o.gTY`/`o.gUO`/`o.gUi`/`GradientDrawable`/`o.gTJ`, `o.bXm`, `o.fDL`/`o.fRJ`/`o.gTW`, `o.ayz`) catch and isolate reflection failures individually so core color theming and player window letterboxing locks remain functional even if an optional hook is skipped.
    - **HUD Self-Exclusion Guard**: Building and syncing the Floating Preview Panel increments a thread-local `HUD_BUILD_DEPTH` counter so Scarlet's own `GradientDrawable`/`TextView`/resource lookups are never intercepted by Scarlet's own hooks.

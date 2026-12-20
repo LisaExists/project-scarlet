@@ -35,6 +35,10 @@ on:
         default: ""
         type: string
 
+concurrency:
+  group: android-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 env:
   # Edit APP_VERSION_NAME here to set the default app version for automated builds.
   # Leave APP_VERSION_CODE blank to auto-derive it as major*10000 + minor*100 + patch (e.g. 1.0.0 -> 10000).
@@ -74,7 +78,6 @@ jobs:
           python3 -m unittest
           tests/test_netflix_993_playgraph_signatures.py
           tests/test_netflix_993_adblock_contracts.py
-          tests/test_update_netflix_mappings.py
           tests/test_generate_release_notes.py
           -v
 

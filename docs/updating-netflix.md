@@ -1,74 +1,99 @@
 # Netflix Runtime Discovery
 
-Project Scarlet resolves Netflix implementation targets from the installed APK at runtime. The Netflix process no longer depends on matching a release-specific `classes4.dex` SHA-256 against a built-in profile before any hooks can run.
-
-This document describes the DexKit migration currently implemented in the `feat/dexkit-runtime-discovery` branch. It also distinguishes the hook areas already migrated from areas that still need resolvers.
+Project Scarlet resolves Netflix implementation targets from the installed APK at runtime with DexKit. There is no release-specific mapping JSON, built-in obfuscated-name registry, or classes4.dex compatibility gate. The resolver is intentionally conservative: features whose full target contract cannot be uniquely established remain disabled rather than falling back to an old profile.
 
 ## Runtime lifecycle
 
-1. **Netflix starts.** `ScarletModule` receives the target app's `ClassLoader` and installed APK `sourceDir`.
-2. **Fingerprint and cache check.** The resolver computes SHA-256 over the complete installed APK. The stored JSON cache is considered only when its fingerprint matches.
-3. **Cold discovery.** On a cache miss, DexKit opens the installed APK and searches DEX data using semantic strings and structural matchers.
-4. **Validation.** Candidate results must be unique, loadable through Netflix's class loader, and satisfy their expected parameter/field layout. Ambiguous or incomplete matches are rejected.
-5. **Direct target handoff.** The resolver passes live `Method` and `Class<?>` objects to the hook components. It does not serialize executable objects; the cache stores symbol names and rebinds them on the next process start.
-6. **Fail closed.** Missing targets, changed signatures, or ambiguous candidates leave the corresponding hook unavailable. Partially installed hook sets are rolled back.
+1. **Process entry.** ScarletModule receives the Netflix package's installed APK path and ClassLoader.
+2. **Fingerprint.** The resolver computes SHA-256 over the complete installed APK. A cached symbolic result is considered only when its fingerprint matches.
+3. **Semantic discovery.** On a cache miss, DexKit searches DEX data using stable strings, class relationships, and structural method/field matchers.
+4. **Structural validation.** Candidates must be unique, loadable through Netflix's current class loader, and match the expected parameter, return, constructor, or field shape. Ambiguous results are rejected.
+5. **Live target handoff.** The resolver passes Class, Method, Field, and Constructor objects to feature engines. Executable objects are never persisted; cache names are rebound through the current class loader at process startup.
+6. **Fail closed.** Missing or changed targets leave only the dependent feature unavailable. Hook installation is transactional: partially installed sets are rolled back.
 
-An APK update changes the fingerprint and forces a new discovery pass. Netflix version names and version codes are displayed as informational metadata only; they are not compatibility gates.
+An APK update changes the fingerprint and forces a fresh discovery pass. Netflix version names and version codes are informational only; they are not compatibility gates.
 
-## Targets currently resolved
+## Discovery coverage
 
-| Target | Discovery evidence | Runtime use |
-| --- | --- | --- |
-| VOD ad-ingest method | `HydrationRequestObservation(locationMs=` plus a six-parameter signature check | The returned `Method` is passed directly to `VodAdBreakBlocker`. |
-| Pause-ad event class | `PlayerPaused(pauseAdsPlayerData=` | The returned `Class<?>` is passed directly to `PauseAdBlocker`; the payload constructor is checked by type and uniqueness. |
-| Playgraph broker class | `AdsPlaygraphBroker` | The returned `Class<?>` is passed directly to `AdPlaygraphProbe`. Its methods are resolved by unique parameter and return types, not obfuscated method letters. |
-| Pause metadata class | `bookmarkMs` | Discovered and cached as a runtime class symbol; further feature-specific consumers can be added without a version map. |
-| VOD segment class | `PlaylistTimestamp` | Discovered and cached as a runtime class symbol; not yet used as an independent hook target. |
+The resolver contains semantic anchors for these target families:
 
-The playgraph observer currently resolves these method shapes on the broker class: `void(long, List)`, `void(long, ArrayList)`, `void(int, long, long)`, and `void(long, long)`. Every shape must identify exactly one declared method. If Netflix changes a shape or introduces an ambiguous overload, the observer refuses to install.
+- **Ad handling:** VOD ad-ingest, pause-ad event and metadata, VOD segment, and playgraph broker.
+- **Hawkins theming:** color, dimension, typography, and view-token resolvers.
+- **Compose theming:** text styles, font weight/family, text units, snapshot state, corner/shape, border, spacing, and padding primitives.
+- **Android Views and Epoxy:** outline providers, Netflix button and image-border components, text views, and item decorations.
+- **UI declutter:** Pinot/DEPP element accessors, generic child-list interface, section/logging data fields, the paired DEPP skip registry predicate, Billboard controllers, the Home content-menu builder, BottomTab implementations, and the PlayerFeatureFlags Moments constructor. The 9.96.1 APK's skip predicate is identified structurally by its element-type `Set` and paired filter-interface resolver; runtime behavior still needs device validation.
+- **Playback QoL:** player UI/top-bar state, content advisory, brightness state/events, post-play experience, and action-event models.
 
-## Cache format and validation
+Discovery stores symbolic keys owned by Project Scarlet. NetflixRuntimeTargets holds the current process's live objects and semantic symbol map. Consumers receive this object directly; no hook component resolves a target by looking up a version-specific profile.
 
-The cache contains a JSON map of symbolic keys to class/method names. A separate preference stores the full APK SHA-256. At process startup:
+## Structural checks and ambiguity policy
 
-- the APK is fingerprinted again;
-- cached class names are loaded with the current Netflix `ClassLoader`;
-- the cached VOD method is rebound and its complete signature is rechecked;
-- missing or unresolvable cache entries invalidate the cache and trigger a fresh DexKit scan.
+A semantic string is only a candidate generator, not sufficient proof by itself. Each resolver applies additional checks:
 
-Do not put `Class`, `Method`, or other runtime objects in preferences. They belong to the current process and class loader only.
+- unique candidate count;
+- expected superclass/interface where applicable;
+- method arity, parameter types, and return type;
+- field type and collection element shape where applicable;
+- current class-loader rebinding;
+- executable target accessibility and declaring class.
 
-## Manager status
+If a candidate set contains zero or multiple valid matches, that symbol is omitted. Each feature engine verifies the complete target set it needs before installing hooks. This prevents a partial or guessed match from enabling a feature.
 
-The Manager's old mapping importer, paste flow, reset action, and remote mapping updater have been removed from the runtime-discovery branch. The status card now displays the last discovery cache count and APK fingerprint. The cache count is historical until Netflix starts and validates it against the currently installed APK.
+The VOD ingest target is handed to VodAdBreakBlocker as a live Method. Pause-event and playgraph broker classes are handed to their respective components as live Class objects. Playgraph methods and VOD manifest fields are resolved structurally rather than by obfuscated member letters.
 
-The old `NetflixMappingProfile` type remains as a temporary compatibility adapter for hook components that have not yet been converted. Legacy registry/update tooling may still exist in the repository, but it is no longer consulted by the Netflix process bootstrap or active hook components.
+## Cache format
 
-## Areas not yet migrated
+The cache is a JSON object containing a numeric resolver-schema marker and Scarlet semantic keys mapped to discovered class/member names. The current schema is version 9; increment it whenever target resolution or rebinding semantics change. A separate preference stores the complete APK fingerprint. At process startup:
 
-DexKit can find DEX classes and methods; it does not, by itself, resolve AAPT2 resource IDs. The following work is still required before those feature groups can be considered runtime-discovered:
+- fingerprint the installed APK again;
+- reject the cache if the fingerprint or resolver-schema marker differs;
+- load cached classes with the current Netflix ClassLoader;
+- rebind methods, fields, and constructors;
+- rerun structural validation before exposing the target set;
+- perform a cold DexKit scan if the cache is stale or incomplete.
 
-- **Theme engine:** resolve Hawkins color/dimension methods and player activity/overlay classes semantically; resolve Android resource IDs separately.
-- **UI declutter:** resolve row/presenter/feature classes and hook methods with feature-specific signature checks.
-- **Playback QoL:** resolve skip-intro/recap, post-play, advisory, brightness, and subtitle targets independently.
-- **Optional callback diagnostics:** discover the bridge, callback base, result-envelope, and implementations before enabling those hooks.
+Callback implementations are discovered from concrete, non-static methods accepting the semantically resolved ad-break result envelope. The former release-specific callback base-class name is not required.
 
-Until each feature has its own validated targets, it must remain unavailable rather than falling back to an old version map or hard-coded obfuscated name.
+The DEPP skip predicate is selected from boolean element methods only when its declaring class also owns a non-static `Set` of element types and a paired element-to-filter-interface resolver. This excludes unrelated type classifiers, logging adapters, and feature-specific predicates.
 
-## Adding a new resolver
+Never persist reflected runtime objects. They are scoped to the current process and class loader.
 
-1. Identify a stable semantic string, annotation, interface relationship, or structural signature that survives obfuscation.
-2. Use DexKit to obtain candidates and require a unique match. Do not select the first result.
-3. Resolve the candidate with the installed Netflix class loader.
-4. Validate the complete method/constructor/field shape needed by the hook, including uniqueness.
-5. Add the symbolic name to the discovery cache and the live `Result` object.
-6. Pass the live `Method`, `Constructor`, `Field`, or `Class<?>` directly to the hook component. Avoid re-looking it up by an obfuscated name.
-7. Add contract tests for the semantic anchor, structural validation, cache rebinding, ambiguity handling, and fail-closed behavior.
+## Theme resource roles
 
-A new feature must not require adding a Netflix version/hash entry. If the semantic evidence is not strong enough to distinguish one target safely, leave that feature disabled and improve the resolver rather than guessing.
+Android resource IDs are not treated as stable across APK releases. The theme engine resolves resource roles from the currently loaded Netflix resources and their semantic entry names. Unknown resources are left unchanged. Color-state-list handling also rejects stateful selectors and non-app color resource types. Video player letterboxing remains pure black.
+
+## Manager and backup behavior
+
+The Manager displays runtime-discovery cache state and the last APK fingerprint. It no longer offers mapping import, paste, reset, or remote mapping update actions.
+
+Older .scarlet.json backups may contain a customMappingJson field. That field is ignored during import; executable targets are always rediscovered from the installed Netflix APK. New backups do not export custom mappings.
+
+## Adding a resolver
+
+1. Identify a stable semantic string, annotation, interface relationship, superclass, or structural signature.
+2. Use DexKit to generate candidates. Never select the first result.
+3. Require a unique candidate after applying all structural checks.
+4. Resolve the candidate with the installed Netflix class loader.
+5. Add a Scarlet-owned symbolic key and store the live reflected object in NetflixRuntimeTargets.
+6. Pass the live target to the feature engine. Do not re-look it up by an obfuscated name.
+7. Add tests for the semantic anchor, structural checks, ambiguous matches, cache rebinding, and fail-closed behavior.
+
+A new Netflix version must never require adding a version/hash mapping entry. If the evidence is not strong enough to distinguish one target safely, omit the symbol and keep the dependent feature disabled.
+
+## Play Store analysis workflow
+
+The three Netflix analysis workflows acquire the current base APK from Google Play using the same EFF `apkeep` and AAS-token path used by the former mapping updater:
+
+- `.github/workflows/netflix-apk-analysis.yml`
+- `.github/workflows/netflix-targeted-dex-analysis.yml`
+- `.github/workflows/netflix-callback-source-extraction.yml`
+
+They call `tools/fetch_netflix_apk.py --source google-play` and use the repository Actions secrets `GOOGLE_PLAY_EMAIL` and `GOOGLE_PLAY_AAS_TOKEN`. APKMirror is not used as a fallback. The workflow records the downloaded APK SHA-256, version, and DEX evidence so resolver changes can be traced to the exact Play Store artifact.
+
+The runtime resolvers have been checked against Netflix 9.96.1 (build 74920), APK SHA-256 `f0511d591cec4b6662aaf171505997027a39c5f4e9204e840b3695b455f1fb56`. The VOD hydration anchor is in a nested class, the playgraph skip-break overload is disambiguated by its broker-to-ingest field reference, the Home chip identifier is resolved through the content-menu builder call graph, and Moments flags are cleared at the matching PlayerFeatureFlags constructor.
 
 ## Verification
 
-The pull-request Android workflow runs the Python source contracts and JVM tests, assembles the debug APK, and uploads the APK as an Actions artifact for PR testing. Static APK-analysis jobs are supplemental; they do not publish or install builds.
+The pull-request Android workflow runs Python source-contract tests and JVM unit tests, assembles the debug APK, and uploads the APK as a PR artifact. Static APK-analysis workflows are supplemental and do not publish or install builds.
 
-Before testing a new Netflix release on a device, verify the runtime-discovery logs and enable one migrated hook at a time. A successful build only proves the module compiles and its tests pass; it does not prove a semantic anchor still matches the current Netflix release.
+A successful CI build proves compilation and the tested contracts only. It does not replace runtime validation against a newly updated Netflix APK on a device.

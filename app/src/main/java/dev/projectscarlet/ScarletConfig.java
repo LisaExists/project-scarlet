@@ -24,12 +24,9 @@ public final class ScarletConfig {
     public static final String PREF_PREVIEW_NONCE = "previewThemeNonce";
     /** Per-session random token authenticating preview HUD intents back to ThemeEditorActivity. */
     public static final String PREF_PREVIEW_TOKEN = "previewThemeToken";
-    /** Optional user-imported Netflix build mapping JSON (Schema v1); empty by default. */
     /** Runtime-discovered symbol cache; keyed by the complete installed APK fingerprint. */
     public static final String PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache";
     public static final String PREF_RUNTIME_DISCOVERY_FINGERPRINT = "runtimeDiscoveryFingerprint";
-    /** Deprecated import key retained for backup compatibility only. */
-    public static final String PREF_CUSTOM_MAPPING_JSON = "customMappingJson";
     /** Hide Games bottom tab, top chip, and game shelves/carousels; disabled by default. */
     public static final String PREF_HIDE_GAMES = "hideGames";
     /** Hide Clips/Moments bottom tab, vertical clip/moments rows, and player Moments button; disabled by default. */
@@ -82,10 +79,6 @@ public final class ScarletConfig {
     public static final String LAUNCH_TAB_SEARCH = "search";
     public static final String LAUNCH_TAB_MY_NETFLIX = "my_netflix";
 
-    public static final String MAPPINGS_INDEX_URL =
-            "https://raw.githubusercontent.com/lisaexists/project-scarlet/main/mappings/index.json";
-    public static final String MAPPINGS_RAW_BASE_URL =
-            "https://raw.githubusercontent.com/lisaexists/project-scarlet/main/mappings/";
 
     public static final String ACTION_PREVIEW_APPLY = "dev.projectscarlet.action.PREVIEW_APPLY";
     public static final String ACTION_PREVIEW_DISCARD = "dev.projectscarlet.action.PREVIEW_DISCARD";

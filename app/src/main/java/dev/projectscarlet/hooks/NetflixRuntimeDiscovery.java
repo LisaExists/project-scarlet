@@ -3,6 +3,7 @@ package dev.projectscarlet.hooks;
 import org.luckypray.dexkit.DexKitBridge;
 import org.luckypray.dexkit.query.FindClass;
 import org.luckypray.dexkit.query.FindMethod;
+import org.luckypray.dexkit.query.enums.StringMatchType;
 import org.luckypray.dexkit.query.matchers.ClassMatcher;
 import org.luckypray.dexkit.query.matchers.FieldMatcher;
 import org.luckypray.dexkit.query.matchers.FieldsMatcher;
@@ -21,6 +22,7 @@ import org.luckypray.dexkit.result.UsingNumberData;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -28,7 +30,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
-import java.lang.reflect.WildcardType;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -36,7 +37,6 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -51,35 +51,33 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Discovers Netflix implementation symbols and AAPT2 resource targets from the installed APK
- * at runtime using DexKit semantic queries and pure-Java APK/DEX inspection.
+ * Discovers Netflix implementation symbols from the installed DEX at runtime.
  *
- * <p>Unlike a version-specific build registry, this resolver never compares an installed DEX
- * hash against a release allow-list. Stable semantic evidence (string constants, method/field
- * structure, cross-class type graphs, and resource table palette values) is used to locate
- * candidates, and ambiguous matches are rejected fail-closed.
+ * <p>Unlike the former build registry, this resolver never compares an installed DEX hash
+ * against a version-specific allow-list. Stable semantic evidence (string constants and
+ * method structure) is used to locate candidates, and ambiguous matches are rejected.
+ * The resulting target set contains names and live reflected objects discovered from the current APK.
  */
 public final class NetflixRuntimeDiscovery {
-    static final int CACHE_VERSION = 2;
-
     private static final String VOD_INGEST_ANCHOR =
             "HydrationRequestObservation(locationMs=";
     private static final String PAUSE_EVENT_ANCHOR =
             "PlayerPaused(pauseAdsPlayerData=";
+    private static final String PAUSE_METADATA_ANCHOR = "bookmarkMs";
     private static final String PLAYGRAPH_BROKER_ANCHOR = "AdsPlaygraphBroker";
     private static final String SEGMENT_TIMESTAMP_ANCHOR = "PlaylistTimestamp";
+    private static final String PINOT_SERVER_ELEMENT_ANCHOR =
+            "PinotSectionServerElement(data=";
+    private static final String PINOT_COMPOSITE_ELEMENT_ANCHOR =
+            "PinotCompositeSectionData(type=";
+    private static final String CONTENT_MENU_BUILDER_ANCHOR = "contentMenu";
+    private static final int RUNTIME_CACHE_SCHEMA = 9;
+    private static final String BOTTOM_TAB_INTERFACE =
+            "com.netflix.android.widgetry.widget.tabs.BottomTab";
     private static final String PLAYER_ACTIVITY_NAME =
             "com.netflix.mediaclient.ui.player.PlayerActivity";
     private static final String NETFLIX_ACTIVITY_NAME =
             "com.netflix.mediaclient.android.activity.NetflixActivity";
-    private static final String BOTTOM_TAB_INTERFACE =
-            "com.netflix.android.widgetry.widget.tabs.BottomTab";
-    private static final String BOTTOM_TAB_NAME_CLASS =
-            "com.netflix.android.widgetry.widget.tabs.BottomTab$Name";
-    private static final String USER_MARKS_CONTROLLER_NAME =
-            "com.netflix.mediaclient.ui.moments.impl.UserMarksEpoxyController";
-    private static final String PAUSE_ADS_PLAYER_DATA_NAME =
-            "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData";
     private static final String PARCELABLE_MUTABLE_STATE_NAME =
             "androidx.compose.runtime.ParcelableSnapshotMutableState";
     private static final String NETFLIX_ACTIVITY_RNL_ANCHOR =
@@ -87,13 +85,17 @@ public final class NetflixRuntimeDiscovery {
     private static final String LIGHTBOX_EXTRA_ITEM_ANCHOR =
             "com.netflix.mediaclient.ui.games.impl.lightbox.LightBoxActivity.EXTRA_ITEM";
 
-    /** Dark-theme palette ARGB ints mapped to Scarlet theme color roles. */
+    private static final Set<String> VALID_COLOR_ROLES = Collections.unmodifiableSet(new HashSet<>(
+            Arrays.asList(
+                    "background_black", "background", "surface_low", "surface", "surface_high",
+                    "nav_bar", "accent", "accent_pressed", "text_primary", "text_secondary",
+                    "text_muted", "border"
+            )));
     private static final Map<Integer, String> PALETTE_ARGB_TO_ROLE = buildPaletteRoleMap();
 
     private static volatile boolean nativeLoaded;
 
     public static final class Result {
-        public final NetflixMappingProfile profile;
         /** Exact reflected executable returned by DexKit, ready for Xposed hooking. */
         public final Method vodIngestMethod;
         /** Runtime classes resolved by DexKit and rebound from cache on each process start. */
@@ -105,10 +107,9 @@ public final class NetflixRuntimeDiscovery {
         public final boolean fromCache;
         public final String cacheJson;
 
-        private Result(NetflixMappingProfile profile, Method vodIngestMethod,
+        private Result(Method vodIngestMethod,
                        Map<String, Class<?>> resolvedClasses, NetflixRuntimeTargets targets,
                        String apkFingerprint, String error, boolean fromCache, String cacheJson) {
-            this.profile = profile;
             this.vodIngestMethod = vodIngestMethod;
             this.resolvedClasses = resolvedClasses == null
                     ? Collections.emptyMap()
@@ -121,23 +122,7 @@ public final class NetflixRuntimeDiscovery {
         }
 
         public boolean isUsable() {
-            return profile != null && targets != null;
-        }
-    }
-
-    static final class CachePayload {
-        final int cacheVersion;
-        final Map<String, String> symbols;
-        final int playerRootViewId;
-        final Map<Integer, String> resourceColorRoles;
-
-        CachePayload(int cacheVersion, Map<String, String> symbols,
-                     int playerRootViewId, Map<Integer, String> resourceColorRoles) {
-            this.cacheVersion = cacheVersion;
-            this.symbols = symbols == null ? Collections.emptyMap() : symbols;
-            this.playerRootViewId = playerRootViewId;
-            this.resourceColorRoles = resourceColorRoles == null
-                    ? Collections.emptyMap() : resourceColorRoles;
+            return targets != null && !targets.isEmpty();
         }
     }
 
@@ -146,55 +131,45 @@ public final class NetflixRuntimeDiscovery {
     }
 
     public static Result resolve(String apkPath, ClassLoader classLoader,
-                                 String classes4Sha256, String cachedFingerprint,
-                                 String cachedProfileJson) {
-        return resolve(apkPath, classLoader, classes4Sha256,
-                cachedFingerprint, cachedProfileJson, null);
+                                 String cachedFingerprint,
+                                 String cachedSymbolsJson) {
+        return resolve(apkPath, classLoader, cachedFingerprint, cachedSymbolsJson, null);
     }
 
     public static Result resolve(String apkPath, ClassLoader classLoader,
-                                 String classes4Sha256, String cachedFingerprint,
-                                 String cachedProfileJson, String moduleNativeLibDir) {
+                                 String cachedFingerprint,
+                                 String cachedSymbolsJson,
+                                 String moduleNativeLibDir) {
         String fingerprint = computeDexFingerprint(apkPath);
         if (fingerprint == null) {
-            return new Result(null, null, null, null, null,
+            return new Result(null, null, null, null,
                     "Could not fingerprint installed Netflix APK.", false, null);
         }
 
-        String effectiveClasses4Sha = NetflixMappingProfile.isValidSha256Hex(
-                NetflixMappingProfile.normalizeSha256(classes4Sha256))
-                ? NetflixMappingProfile.normalizeSha256(classes4Sha256)
-                : fingerprint;
-
         if (fingerprint.equalsIgnoreCase(cachedFingerprint)
-                && cachedProfileJson != null && !cachedProfileJson.isEmpty()) {
-            CachePayload cached = parseCache(cachedProfileJson);
-            if (cached != null && cached.cacheVersion == CACHE_VERSION
-                    && !cached.symbols.isEmpty()) {
-                Map<String, String> cachedSymbols = new LinkedHashMap<>(cached.symbols);
-                Map<String, Class<?>> cachedClasses =
-                        resolveCachedClasses(cachedSymbols, classLoader);
-                if (cachedClasses != null) {
-                    Method cachedVodMethod = resolveCachedVodMethod(cachedSymbols, classLoader);
-                    if (cachedSymbols.containsKey(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD)
-                            && cachedVodMethod == null) {
-                        // Stale or incomplete cache is never trusted for executable targets.
-                    } else {
-                        Map<String, Method> cachedMethods = new LinkedHashMap<>();
-                        Map<String, Field> cachedFields = new LinkedHashMap<>();
-                        Map<String, Constructor<?>> cachedConstructors = new LinkedHashMap<>();
-                        discoverExecutableTargets(cachedSymbols, cachedClasses, cachedVodMethod,
-                                cachedMethods, cachedFields, cachedConstructors,
-                                classLoader, null, null);
-                        NetflixRuntimeTargets targets = new NetflixRuntimeTargets(
-                                cachedClasses, cachedMethods, cachedFields, cachedConstructors,
-                                cached.resourceColorRoles, cached.playerRootViewId);
-                        NetflixMappingProfile cachedProfile = createProfile(
-                                cachedSymbols, effectiveClasses4Sha,
-                                cached.playerRootViewId, cached.resourceColorRoles);
-                        return new Result(cachedProfile, cachedVodMethod, cachedClasses, targets,
-                                fingerprint, null, true, cachedProfileJson);
-                    }
+                && cachedSymbolsJson != null && !cachedSymbolsJson.isEmpty()
+                && isCurrentCacheSchema(cachedSymbolsJson)) {
+            Map<String, String> cachedSymbols = parseCache(cachedSymbolsJson);
+            Map<String, Class<?>> cachedClasses =
+                    cachedSymbols == null ? null : resolveCachedClasses(cachedSymbols, classLoader);
+            if (cachedSymbols != null && cachedClasses != null) {
+                Method cachedVodMethod = resolveCachedVodMethod(cachedSymbols, classLoader);
+                if (cachedSymbols.containsKey(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD)
+                        && cachedVodMethod == null) {
+                    // A stale or incomplete cache is never trusted for executable targets.
+                } else {
+                    Map<String, Method> cachedMethods = new LinkedHashMap<>();
+                    Map<String, Field> cachedFields = new LinkedHashMap<>();
+                    Map<String, Constructor<?>> cachedConstructors = new LinkedHashMap<>();
+                    discoverExecutableTargets(null, cachedSymbols, cachedClasses, cachedVodMethod,
+                            cachedMethods, cachedFields, cachedConstructors, classLoader);
+                    Map<Integer, String> cachedColorRoles = parseCachedColors(cachedSymbolsJson);
+                    int cachedPlayerRootId = parseCachedPlayerRootViewId(cachedSymbolsJson);
+                    NetflixRuntimeTargets targets = new NetflixRuntimeTargets(
+                            cachedClasses, cachedMethods, cachedFields, cachedConstructors,
+                            cachedSymbols, cachedColorRoles, cachedPlayerRootId);
+                    return new Result(cachedVodMethod, cachedClasses, targets,
+                            fingerprint, null, true, cachedSymbolsJson);
                 }
             }
         }
@@ -202,44 +177,38 @@ public final class NetflixRuntimeDiscovery {
         try {
             ensureNativeLoaded(moduleNativeLibDir);
             ApkResourceIndex resourceIndex = ApkResourceIndex.load(apkPath);
-            DexToStringInspector dexInspector = new DexToStringInspector(apkPath);
+            Map<Integer, String> colorRoles = resourceIndex != null
+                    ? resourceIndex.resolveColorRoles()
+                    : Collections.emptyMap();
+            int[] resolvedPlayerRootId = new int[1];
             Map<String, String> symbols;
             Map<String, Class<?>> resolvedClasses = new LinkedHashMap<>();
             Method[] resolvedMethods = new Method[1];
-            int[] resolvedPlayerRootId = new int[1];
+            Map<String, Method> runtimeMethods = new LinkedHashMap<>();
+            Map<String, Field> runtimeFields = new LinkedHashMap<>();
+            Map<String, Constructor<?>> runtimeConstructors = new LinkedHashMap<>();
             try (DexKitBridge bridge = DexKitBridge.create(apkPath)) {
                 symbols = discoverSymbols(bridge, classLoader, resolvedMethods, resolvedClasses,
-                        resourceIndex, dexInspector, resolvedPlayerRootId);
-                Map<String, Method> runtimeMethods = new LinkedHashMap<>();
-                Map<String, Field> runtimeFields = new LinkedHashMap<>();
-                Map<String, Constructor<?>> runtimeConstructors = new LinkedHashMap<>();
-                discoverExecutableTargets(symbols, resolvedClasses, resolvedMethods[0],
-                        runtimeMethods, runtimeFields, runtimeConstructors,
-                        classLoader, bridge, dexInspector);
+                        resourceIndex, resolvedPlayerRootId);
 
-                if (!symbols.containsKey(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS)
-                        && !symbols.containsKey(NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS)) {
-                    return new Result(null, null, resolvedClasses, null, fingerprint,
+                if (!symbols.containsKey(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS)
+                        && !symbols.containsKey(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS)) {
+                    return new Result(null, resolvedClasses, null, fingerprint,
                             "No unique supported runtime targets were found in the installed DEX.",
                             false, null);
                 }
 
-                Map<Integer, String> colorRoles = resourceIndex != null
-                        ? resourceIndex.resolveColorRoles()
-                        : Collections.emptyMap();
-                int playerRootId = resolvedPlayerRootId[0];
-                NetflixRuntimeTargets targets = new NetflixRuntimeTargets(
-                        resolvedClasses, runtimeMethods, runtimeFields, runtimeConstructors,
-                        colorRoles, playerRootId);
-                NetflixMappingProfile profile = createProfile(
-                        symbols, effectiveClasses4Sha, playerRootId, colorRoles);
-                String cacheJson = toCacheJson(symbols, playerRootId, colorRoles);
-                return new Result(profile, resolvedMethods[0], resolvedClasses, targets,
-                        fingerprint, null, false, cacheJson);
+                discoverExecutableTargets(bridge, symbols, resolvedClasses, resolvedMethods[0],
+                        runtimeMethods, runtimeFields, runtimeConstructors, classLoader);
             }
+            NetflixRuntimeTargets targets = new NetflixRuntimeTargets(
+                    resolvedClasses, runtimeMethods, runtimeFields, runtimeConstructors,
+                    symbols, colorRoles, resolvedPlayerRootId[0]);
+            return new Result(resolvedMethods[0], resolvedClasses, targets, fingerprint,
+                    null, false, toCacheJson(symbols, resolvedPlayerRootId[0], colorRoles));
         } catch (Throwable error) {
             String detail = error.getMessage();
-            return new Result(null, null, null, null, fingerprint,
+            return new Result(null, null, null, fingerprint,
                     "Runtime DEX discovery failed: " + (detail == null
                             ? error.getClass().getSimpleName() : detail), false, null);
         }
@@ -299,367 +268,2388 @@ public final class NetflixRuntimeDiscovery {
         return null;
     }
 
-    // -------------------------------------------------------------------------
-    // Phase 1: DexKit semantic & structural class/member discovery
-    // -------------------------------------------------------------------------
-
-    private static Map<String, String> discoverSymbols(
-            DexKitBridge bridge,
-            ClassLoader classLoader,
-            Method[] resolvedMethods,
-            Map<String, Class<?>> resolvedClasses,
-            ApkResourceIndex resourceIndex,
-            DexToStringInspector dexInspector,
-            int[] resolvedPlayerRootId
-    ) {
+    private static Map<String, String> discoverSymbols(DexKitBridge bridge,
+                                                        ClassLoader classLoader,
+                                                        Method[] resolvedMethods,
+                                                        Map<String, Class<?>> resolvedClasses,
+                                                        ApkResourceIndex resourceIndex,
+                                                        int[] resolvedPlayerRootId) {
         Map<String, String> symbols = new LinkedHashMap<>();
 
-        // ---- Group 1: Adblock & passive probes ----
-        runGuarded(() -> discoverVodIngestTarget(bridge, classLoader, symbols, resolvedMethods, resolvedClasses));
-        runGuarded(() -> discoverAdPlaygraphBrokerAndHelpers(bridge, classLoader, symbols, resolvedClasses));
-        runGuarded(() -> discoverPauseAdTargets(bridge, classLoader, symbols, resolvedClasses));
+        // The diagnostic rendering is in a nested HydrationRequestObservation class,
+        // not in the ingest method itself. Resolve the anchor class, move to its enclosing
+        // owner, and identify the ingest method by its complete structural contract.
+        Class<?> vodAnchorClass = uniqueClass(bridge, classLoader, VOD_INGEST_ANCHOR);
+        Class<?> vodIngestOwner = enclosingOwner(vodAnchorClass);
+        Method executable = findUniqueVodIngestMethod(vodIngestOwner);
+        if (executable == null && vodAnchorClass != null && vodAnchorClass != vodIngestOwner) {
+            executable = findUniqueVodIngestMethod(vodAnchorClass);
+        }
+        if (executable != null) {
+            resolvedMethods[0] = executable;
+            symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS,
+                    executable.getDeclaringClass().getName());
+            resolvedClasses.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS,
+                    executable.getDeclaringClass());
+            symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD,
+                    executable.getName());
+        }
 
-        // ---- Group 2: Hawkins token resolvers ----
+        putUniqueClass(bridge, classLoader, PAUSE_EVENT_ANCHOR,
+                NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS, symbols, resolvedClasses);
+        putUniqueClass(bridge, classLoader, PAUSE_METADATA_ANCHOR,
+                NetflixRuntimeSymbols.SYM_PAUSE_AD_METADATA_CLASS, symbols, resolvedClasses);
+
+        // The request/result envelope has a stable Kotlin diagnostic rendering. Callback
+        // implementations are discovered as subclasses of Netflix's public callback base.
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_HAWKINS_COLOR_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_AD_BREAK_RESULT_ENVELOPE_CLASS, symbols, resolvedClasses,
+                "AdBreakRequestResult(status=");
+        putUniqueClass(bridge, classLoader, PLAYGRAPH_BROKER_ANCHOR,
+                NetflixRuntimeSymbols.SYM_AD_PLAYGRAPH_BROKER_CLASS, symbols, resolvedClasses);
+        putUniqueClass(bridge, classLoader, SEGMENT_TIMESTAMP_ANCHOR,
+                NetflixRuntimeSymbols.SYM_VOD_AD_SEGMENT_CLASS, symbols, resolvedClasses);
+
+        // Hawkins token resolvers. These strings are emitted by the token classes'
+        // stable diagnostic paths and are independent of R8-assigned class/member names.
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_CLASS, symbols, resolvedClasses,
                 "Could not find base color values");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_CLASS, symbols, resolvedClasses,
                 "Could not find dark color values for base theme");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_HAWKINS_DIMEN_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_CLASS, symbols, resolvedClasses,
                 "Could not find base dimension values");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS, symbols, resolvedClasses,
                 "Typography token must have a value for the base theme");
 
-        // ---- Group 3: Compose typography & snapshot models ----
+        // Compose text, font, snapshot, shape and spacing models.
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_CLASS, symbols, resolvedClasses,
                 "TextStyle(color=", ", fontWeight=", ", lineHeight=");
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS, symbols, resolvedClasses,
-                "Font weight can be in range [1, 1000]. Current value: ",
-                "FontWeight(weight=");
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_FONT_FAMILY_CLASS, symbols, resolvedClasses,
-                "FontFamily.SansSerif", "FontFamily.Serif",
-                "FontFamily.Monospace", "FontFamily.Cursive");
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_TEXT_UNIT_CLASS, symbols, resolvedClasses,
-                "Cannot perform operation for Unspecified type.");
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_CLASS, symbols, resolvedClasses,
-                "MutableState(value=", ")@");
-
-        // Hawkins Compose typography resolver (narrowed by Compose TextStyle return type).
-        runGuarded(() -> discoverHawkinsTypographyClass(bridge, classLoader, symbols, resolvedClasses));
-
-        // Hawkins color map builder (heavy caller of hawkinsColorClass.hawkinsColorMethod).
-        runGuarded(() -> discoverHawkinsColorMapTarget(bridge, classLoader, symbols, resolvedClasses));
-
-        // Compose SpanStyle / ParagraphStyle helper classes for R8-proof TextStyle field binding.
         putUniqueClassByStrings(bridge, classLoader,
                 "composeSpanStyleClass", symbols, resolvedClasses,
                 "SpanStyle(color=", ", fontSize=");
         putUniqueClassByStrings(bridge, classLoader,
                 "composeParagraphStyleClass", symbols, resolvedClasses,
                 "ParagraphStyle(textAlign=", ", lineHeight=");
-
-        // Compose mutableStateOf(Object) factory invoking ParcelableSnapshotMutableState.<init>.
-        runGuarded(() -> discoverComposeSnapshotFactory(bridge, classLoader, symbols, resolvedClasses));
-
-        // ---- Group 4: Compose shapes, borders, spacing ----
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_CORNER_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_CLASS, symbols, resolvedClasses,
+                "Font weight can be in range [1, 1000]. Current value: ",
+                "FontWeight(weight=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_COMPOSE_FONT_FAMILY_CLASS, symbols, resolvedClasses,
+                "FontFamily.SansSerif", "FontFamily.Serif",
+                "FontFamily.Monospace", "FontFamily.Cursive");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_UNIT_CLASS, symbols, resolvedClasses,
+                "Cannot perform operation for Unspecified type.");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_CLASS, symbols, resolvedClasses,
+                "MutableState(value=", ")@");
+        runGuarded(() -> discoverHawkinsTypographyClass(bridge, classLoader, symbols, resolvedClasses));
+        runGuarded(() -> discoverHawkinsColorMapTarget(bridge, classLoader, symbols, resolvedClasses));
+
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_CLASS, symbols, resolvedClasses,
                 "CornerSize(size = ", ".dp)");
         runGuarded(() -> discoverComposeShapeFactory(bridge, classLoader, symbols, resolvedClasses));
-
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_BORDER_NODE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_NODE_CLASS, symbols, resolvedClasses,
                 "BorderModifierNodeElement(width=");
-        runGuarded(() -> discoverComposeBorderModClass(bridge, classLoader, symbols, resolvedClasses));
         runGuarded(() -> discoverComposeBorderStrokeFactory(bridge, classLoader, symbols, resolvedClasses));
-
-        // Inner Arrangement.spacedAligned class (only the inner class carries this string in DEX).
         runGuarded(() -> discoverComposeSpacedByClass(bridge, classLoader, symbols, resolvedClasses));
-
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_PADDING_ELEMENT_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_PADDING_ELEMENT_CLASS, symbols, resolvedClasses,
                 "Padding must be non-negative");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_COMPOSE_PADDING_VALUES_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_COMPOSE_PADDING_VALUES_CLASS, symbols, resolvedClasses,
                 "PaddingValues(start=", ", top=", ", end=", ", bottom=");
 
-        // ---- Group 5: Android Views & Epoxy ----
-        runGuarded(() -> discoverEpoxySpacingDecorator(bridge, classLoader, symbols, resolvedClasses));
+        // Android View / Netflix widgetry and player classes.
         runGuarded(() -> discoverViewOutlineTargets(bridge, classLoader, symbols, resolvedClasses));
         runGuarded(() -> discoverNetflixButtonAndCardTargets(bridge, classLoader, symbols, resolvedClasses));
-
         putUniqueClassByMatcher(bridge, classLoader,
-                NetflixMappingProfile.SYM_NETFLIX_IMAGE_BORDER_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_NETFLIX_IMAGE_BORDER_CLASS, symbols, resolvedClasses,
                 ClassMatcher.create()
                         .superClass("android.graphics.drawable.Drawable")
                         .usingStrings("radius should be non negative"));
         runGuarded(() -> discoverNetflixTextViewClass(bridge, classLoader, symbols, resolvedClasses));
-
-        // ---- Group 6: Player & letterboxing ----
-        putKnownClass(classLoader, PLAYER_ACTIVITY_NAME,
-                NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS, symbols, resolvedClasses);
-        runGuarded(() -> discoverNetflixActivityTarget(bridge, classLoader, symbols, resolvedClasses));
-        putUniqueClassByMatcher(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS, symbols, resolvedClasses,
-                ClassMatcher.create()
-                        .superClass(PLAYER_ACTIVITY_NAME)
-                        .usingStrings("NonMemberPlayerActivity"));
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_OVERLAY_HOST_CLASS, symbols, resolvedClasses,
+                "NonMemberPlayerActivity");
         runGuarded(() -> discoverPlayerAuxHostClass(bridge, classLoader, symbols, resolvedClasses));
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS, symbols, resolvedClasses,
                 "PlaylistVideoView", "onStarted not in correct state to load video");
         runGuarded(() -> discoverPlayerVideoCanvasClass(bridge, classLoader, symbols, resolvedClasses));
-
         if (resolvedPlayerRootId != null && resolvedPlayerRootId.length > 0) {
             runGuarded(() -> resolvedPlayerRootId[0] = discoverPlayerRootViewId(
                     bridge, classLoader, resourceIndex,
-                    symbols.get(NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS)));
+                    symbols.get(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS)));
         }
 
-        // ---- Group 7: UI Declutter (all 25 SYM_* keys) ----
+        // Resolve the concrete server element and optional composite container by their
+        // generated diagnostic renderings. The concrete server element itself is a valid
+        // DEPP element subclass and is preferred when the separate composite model is absent.
+        Class<?> serverElementClass = uniqueClass(
+                bridge, classLoader, PINOT_SERVER_ELEMENT_ANCHOR);
+        if (serverElementClass != null) {
+            putClass(symbols, resolvedClasses,
+                    NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS, serverElementClass);
+        }
+
+        Class<?> compositeElementClass = uniqueClass(
+                bridge, classLoader, PINOT_COMPOSITE_ELEMENT_ANCHOR);
+        Class<?> deppElementClass = serverElementClass != null
+                ? serverElementClass : compositeElementClass;
+        if (deppElementClass != null) {
+            Class<?> elementBase = deppElementClass.getSuperclass();
+            if (elementBase != null && elementBase != Object.class) {
+                putClass(symbols, resolvedClasses,
+                        NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS, elementBase);
+            }
+            Class<?> containerInterface = findUniqueListContainerInterface(
+                    deppElementClass, elementBase);
+            if (containerInterface != null) {
+                putClass(symbols, resolvedClasses,
+                        NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_INTERFACE, containerInterface);
+                Method children = findUniqueDeclaredMethod(containerInterface, method ->
+                        method.getParameterTypes().length == 0
+                                && List.class.isAssignableFrom(method.getReturnType()));
+                if (children != null) {
+                    symbols.put(NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_CHILDREN_METHOD,
+                            children.getName());
+                }
+            }
+        }
+
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_BILLBOARD_BG_CONTROLLER_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_BILLBOARD_BG_CONTROLLER_CLASS, symbols, resolvedClasses,
                 "ComposeLolomoBackgroundControllerImpl",
                 "billboard dominantBackgroundColor was invalid");
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_BILLBOARD_UI_BG_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_BILLBOARD_UI_BG_CLASS, symbols, resolvedClasses,
                 "LolomoUiBackground", "server dominantBackgroundColor was invalid");
-        runGuarded(() -> discoverDeppTargets(bridge, classLoader, symbols, resolvedClasses));
-        runGuarded(() -> discoverPinotSectionTargets(bridge, classLoader, symbols, resolvedClasses, dexInspector));
 
-        putKnownClass(classLoader, BOTTOM_TAB_INTERFACE,
-                "bottomTabInterface", symbols, resolvedClasses);
-        runGuarded(() -> discoverBottomTabTargets(bridge, classLoader, symbols, resolvedClasses, resourceIndex));
+        // Resolve the builder method directly rather than looking up its containing
+        // class by the generic "contentMenu" string (also present in Compose callers).
+        // The two-argument shape and first parameter bind it to the live server element.
+        if (serverElementClass != null) {
+            try {
+                var builderMatches = bridge.findMethod(FindMethod.create().matcher(
+                        MethodMatcher.create()
+                                .paramTypes(serverElementClass.getName(), (String) null)
+                                .usingStrings(CONTENT_MENU_BUILDER_ANCHOR)));
+                if (builderMatches != null && builderMatches.size() == 1) {
+                    MethodData builderData = builderMatches.get(0);
+                    Method builder = builderData.getMethodInstance(classLoader);
+                    Class<?>[] parameters = builder.getParameterTypes();
+                    if (!Modifier.isStatic(builder.getModifiers())
+                            && parameters.length == 2
+                            && parameters[0] == serverElementClass
+                            && !parameters[1].isPrimitive()
+                            && builder.getReturnType() != void.class) {
+                        Class<?> builderClass = builder.getDeclaringClass();
+                        symbols.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS,
+                                builderClass.getName());
+                        resolvedClasses.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS,
+                                builderClass);
+                        // Store the live name for cache rebinding; executable Method is
+                        // reconstructed by discoverExecutableTargets on every startup.
+                        symbols.put(NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD,
+                                builder.getName());
+                    }
+                }
+            } catch (Throwable ignored) {
+                // A missing/ambiguous builder leaves only Home chips disabled.
+            }
+        }
 
-        runGuarded(() -> discoverContentBarTargets(bridge, classLoader, symbols, resolvedClasses));
-        runGuarded(() -> discoverMomentsFeaturesTargets(bridge, classLoader, symbols, resolvedClasses));
-        runGuarded(() -> discoverPlayerFeatureFlagsTargets(bridge, classLoader, symbols, resolvedClasses, dexInspector));
+        Class<?> flagsClass = uniqueClass(bridge, classLoader,
+                "PlayerFeatureFlags(brightnessControlsSupported=");
+        if (flagsClass != null) {
+            symbols.put(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS,
+                    flagsClass.getName());
+            resolvedClasses.put(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS,
+                    flagsClass);
+            discoverMomentsFlagFields(bridge, flagsClass, symbols);
+        }
 
-        // ---- Group 8: Player QoL state & event classes (all 14 SYM_* keys) ----
-        runGuarded(() -> discoverQolTargets(bridge, classLoader, symbols, resolvedClasses));
+        // Player QoL model and event classes. Inner event classes are matched on their
+        // generated toString labels, then cross-checked against the shared outer event types.
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_THUMBS_INPUT_CLASS, symbols, resolvedClasses,
+                "ThumbsButtonsInput(topLevelVideoId=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_TOP_BAR_STATE_CLASS, symbols, resolvedClasses,
+                "PlayerTopBarState(isVisible=", ", thumbsButtonsInput=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS, symbols, resolvedClasses,
+                "ContentAdvisoryState(videoId=", ", isAdvisoryDisabled=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS, symbols, resolvedClasses,
+                "PlayerBrightnessSliderState(value=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS, symbols, resolvedClasses,
+                "PlayerBrightnessChangedEvent(newBrightnessValue=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_STARTED_EVENT_CLASS, symbols, resolvedClasses,
+                "PlayerStarted(playbackItem=", ", brightnessValue=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_SVOD_EXPERIENCE_CLASS, symbols, resolvedClasses,
+                "Svod(skipCreditsType=", ", isSkipCreditsVisible=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS, symbols, resolvedClasses,
+                "Interrupter(isPlayFromBeginningButtonVisible=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS, symbols, resolvedClasses,
+                "NextEpisodeSeamless(backgroundImageUrl=", ", thumbsButtonsInput=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                "OnSkipCreditsButtonClick(skipCreditsType=");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                "OnContinueWatchingClick");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                "OnNextEpisodeButtonClick");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS, symbols, resolvedClasses,
+                "OnWatchCreditsButtonClick");
+        putUniqueClassByStrings(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_PLAYER_UI_STATE_CLASS, symbols, resolvedClasses,
+                "PlayerUiState(topBarState=", ", eventSink=");
+
+        // The player activity is a public Android component and is not R8-obfuscated.
+        putKnownClass(classLoader, PLAYER_ACTIVITY_NAME,
+                NetflixRuntimeSymbols.SYM_PLAYER_ACTIVITY_CLASS, symbols, resolvedClasses);
+        runGuarded(() -> discoverNetflixActivityTarget(bridge, classLoader, symbols, resolvedClasses));
+
+        discoverCallbackImplementations(bridge, classLoader, symbols, resolvedClasses);
+
+        // Structural-only Android/Compose targets. These do not expose reliable descriptive
+        // string constants, so match their superclass and complete member shapes instead.
+        runGuarded(() -> discoverComposeSnapshotFactory(bridge, classLoader, symbols, resolvedClasses));
+        runGuarded(() -> discoverEpoxySpacingDecorator(bridge, classLoader, symbols, resolvedClasses));
+
+        Class<?> bottomTabInterface = null;
+        try {
+            bottomTabInterface = Class.forName(BOTTOM_TAB_INTERFACE, false, classLoader);
+            symbols.put(NetflixRuntimeSymbols.SYM_BOTTOM_TAB_INTERFACE_CLASS,
+                    bottomTabInterface.getName());
+            resolvedClasses.put(NetflixRuntimeSymbols.SYM_BOTTOM_TAB_INTERFACE_CLASS,
+                    bottomTabInterface);
+        } catch (Throwable ignored) {
+            // The public interface may be renamed or removed in a future release.
+        }
+        if (bottomTabInterface != null) {
+            discoverBottomTabImplementations(bridge, classLoader, bottomTabInterface,
+                    symbols, resolvedClasses);
+        }
+
+        Class<?> discoveredFlagsClass = resolvedClasses.get(
+                NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS);
+        if (discoveredFlagsClass != null) {
+            putUniqueClassByMatcher(bridge, classLoader,
+                    NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS, symbols,
+                    resolvedClasses,
+                    ClassMatcher.create().methods(MethodsMatcher.create().add(
+                            MethodMatcher.create().modifiers(Modifier.PUBLIC)
+                                    .returnType(discoveredFlagsClass.getName()).paramTypes())));
+        }
+
+        runGuarded(() -> discoverComposeBorderModClass(bridge, classLoader, symbols, resolvedClasses));
+
+        Class<?> resolvedBroker = resolvedClasses.get(
+                NetflixRuntimeSymbols.SYM_AD_PLAYGRAPH_BROKER_CLASS);
+        if (resolvedBroker != null) {
+            runGuarded(() -> discoverAdPlaygraphBreakClass(
+                    bridge, classLoader, resolvedBroker, symbols, resolvedClasses));
+        }
 
         return symbols;
     }
 
-    // -------------------------------------------------------------------------
-    // Group 1 discovery helpers
-    // -------------------------------------------------------------------------
-
-    private static void discoverVodIngestTarget(DexKitBridge bridge,
-                                                ClassLoader classLoader,
-                                                Map<String, String> symbols,
-                                                Method[] resolvedMethods,
-                                                Map<String, Class<?>> resolvedClasses) {
-        MethodData vodIngest = uniqueMethod(bridge, VOD_INGEST_ANCHOR);
-        Method executable = vodIngest != null ? validateMethod(vodIngest, classLoader) : null;
-        if (executable == null) {
-            try {
-                ClassDataList classMatches = bridge.findClass(FindClass.create()
-                        .matcher(ClassMatcher.create().usingStrings(VOD_INGEST_ANCHOR)));
-                if (classMatches != null && !classMatches.isEmpty()) {
-                    Method matched = null;
-                    for (ClassData cd : classMatches) {
-                        Class<?> candidate = loadClassQuiet(cd.getName(), classLoader);
-                        if (candidate == null) continue;
-                        Method found = findUniqueIngestMethodAnyName(candidate);
-                        if (found != null) {
-                            if (matched != null) {
-                                matched = null;
-                                break;
-                            }
-                            matched = found;
-                        }
+    private static Method resolveGenreItemIdentifierMethod(
+            DexKitBridge bridge,
+            Map<String, String> symbols,
+            Map<String, Class<?>> classes,
+            ClassLoader classLoader
+    ) {
+        final String genreItemName =
+                "com.netflix.mediaclient.servicemgr.interface_.genre.GenreItem";
+        try {
+            Class<?> genreItem = Class.forName(genreItemName, false, classLoader);
+            String cachedName = symbols.get(
+                    NetflixRuntimeSymbols.SYM_GENRE_ITEM_IDENTIFIER_METHOD);
+            if (bridge == null) {
+                if (cachedName == null || cachedName.isEmpty()) return null;
+                Method rebound = null;
+                for (Method method : genreItem.getMethods()) {
+                    if (!cachedName.equals(method.getName())
+                            || method.getParameterTypes().length != 0
+                            || method.getReturnType() != String.class) {
+                        continue;
                     }
-                    executable = matched;
+                    if (rebound != null) return null;
+                    rebound = method;
                 }
-            } catch (Throwable ignored) {
-                // Fail closed.
+                return rebound;
             }
-        }
-        if (executable != null) {
-            resolvedMethods[0] = executable;
-            symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS,
-                    executable.getDeclaringClass().getName());
-            resolvedClasses.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS,
-                    executable.getDeclaringClass());
-            symbols.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD,
-                    executable.getName());
+
+            Class<?> builderClass = classes.get(
+                    NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS);
+            String builderMethod = symbols.get(
+                    NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD);
+            if (builderClass == null || builderMethod == null) return null;
+
+            List<Class<?>> interfaceGraph = new java.util.ArrayList<>();
+            interfaceGraph.add(genreItem);
+            for (int i = 0; i < interfaceGraph.size(); i++) {
+                for (Class<?> parent : interfaceGraph.get(i).getInterfaces()) {
+                    if (!interfaceGraph.contains(parent)) interfaceGraph.add(parent);
+                }
+            }
+
+            Method resolved = null;
+            for (Class<?> declaringInterface : interfaceGraph) {
+                if (!declaringInterface.isInterface()) continue;
+                var matches = bridge.findMethod(FindMethod.create().matcher(
+                        MethodMatcher.create()
+                                .declaredClass(declaringInterface.getName())
+                                .returnType(String.class.getName())
+                                .paramTypes()
+                                .callerMethods(MethodsMatcher.create().add(
+                                        MethodMatcher.create()
+                                                .declaredClass(builderClass.getName())
+                                                .name(builderMethod)))));
+                if (matches == null) continue;
+                for (MethodData data : matches) {
+                    Method candidate = data.getMethodInstance(classLoader);
+                    if (candidate.getParameterTypes().length != 0
+                            || candidate.getReturnType() != String.class
+                            || !declaringInterface.isAssignableFrom(candidate.getDeclaringClass())
+                            && !candidate.getDeclaringClass().isAssignableFrom(declaringInterface)) {
+                        continue;
+                    }
+                    if (resolved != null && !resolved.equals(candidate)) return null;
+                    resolved = candidate;
+                }
+            }
+            return resolved;
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
-    private static void discoverAdPlaygraphBrokerAndHelpers(
+    private static Method findUniqueBrokerSkipMethod(
+            DexKitBridge bridge, Class<?> broker, Class<?> ingestOwner, ClassLoader classLoader
+    ) {
+        if (broker == null || ingestOwner == null) return null;
+        try {
+            var matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().declaredClass(broker.getName())
+                            .returnType("void").paramTypes("long", "long")));
+            if (matches == null || matches.isEmpty()) return null;
+
+            Method match = null;
+            for (MethodData data : matches) {
+                boolean usesIngestCoordinator = false;
+                List<UsingFieldData> usedFields = data.getUsingFields();
+                if (usedFields == null) continue;
+                for (UsingFieldData usedField : usedFields) {
+                    FieldData field = usedField.getField();
+                    if (broker.getName().equals(field.getClassName())
+                            && ingestOwner.getName().equals(field.getTypeName())) {
+                        usesIngestCoordinator = true;
+                        break;
+                    }
+                }
+                if (!usesIngestCoordinator) continue;
+                Method candidate = data.getMethodInstance(classLoader);
+                if (!isVoidSignature(candidate, long.class, long.class)) continue;
+                if (match != null) return null;
+                match = candidate;
+            }
+            return match;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void discoverCallbackImplementations(
             DexKitBridge bridge,
             ClassLoader classLoader,
             Map<String, String> symbols,
             Map<String, Class<?>> resolvedClasses
     ) {
-        Class<?> broker = null;
-        ClassData brokerData = null;
+        Class<?> envelope = resolvedClasses.get(
+                NetflixRuntimeSymbols.SYM_AD_BREAK_RESULT_ENVELOPE_CLASS);
+        if (envelope == null) return;
+
+        // The callback base class has changed package/shape across Netflix releases. Instead
+        // of naming it, discover concrete instance methods by the payload contract itself.
+        // Only non-static, non-abstract methods declared on concrete classes are accepted.
         try {
-            ClassDataList matches = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create().usingStrings(PLAYGRAPH_BROKER_ANCHOR)));
-            if (matches != null && !matches.isEmpty()) {
-                List<ClassData> narrowed = new ArrayList<>();
-                for (ClassData cd : matches) {
-                    Class<?> cls = loadClassQuiet(cd.getName(), classLoader);
-                    if (cls == null) continue;
-                    if (findUniqueDeclaredMethod(cls, m -> isVoidSignature(m, long.class, List.class)) != null
-                            && findUniqueDeclaredMethod(cls, m -> isVoidSignature(m, long.class, ArrayList.class)) != null
-                            && findUniqueDeclaredMethod(cls, m -> isVoidSignature(m, int.class, long.class, long.class)) != null
-                            && findUniqueDeclaredMethod(cls, m -> isVoidSignature(m, long.class, long.class)) != null) {
-                        narrowed.add(cd);
+            var matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().returnType("void")
+                            .paramTypes(envelope.getName())));
+            if (matches == null || matches.isEmpty()) return;
+
+            Map<String, Class<?>> candidates = new java.util.TreeMap<>();
+            Map<String, Method> callbackMethods = new java.util.TreeMap<>();
+            java.util.Set<String> ambiguousOwners = new java.util.HashSet<>();
+            for (MethodData data : matches) {
+                try {
+                    Method callback = data.getMethodInstance(classLoader);
+                    Class<?> owner = callback.getDeclaringClass();
+                    if (owner == null || owner.isInterface()
+                            || Modifier.isAbstract(callback.getModifiers())
+                            || Modifier.isStatic(callback.getModifiers())
+                            || callback.isBridge() || callback.isSynthetic()
+                            || callback.getReturnType() != void.class
+                            || !java.util.Arrays.equals(callback.getParameterTypes(),
+                                    new Class<?>[]{envelope})) {
+                        continue;
                     }
-                }
-                if (narrowed.size() == 1) {
-                    brokerData = narrowed.get(0);
-                    broker = loadClassQuiet(brokerData.getName(), classLoader);
-                } else if (matches.size() == 1) {
-                    brokerData = matches.get(0);
-                    broker = loadClassQuiet(brokerData.getName(), classLoader);
+                    String ownerName = owner.getName();
+                    if (ambiguousOwners.contains(ownerName)) continue;
+                    if (callbackMethods.containsKey(ownerName)) {
+                        // An owner with more than one candidate callback method is ambiguous.
+                        callbackMethods.remove(ownerName);
+                        candidates.remove(ownerName);
+                        ambiguousOwners.add(ownerName);
+                        continue;
+                    }
+                    candidates.put(ownerName, owner);
+                    callbackMethods.put(ownerName, callback);
+                } catch (Throwable ignored) {
+                    // One inaccessible candidate must not invalidate other callback targets.
                 }
             }
-        } catch (Throwable ignored) {
-            // Fail closed.
-        }
-        if (broker == null) {
-            return;
-        }
-        symbols.put(NetflixMappingProfile.SYM_AD_PLAYGRAPH_BROKER_CLASS, broker.getName());
-        resolvedClasses.put(NetflixMappingProfile.SYM_AD_PLAYGRAPH_BROKER_CLASS, broker);
 
-        // Discover adBreakCallbackClass, vodAdSegmentClass, vodAdPlaygraphClass via broker Runnable helpers.
-        String brokerName = broker.getName();
-        List<ClassData> brokerRunnables = new ArrayList<>();
-        Set<String> seenRunnables = new LinkedHashSet<>();
-        try {
-            ClassDataList allBrokerRunnables = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create()
-                            .addInterface("java.lang.Runnable")
-                            .addFieldForType(brokerName)));
-            if (allBrokerRunnables != null) {
-                for (ClassData cd : allBrokerRunnables) {
-                    if (hasBrokerLeadingCtor(cd, brokerName) && seenRunnables.add(cd.getName())) {
-                        brokerRunnables.add(cd);
-                    }
-                }
+            int index = 0;
+            for (Map.Entry<String, Class<?>> entry : candidates.entrySet()) {
+                String key = NetflixRuntimeSymbols.SYM_AD_BREAK_CALLBACK_CLASS_PREFIX
+                        + index + "Class";
+                symbols.put(key, entry.getValue().getName());
+                resolvedClasses.put(key, entry.getValue());
+                index++;
             }
         } catch (Throwable ignored) {
-            // Continue with broker-invoked discovery below.
+            // Callback observation is optional; missing evidence leaves it disabled.
+        }
+    }
+
+    private static void putUniqueClassByMatcher(DexKitBridge bridge, ClassLoader classLoader,
+                                                   String symbol, Map<String, String> out,
+                                                   Map<String, Class<?>> resolvedClasses,
+                                                   ClassMatcher matcher) {
+        try {
+            var matches = bridge.findClass(FindClass.create().matcher(matcher));
+            if (matches == null || matches.size() != 1) return;
+            String name = matches.get(0).getName();
+            Class<?> resolved = Class.forName(name, false, classLoader);
+            out.put(symbol, name);
+            resolvedClasses.put(symbol, resolved);
+        } catch (Throwable ignored) {
+            // Structural candidates must be unique and loadable through Netflix's class loader.
+        }
+    }
+
+    private static void discoverExecutableTargets(
+            DexKitBridge bridge,
+            Map<String, String> symbols,
+            Map<String, Class<?>> classes,
+            Method vodIngestMethod,
+            Map<String, Method> methods,
+            Map<String, Field> fields,
+            Map<String, Constructor<?>> constructors,
+            ClassLoader classLoader
+    ) {
+        if (vodIngestMethod != null) {
+            methods.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD, vodIngestMethod);
         }
 
-        Set<String> brokerConstructed = new HashSet<>();
-        if (brokerData != null) {
+        // Resolve DEPP's element accessors, section logging metadata and filter entry point
+        // from the live element/container contracts. Missing or ambiguous members remain
+        // absent, so the corresponding declutter funnel fails closed.
+        runGuarded(() -> discoverDeppTargets(bridge, classLoader, classes, symbols, methods, fields));
+
+        runGuarded(() -> {
+            Class<?> advertsClass = vodIngestMethod == null
+                    ? null : vodIngestMethod.getParameterTypes()[1];
+            Field advertsList = advertsClass == null ? null : findAdBreaksListField(advertsClass);
+            if (advertsClass != null) {
+                symbols.put("vodAdvertsClass", advertsClass.getName());
+                classes.put("vodAdvertsClass", advertsClass);
+            }
+            putField(symbols, fields, "vodAdBreaksField", advertsList);
+
+            Class<?> vodBreakClass = advertsList != null
+                    ? extractFirstTypeArg(safeGenericType(advertsList)) : null;
+            if (vodBreakClass != null && vodBreakClass != Object.class) {
+                symbols.put("vodAdBreakClass", vodBreakClass.getName());
+                classes.put("vodAdBreakClass", vodBreakClass);
+            }
+
+            Class<?> playgraphBreakClass = classes.get("adPlaygraphBreakClass");
+            if (playgraphBreakClass != null) {
+                bindAdPlaygraphBreakFields(playgraphBreakClass, symbols, fields);
+            }
+            Class<?> breakClass = vodBreakClass != null ? vodBreakClass : playgraphBreakClass;
+            if (breakClass != null) {
+                putField(symbols, fields, "vodAdBreakLocationField",
+                        findSemanticField(breakClass, "locationMs", long.class,
+                                findUniqueField(breakClass, long.class)));
+                putField(symbols, fields, "vodAdBreakPrerollField",
+                        findSemanticField(breakClass, "isPreroll", boolean.class,
+                                findUniqueField(breakClass, boolean.class)));
+                putField(symbols, fields, "vodAdBreakAdsField",
+                        findSemanticField(breakClass, "ads", List.class,
+                                findUniqueListField(breakClass)));
+            }
+        });
+
+        runGuarded(() -> {
+            Class<?> callbackEnvelope = classes.get(
+                    NetflixRuntimeSymbols.SYM_AD_BREAK_RESULT_ENVELOPE_CLASS);
+            if (callbackEnvelope != null) {
+                for (Map.Entry<String, Class<?>> entry : classes.entrySet()) {
+                    String classKey = entry.getKey();
+                    if (!classKey.startsWith(
+                            NetflixRuntimeSymbols.SYM_AD_BREAK_CALLBACK_CLASS_PREFIX)
+                            || !classKey.endsWith("Class")) {
+                        continue;
+                    }
+                    String suffix = classKey.substring(
+                            NetflixRuntimeSymbols.SYM_AD_BREAK_CALLBACK_CLASS_PREFIX.length(),
+                            classKey.length() - "Class".length());
+                    Method callback = findUniqueDeclaredMethod(entry.getValue(), method -> {
+                        Class<?>[] parameters = method.getParameterTypes();
+                        return method.getReturnType() == void.class
+                                && parameters.length == 1 && parameters[0] == callbackEnvelope;
+                    });
+                    putMethod(symbols, methods, "adBreakCallbackMethod" + suffix, callback);
+                }
+            }
+        });
+
+        runGuarded(() -> {
+            Class<?> pauseEvent = classes.get(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS);
+            if (pauseEvent != null) {
+                Constructor<?> pauseCtor = findUniquePayloadConstructor(pauseEvent);
+                if (pauseCtor != null) {
+                    constructors.put("pauseAdEventConstructor", pauseCtor);
+                    pauseCtor.setAccessible(true);
+                    symbols.put("pauseAdEventConstructor", pauseCtor.getName());
+                    Field payloadField = findUniqueField(
+                            pauseEvent, field -> field.getType() == pauseCtor.getParameterTypes()[0]);
+                    putField(symbols, fields, "pauseAdPayloadField", payloadField);
+                }
+            }
+        });
+
+        runGuarded(() -> {
+            Class<?> broker = classes.get(NetflixRuntimeSymbols.SYM_AD_PLAYGRAPH_BROKER_CLASS);
+            if (broker != null) {
+                putMethod(symbols, methods, "adPlaygraphAddBreaksMethod",
+                        findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, long.class, List.class)));
+                putMethod(symbols, methods, "adPlaygraphRemoveBreaksMethod",
+                        findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, long.class, java.util.ArrayList.class)));
+                putMethod(symbols, methods, "adPlaygraphSkipToIndexMethod",
+                        findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, int.class, long.class, long.class)));
+                Class<?> ingestOwner = classes.get(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS);
+                String cachedSkipMethod = symbols.get("adPlaygraphSkipBreakMethod");
+                Method skipBreak = bridge == null
+                        ? findUniqueDeclaredMethod(broker, method ->
+                                cachedSkipMethod != null
+                                        && cachedSkipMethod.equals(method.getName())
+                                        && isVoidSignature(method, long.class, long.class))
+                        : findUniqueBrokerSkipMethod(bridge, broker, ingestOwner, classLoader);
+                putMethod(symbols, methods, "adPlaygraphSkipBreakMethod", skipBreak);
+            }
+        });
+
+        // Hawkins Compose and Android View color resolvers.
+        runGuarded(() -> {
+            Class<?> hawkinsColor = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_CLASS);
+            Method composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
+                        && p.length == 2 && !p[0].isPrimitive() && p[1].isInterface();
+            });
+            if (composeColor == null && hawkinsColor != null) {
+                composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
+                    Class<?>[] p = m.getParameterTypes();
+                    return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
+                            && p.length == 2 && p[0].getName().contains("Token") && p[1].isInterface();
+                });
+            }
+            putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_METHOD, composeColor);
+            Class<?> composerClass = composeColor == null ? null : composeColor.getParameterTypes()[1];
+            if (composerClass != null) {
+                classes.put("composeComposerClass", composerClass);
+            }
+
+            Class<?> hawkinsColorMap = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_MAP_CLASS);
+            if (hawkinsColorMap != null && composerClass != null) {
+                String cachedMapMethod = symbols.get(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_MAP_METHOD);
+                Method colorMapMethod = findUniqueDeclaredMethod(hawkinsColorMap, m -> {
+                    Class<?>[] p = m.getParameterTypes();
+                    return (cachedMapMethod == null || cachedMapMethod.equals(m.getName()))
+                            && Modifier.isStatic(m.getModifiers())
+                            && m.getReturnType() != void.class && !m.getReturnType().isPrimitive()
+                            && p.length == 3 && !p[0].isPrimitive()
+                            && p[1] == composerClass && p[2] == int.class;
+                });
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_MAP_METHOD, colorMapMethod);
+            }
+
+            Class<?> composeTokenColor = composeColor == null ? null : composeColor.getParameterTypes()[0];
+            Class<?> viewColor = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_CLASS);
+            Method singleColor = resolveHawkinsViewSingleColor(viewColor, composeTokenColor);
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE, singleColor);
+            Class<?> tokenColor = singleColor != null
+                    ? singleColor.getParameterTypes()[0] : composeTokenColor;
+            if (tokenColor != null) classes.put("hawkinsTokenColorClass", tokenColor);
+            Method multiColor = findUniqueDeclaredMethod(viewColor, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == int.class
+                        && p.length == 3 && p[0] == tokenColor && !p[1].isPrimitive()
+                        && p[2] == int.class;
+            });
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI, multiColor);
+            if (multiColor != null) {
+                classes.put("hawkinsAppearanceClass", multiColor.getParameterTypes()[1]);
+            }
+        });
+
+        // Hawkins dimensions.
+        runGuarded(() -> {
+            Class<?> dimenClass = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_CLASS);
+            Method viewDimen = findUniqueDeclaredMethod(dimenClass, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == float.class
+                        && p.length == 1 && !p[0].isPrimitive();
+            });
+            putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_VIEW_METHOD, viewDimen);
+            if (viewDimen != null) classes.put("hawkinsTokenDimenClass", viewDimen.getParameterTypes()[0]);
+            Class<?> dimenToken = viewDimen == null ? null : viewDimen.getParameterTypes()[0];
+            Method composeDimen = findUniqueDeclaredMethod(dimenClass, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == float.class
+                        && p.length == 2 && p[0] == dimenToken && p[1].isInterface();
+            });
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_COMPOSE_METHOD, composeDimen);
+        });
+
+        // Typography resolvers are keyed by their discovered return/parameter classes.
+        runGuarded(() -> {
+            Class<?> textStyle = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_CLASS);
+            Class<?> hawkinsTypo = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_TYPOGRAPHY_CLASS);
+            Method composeTypo = findUniqueDeclaredMethod(hawkinsTypo, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == textStyle
+                        && p.length == 2 && !p[0].isPrimitive() && p[1].isInterface();
+            });
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_HAWKINS_TYPOGRAPHY_METHOD, composeTypo);
+            Class<?> viewTypo = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS);
+            Method applyViewTypo = findUniqueDeclaredMethod(viewTypo, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == void.class
+                        && p.length == 2 && android.view.View.class.isAssignableFrom(p[0])
+                        && !p[1].isPrimitive();
+            });
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_TYPOGRAPHY_METHOD, applyViewTypo);
+
+            // Compose TextStyle copy and its SpanStyle/ParagraphStyle fields.
+            if (textStyle != null) {
+                Class<?> spanStyleClass = classes.get("composeSpanStyleClass");
+                Class<?> paraStyleClass = classes.get("composeParagraphStyleClass");
+                Field spanField = spanStyleClass != null
+                        ? findUniqueField(textStyle, f -> f.getType() == spanStyleClass)
+                        : null;
+                if (spanField == null) {
+                    spanField = findUniqueField(textStyle,
+                            f -> f.getType().getName().endsWith(".SpanStyle"));
+                }
+                Field paragraphField = paraStyleClass != null
+                        ? findUniqueField(textStyle, f -> f.getType() == paraStyleClass)
+                        : null;
+                if (paragraphField == null) {
+                    paragraphField = findUniqueField(textStyle,
+                            f -> f.getType().getName().endsWith(".ParagraphStyle"));
+                }
+                putField(symbols, fields, NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_SPAN_FIELD,
+                        spanField);
+                putField(symbols, fields, NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_PARA_FIELD,
+                        paragraphField);
+                if (spanField != null) {
+                    putField(symbols, fields, "composeSpanFontSizeField",
+                            findUniqueField(spanField.getType(), long.class));
+                    putField(symbols, fields, "composeSpanFontWeightField",
+                            findUniqueField(spanField.getType(), f -> {
+                                Class<?> fw = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_CLASS);
+                                return fw != null && f.getType() == fw;
+                            }));
+                }
+                if (paragraphField != null) {
+                    putField(symbols, fields, "composeParagraphLineHeightField",
+                            findUniqueField(paragraphField.getType(), long.class));
+                }
+                Class<?> fontWeight = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_CLASS);
+                Class<?> fontFamily = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_FONT_FAMILY_CLASS);
+                Method copy = findUniqueDeclaredMethod(textStyle, m -> {
+                    Class<?>[] p = m.getParameterTypes();
+                    return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == textStyle
+                            && p.length >= 5 && p[0] == textStyle && p[1] == long.class
+                            && p[2] == long.class && containsType(p, fontWeight)
+                            && containsType(p, fontFamily);
+                });
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_COPY_METHOD, copy);
+            }
+
+            Class<?> fontWeight = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_CLASS);
+            putField(symbols, fields, NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_VALUE_FIELD,
+                    findUniqueField(fontWeight, int.class));
+            putConstructor(symbols, constructors, "composeFontWeightConstructor",
+                    findUniqueConstructor(fontWeight,
+                            p -> java.util.Arrays.equals(p, new Class<?>[]{int.class})));
+        });
+
+        // Compose snapshot state factory and getter/setter.
+        runGuarded(() -> {
+            Class<?> snapshotFactory = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS);
+            if (snapshotFactory != null) {
+                String cachedFactoryMethod = symbols.get(
+                        NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD);
+                Method createState = null;
+                if (cachedFactoryMethod != null && !cachedFactoryMethod.isEmpty()) {
+                    Method direct = safeGetDeclaredMethod(snapshotFactory, cachedFactoryMethod, Object.class);
+                    if (direct != null && Modifier.isStatic(direct.getModifiers())
+                            && direct.getReturnType() != void.class
+                            && !direct.getReturnType().isPrimitive()) {
+                        createState = direct;
+                    }
+                }
+                if (createState == null) {
+                    createState = findUniqueDeclaredMethod(snapshotFactory, m -> {
+                        Class<?>[] p = m.getParameterTypes();
+                        return Modifier.isStatic(m.getModifiers()) && p.length == 1
+                                && p[0] == Object.class
+                                && m.getReturnType().getName().endsWith("ParcelableSnapshotMutableState");
+                    });
+                }
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD, createState);
+            }
+            Class<?> snapshotState = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_CLASS);
+            if (snapshotState != null) {
+                Method getter = findUniqueDeclaredMethod(snapshotState, m -> {
+                    return m.getReturnType() == Object.class && m.getParameterTypes().length == 0
+                            && !"clone".equals(m.getName());
+                });
+                Method setter = findUniqueDeclaredMethod(snapshotState, m -> {
+                    Class<?>[] p = m.getParameterTypes();
+                    return m.getReturnType() == void.class && p.length == 1 && p[0] == Object.class;
+                });
+                putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_METHOD, getter);
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD, setter);
+            }
+        });
+
+        // Compose corner conversion and its scalar state.
+        runGuarded(() -> {
+            Class<?> corner = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_CLASS);
+            if (corner != null) {
+                Method toPx = findUniqueDeclaredMethod(corner, m -> {
+                    Class<?>[] p = m.getParameterTypes();
+                    return m.getReturnType() == float.class && p.length == 2
+                            && p[0] == long.class && !p[1].isPrimitive();
+                });
+                putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_METHOD, toPx);
+                putField(symbols, fields, NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_DP_FIELD,
+                        findUniqueField(corner, float.class));
+            }
+        });
+
+        // ViewOutlineProvider fields used to retain the original shape while scaling corners.
+        runGuarded(() -> {
+            Class<?> outlineProvider = classes.get(NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_PROVIDER_CLASS);
+            if (outlineProvider != null) {
+                putField(symbols, fields, NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_RADIUS_FIELD,
+                        findUniqueField(outlineProvider, int.class));
+                putField(symbols, fields, NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_TOP_ONLY_FIELD,
+                        findUniqueField(outlineProvider, boolean.class));
+                putField(symbols, fields, NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_BOTTOM_ONLY_FIELD,
+                        findUniqueField(outlineProvider, android.graphics.Rect.class));
+            }
+        });
+
+        // UI declutter's BottomTab interface contract is stable even when implementations are
+        // obfuscated. The enabled-visibility method is uniquely zero-argument abstract boolean.
+        runGuarded(() -> {
+            Class<?> bottomTab = classes.get(
+                    NetflixRuntimeSymbols.SYM_BOTTOM_TAB_INTERFACE_CLASS);
+            if (bottomTab != null) {
+                Method visible = resolveBottomTabVisibilityMethod(bottomTab);
+                putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_BOTTOM_TAB_VISIBLE_METHOD, visible);
+            }
+        });
+
+        // This Netflix build constructs PlayerFeatureFlags directly. Intercept its constructor
+        // rather than assuming a no-argument builder exists; the first 12 and final 7
+        // parameters are booleans, with two identical reference parameters between them.
+        runGuarded(() -> {
+            Class<?> flags = classes.get(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CLASS);
+            if (flags != null) {
+                putField(symbols, fields, NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD,
+                        findNamedField(flags, symbols.get(
+                                NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD), boolean.class));
+                putField(symbols, fields,
+                        NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD,
+                        findNamedField(flags, symbols.get(
+                                NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD), boolean.class));
+                Constructor<?> flagsConstructor = findUniqueDeclaredConstructor(
+                        flags, NetflixRuntimeDiscovery::isPlayerFeatureFlagsConstructor);
+                putConstructor(symbols, constructors,
+                        NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_CONSTRUCTOR, flagsConstructor);
+            }
+        });
+
+        // Rebind the Home category builder by structure. Its first parameter is the live
+        // server-element class and its second parameter is the current Home state object.
+        runGuarded(() -> {
+            Class<?> contentBarBuilder = classes.get(
+                    NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_CLASS);
+            Class<?> serverElement = classes.get(
+                    NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS);
+            if (contentBarBuilder != null && serverElement != null) {
+                Method builder = findUniqueDeclaredMethod(contentBarBuilder, method -> {
+                    Class<?>[] parameters = method.getParameterTypes();
+                    return !Modifier.isStatic(method.getModifiers())
+                            && parameters.length == 2
+                            && parameters[0] == serverElement
+                            && !parameters[1].isPrimitive()
+                            && method.getReturnType() != void.class;
+                });
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_CONTENT_BAR_BUILDER_METHOD, builder);
+            }
+
+            // GenreItem has multiple String accessors in this release. Resolve the genre-ID
+            // accessor as the unique String-returning method invoked by the discovered Home chip
+            // builder, rather than assuming a source-level method name or picking by return type.
+            Method genreIdentifier = resolveGenreItemIdentifierMethod(
+                    bridge, symbols, classes, classLoader);
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_GENRE_ITEM_IDENTIFIER_METHOD, genreIdentifier);
+        });
+
+        // Compose shape/border/spacing constructors and methods.
+        runGuarded(() -> {
+            Class<?> shapeFactory = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_SHAPE_FACTORY_CLASS);
+            if (shapeFactory != null) {
+                Method roundedAll = findUniqueDeclaredMethod(shapeFactory, m -> {
+                    Class<?>[] p = m.getParameterTypes();
+                    return Modifier.isStatic(m.getModifiers()) && p.length == 1
+                            && p[0] == float.class
+                            && !m.getReturnType().isPrimitive() && m.getReturnType() != void.class;
+                });
+                Method roundedEach = findUniqueDeclaredMethod(shapeFactory, m -> {
+                    Class<?>[] p = m.getParameterTypes();
+                    return Modifier.isStatic(m.getModifiers()) && p.length == 4
+                            && p[0] == float.class && p[1] == float.class
+                            && p[2] == float.class && p[3] == float.class
+                            && !m.getReturnType().isPrimitive() && m.getReturnType() != void.class;
+                });
+                putMethod(symbols, methods, "composeShapeRoundedAllMethod", roundedAll);
+                putMethod(symbols, methods, "composeShapeRoundedEachMethod", roundedEach);
+            }
+
+            Class<?> borderNode = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_NODE_CLASS);
+            if (borderNode != null) {
+                Constructor<?> ctor = findUniqueConstructor(borderNode, p ->
+                        p.length == 3 && p[0] == float.class
+                                && !p[1].isPrimitive() && !p[2].isPrimitive());
+                putConstructor(symbols, constructors, "composeBorderNodeConstructor", ctor);
+                if (ctor != null) {
+                    Class<?> brush = ctor.getParameterTypes()[1];
+                    Class<?> shape = ctor.getParameterTypes()[2];
+                    Class<?> borderFactory = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_MOD_CLASS);
+                    Method borderBrush = findUniqueDeclaredMethod(borderFactory, m -> {
+                        Class<?>[] p = m.getParameterTypes();
+                        return Modifier.isStatic(m.getModifiers()) && p.length == 4
+                                && p[0] == float.class && p[2] == brush && p[3] == shape;
+                    });
+                    Method borderColor = findUniqueDeclaredMethod(borderFactory, m -> {
+                        Class<?>[] p = m.getParameterTypes();
+                        return Modifier.isStatic(m.getModifiers()) && p.length == 4
+                                && p[0] == float.class && p[1] == long.class && p[3] == shape;
+                    });
+                    putMethod(symbols, methods, "composeBorderModifierBrushMethod", borderBrush);
+                    putMethod(symbols, methods, "composeBorderModifierColorMethod", borderColor);
+                }
+            }
+
+            Class<?> strokeFactory = classes.get(
+                    NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS);
+            Method strokeFactoryMethod = findUniqueDeclaredMethod(strokeFactory, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && p.length == 2
+                        && ((p[0] == float.class && p[1] == long.class)
+                                || (p[0] == long.class && p[1] == float.class));
+            });
+            putMethod(symbols, methods, "composeBorderStrokeFactoryMethod", strokeFactoryMethod);
+
+            Class<?> spacedBy = classes.get(NetflixRuntimeSymbols.SYM_COMPOSE_SPACED_BY_CLASS);
+            putConstructor(symbols, constructors, "composeSpacedByConstructor",
+                    findUniqueConstructor(spacedBy, p -> p.length == 3
+                            && p[0] == float.class && p[1] == boolean.class && !p[2].isPrimitive()));
+            Class<?> paddingElement = classes.get(
+                    NetflixRuntimeSymbols.SYM_COMPOSE_PADDING_ELEMENT_CLASS);
+            putConstructor(symbols, constructors, "composePaddingElementConstructor",
+                    findUniqueConstructor(paddingElement, p -> p.length == 6
+                            && p[0] == float.class && p[1] == float.class
+                            && p[2] == float.class && p[3] == float.class
+                            && p[4] == boolean.class && !p[5].isPrimitive()));
+            Class<?> paddingValues = classes.get(
+                    NetflixRuntimeSymbols.SYM_COMPOSE_PADDING_VALUES_CLASS);
+            putConstructor(symbols, constructors, "composePaddingValuesConstructor",
+                    findUniqueConstructor(paddingValues, p -> p.length == 4
+                            && p[0] == float.class && p[1] == float.class
+                            && p[2] == float.class && p[3] == float.class));
+        });
+
+        // ViewOutlineProvider, Netflix widgets, Epoxy, and player hooks.
+        runGuarded(() -> {
+            Class<?> mappedOutlineProvider = classes.get(NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_PROVIDER_CLASS);
+            putMethod(symbols, methods, "viewOutlineGetOutlineMethod",
+                    findUniqueDeclaredMethod(mappedOutlineProvider, m -> m.getReturnType() == void.class
+                            && java.util.Arrays.equals(m.getParameterTypes(),
+                                    new Class<?>[]{android.view.View.class, android.graphics.Outline.class})));
+
+            Class<?> buttonView = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_VIEW_CLASS);
+            Class<?> buttonAttrs = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_ATTRS_CLASS);
+            Class<?> buttonOutline = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_OUTLINE_CLASS);
+            if (buttonOutline != null && buttonView != null) {
+                putField(symbols, fields, "netflixButtonOutlineViewField",
+                        findUniqueField(buttonOutline, f -> f.getType() == buttonView));
+                putField(symbols, fields, "netflixButtonOutlineRectField",
+                        findUniqueField(buttonOutline, android.graphics.Rect.class));
+                putMethod(symbols, methods, "netflixButtonOutlineGetOutlineMethod",
+                        findUniqueDeclaredMethod(buttonOutline, m -> m.getReturnType() == void.class
+                                && java.util.Arrays.equals(m.getParameterTypes(),
+                                        new Class<?>[]{android.view.View.class, android.graphics.Outline.class})));
+            }
+            if (buttonView != null && buttonAttrs != null) {
+                putField(symbols, fields, "netflixButtonAttributesField",
+                        findUniqueField(buttonView, f -> f.getType() == buttonAttrs));
+                putMethod(symbols, methods, "netflixButtonSetAttributesMethod",
+                        findUniqueDeclaredMethod(buttonView, m -> m.getReturnType() == void.class
+                                && containsType(m.getParameterTypes(), buttonAttrs)));
+                putField(symbols, fields, "netflixButtonCornerRadiusField",
+                        findUniqueField(buttonAttrs, int.class));
+                putField(symbols, fields, "netflixButtonBorderlessField",
+                        findUniqueField(buttonAttrs, boolean.class));
+            }
+
+            Class<?> cardOutline = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_CARD_OUTLINE_CLASS);
+            putField(symbols, fields, "netflixCardOutlineRadiusField",
+                    findUniqueField(cardOutline, int.class));
+            putMethod(symbols, methods, "netflixCardOutlineGetOutlineMethod",
+                    findUniqueDeclaredMethod(cardOutline, m -> m.getReturnType() == void.class
+                            && java.util.Arrays.equals(m.getParameterTypes(),
+                                    new Class<?>[]{android.view.View.class, android.graphics.Outline.class})));
+
+            Class<?> buttonDrawable = classes.get(
+                    NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_DRAWABLE_CLASS);
+            if (buttonDrawable != null && buttonAttrs != null) {
+                putConstructor(symbols, constructors, "netflixButtonDrawableConstructor",
+                        findUniqueConstructor(buttonDrawable,
+                                p -> java.util.Arrays.equals(p, new Class<?>[]{buttonAttrs})));
+            }
+
+            Class<?> imageBorder = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_IMAGE_BORDER_CLASS);
+            if (imageBorder != null) {
+                putField(symbols, fields, "netflixImageBorderRadiiField",
+                        findUniqueField(imageBorder, float[].class));
+                putField(symbols, fields, "netflixImageBorderStrokeWidthField",
+                        findUniqueField(imageBorder, float.class));
+                putField(symbols, fields, "netflixImageBorderStrokeColorField",
+                        findUniqueField(imageBorder, int.class));
+                putMethod(symbols, methods, "netflixImageBorderUpdatePathsMethod",
+                        findUniqueDeclaredMethod(imageBorder, m -> m.getReturnType() == void.class
+                                && m.getParameterTypes().length == 0));
+            }
+
+            // Cross-ClassLoader safe RecyclerView parameter matching by class name.
+            Class<?> epoxy = classes.get(NetflixRuntimeSymbols.SYM_EPOXY_SPACING_DECORATOR_CLASS);
+            putMethod(symbols, methods, "epoxyGetItemOffsetsMethod",
+                    findUniqueDeclaredMethod(epoxy, m -> {
+                        if (m.getReturnType() != void.class) return false;
+                        Class<?>[] p = m.getParameterTypes();
+                        return p.length == 4
+                                && p[0] == android.graphics.Rect.class
+                                && p[1] == android.view.View.class
+                                && "androidx.recyclerview.widget.RecyclerView".equals(p[2].getName())
+                                && "androidx.recyclerview.widget.RecyclerView$State".equals(p[3].getName());
+                    }));
+
+            Class<?> videoSurface = classes.get(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS);
+            putMethod(symbols, methods, "playerVideoSurfaceOnAttachedMethod",
+                    findUniqueDeclaredMethod(videoSurface, m ->
+                            "onAttachedToWindow".equals(m.getName())
+                                    && m.getReturnType() == void.class
+                                    && m.getParameterTypes().length == 0));
+            Class<?> videoCanvas = classes.get(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS);
+            putConstructor(symbols, constructors, "playerVideoCanvasConstructor",
+                    findUniqueConstructor(videoCanvas, p -> java.util.Arrays.equals(
+                            p, new Class<?>[]{android.content.Context.class})));
+
+            Class<?> netflixActivity = classes.get("netflixActivityClass");
+            if (netflixActivity != null) {
+                Method isPlayerAct = null;
+                String cachedName = symbols.get("netflixActivityIsPlayerActivityMethod");
+                if (cachedName != null && !cachedName.isEmpty()) {
+                    Method direct = safeGetDeclaredMethod(netflixActivity, cachedName);
+                    if (direct != null && direct.getReturnType() == boolean.class) {
+                        isPlayerAct = direct;
+                    }
+                }
+                if (isPlayerAct == null) {
+                    Method directNamed = safeGetDeclaredMethod(netflixActivity, "isPlayerActivity");
+                    if (directNamed != null && directNamed.getReturnType() == boolean.class) {
+                        isPlayerAct = directNamed;
+                    }
+                }
+                putMethod(symbols, methods, "netflixActivityIsPlayerActivityMethod", isPlayerAct);
+            }
+
+            Class<?> netflixTextView = classes.get(NetflixRuntimeSymbols.SYM_NETFLIX_TEXT_VIEW_CLASS);
+            putConstructor(symbols, constructors, "netflixTextViewConstructor",
+                    findUniqueConstructor(netflixTextView, p -> java.util.Arrays.equals(p,
+                            new Class<?>[]{android.content.Context.class, android.util.AttributeSet.class,
+                                    int.class})));
+        });
+    }
+
+    private static Constructor<?> findUniqueConstructor(Class<?> owner,
+                                                            Predicate<Class<?>[]> predicate) {
+        if (owner == null || predicate == null) return null;
+        Constructor<?> match = null;
+        for (Constructor<?> constructor : safeDeclaredConstructors(owner)) {
             try {
-                for (MethodData md : brokerData.getMethods()) {
-                    for (MethodData inv : md.getInvokes()) {
-                        if (inv.isConstructor()) {
-                            brokerConstructed.add(inv.getDeclaredClassName());
-                        }
+                if (!predicate.test(constructor.getParameterTypes())) continue;
+            } catch (Throwable ignored) {
+                continue;
+            }
+            if (match != null) return null;
+            match = constructor;
+        }
+        if (match != null) {
+            try {
+                match.setAccessible(true);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return match;
+    }
+
+    private static void putConstructor(Map<String, String> symbols,
+                                       Map<String, Constructor<?>> targets,
+                                       String key, Constructor<?> constructor) {
+        if (constructor == null) return;
+        symbols.put(key, constructor.getDeclaringClass().getName());
+        targets.put(key, constructor);
+    }
+
+    private static Constructor<?> findUniqueDeclaredConstructor(
+            Class<?> owner, Predicate<Constructor<?>> predicate
+    ) {
+        if (owner == null || predicate == null) return null;
+        Constructor<?> match = null;
+        for (Constructor<?> constructor : safeDeclaredConstructors(owner)) {
+            try {
+                if (!predicate.test(constructor)) continue;
+            } catch (Throwable ignored) {
+                continue;
+            }
+            if (match != null) return null;
+            match = constructor;
+        }
+        if (match != null) {
+            try {
+                match.setAccessible(true);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return match;
+    }
+
+    private static boolean isPlayerFeatureFlagsConstructor(Constructor<?> constructor) {
+        if (constructor == null) return false;
+        Class<?>[] parameters = constructor.getParameterTypes();
+        if (parameters.length != 21) return false;
+        for (int i = 0; i < 12; i++) {
+            if (parameters[i] != boolean.class) return false;
+        }
+        if (parameters[12].isPrimitive()
+                || parameters[13] != parameters[12]) return false;
+        for (int i = 14; i < 21; i++) {
+            if (parameters[i] != boolean.class) return false;
+        }
+        return true;
+    }
+
+    private static void discoverDeppTargets(
+            DexKitBridge bridge,
+            ClassLoader classLoader,
+            Map<String, Class<?>> classes,
+            Map<String, String> symbols,
+            Map<String, Method> methods,
+            Map<String, Field> fields
+    ) {
+        Class<?> elementBase = classes.get(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS);
+        if (elementBase == null) return;
+
+        Class<?> containerInterface = classes.get(
+                NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_INTERFACE);
+        Method childrenMethod = findNamedDeclaredMethod(containerInterface,
+                symbols.get(NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_CHILDREN_METHOD));
+        if (childrenMethod != null
+                && childrenMethod.getParameterTypes().length == 0
+                && List.class.isAssignableFrom(childrenMethod.getReturnType())) {
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_CHILDREN_METHOD, childrenMethod);
+        }
+
+        Class<?> serverElement = classes.get(NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS);
+        Class<?> sectionData = classes.get(NetflixRuntimeSymbols.SYM_PINOT_SECTION_DATA_CLASS);
+        Class<?> loggingData = classes.get(NetflixRuntimeSymbols.SYM_PINOT_LOGGING_DATA_CLASS);
+
+        if (bridge != null) {
+            if (sectionData == null) {
+                sectionData = uniqueClass(bridge, classLoader, "PinotSectionData(__typename=");
+                putClass(symbols, classes, NetflixRuntimeSymbols.SYM_PINOT_SECTION_DATA_CLASS,
+                        sectionData);
+            }
+            if (loggingData == null) {
+                loggingData = uniqueClass(bridge, classLoader, "LoggingData(__typename=");
+                putClass(symbols, classes, NetflixRuntimeSymbols.SYM_PINOT_LOGGING_DATA_CLASS,
+                        loggingData);
+            }
+        }
+
+        // The data accessor is the unique zero-argument base method whose declared return
+        // contract accepts the semantically discovered PinotSectionData implementation.
+        final Class<?> resolvedSectionData = sectionData;
+        final Class<?> resolvedLoggingData = loggingData;
+        Method dataMethod = bridge == null
+                ? findNamedDeclaredMethod(elementBase,
+                        symbols.get(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_DATA_METHOD))
+                : findUniqueDeclaredMethod(elementBase, method ->
+                        !Modifier.isStatic(method.getModifiers())
+                                && method.getParameterTypes().length == 0
+                                && resolvedSectionData != null
+                                && method.getReturnType().isAssignableFrom(resolvedSectionData));
+        putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_DATA_METHOD,
+                dataMethod);
+
+        // Both DEPP type and identity accessors return String. Resolve the type accessor by
+        // tracing which concrete server-element getter reads the first String field emitted
+        // after the data/context fields in its diagnostic toString().
+        Method typeMethod = bridge == null
+                ? findNamedDeclaredMethod(elementBase,
+                        symbols.get(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_TYPE_METHOD))
+                : resolveDeppElementTypeMethod(bridge, elementBase, serverElement);
+        putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_TYPE_METHOD,
+                typeMethod);
+
+        if (sectionData != null && loggingData != null) {
+            Field loggingField = bridge == null
+                    ? findNamedField(sectionData,
+                            symbols.get(NetflixRuntimeSymbols.SYM_PINOT_SECTION_LOGGING_FIELD))
+                    : findUniqueField(resolvedSectionData, field ->
+                            !Modifier.isStatic(field.getModifiers())
+                                    && field.getType() == resolvedLoggingData);
+            putField(symbols, fields, NetflixRuntimeSymbols.SYM_PINOT_SECTION_LOGGING_FIELD,
+                    loggingField);
+
+            Field featureField = bridge == null
+                    ? findNamedField(loggingData,
+                            symbols.get(NetflixRuntimeSymbols.SYM_PINOT_LOGGING_FEATURE_FIELD))
+                    : resolveLoggingFeatureField(bridge, loggingData);
+            putField(symbols, fields, NetflixRuntimeSymbols.SYM_PINOT_LOGGING_FEATURE_FIELD,
+                    featureField);
+        }
+
+        // Resolve the DEPP skip predicate by its complete executable contract. A single
+        // candidate is required across the DEX; ambiguity deliberately disables this funnel.
+        Class<?> registryClass = classes.get(NetflixRuntimeSymbols.SYM_DEPP_FILTER_REGISTRY_CLASS);
+        Method skipMethod = bridge == null
+                ? findNamedDeclaredMethod(registryClass,
+                        symbols.get(NetflixRuntimeSymbols.SYM_DEPP_FILTER_SKIP_METHOD), elementBase)
+                : resolveUniqueDeppSkipMethod(bridge, elementBase, classLoader);
+        if (skipMethod != null) {
+            registryClass = skipMethod.getDeclaringClass();
+            putClass(symbols, classes, NetflixRuntimeSymbols.SYM_DEPP_FILTER_REGISTRY_CLASS,
+                    registryClass);
+            putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_DEPP_FILTER_SKIP_METHOD,
+                    skipMethod);
+        }
+    }
+
+    private static Method resolveDeppElementTypeMethod(
+            DexKitBridge bridge, Class<?> elementBase, Class<?> serverElement
+    ) {
+        if (elementBase == null || serverElement == null) return null;
+        try {
+            var toStringMatches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().declaredClass(serverElement.getName())
+                            .usingStrings(PINOT_SERVER_ELEMENT_ANCHOR)));
+            if (toStringMatches == null || toStringMatches.size() != 1) return null;
+            List<UsingFieldData> toStringFields = toStringMatches.get(0).getUsingFields();
+            if (toStringFields == null) return null;
+
+            FieldData typeField = null;
+            for (UsingFieldData used : toStringFields) {
+                FieldData field = used.getField();
+                if (field != null && "java.lang.String".equals(field.getTypeName())) {
+                    typeField = field;
+                    break;
+                }
+            }
+            if (typeField == null) return null;
+
+            Method match = null;
+            for (Method baseMethod : elementBase.getDeclaredMethods()) {
+                if (baseMethod.isBridge() || baseMethod.isSynthetic()
+                        || !Modifier.isAbstract(baseMethod.getModifiers())
+                        || baseMethod.getReturnType() != String.class
+                        || baseMethod.getParameterTypes().length != 0) {
+                    continue;
+                }
+                var implementationMatches = bridge.findMethod(FindMethod.create().matcher(
+                        MethodMatcher.create().declaredClass(serverElement.getName())
+                                .name(baseMethod.getName())
+                                .returnType(String.class.getName())
+                                .paramTypes()));
+                if (implementationMatches == null || implementationMatches.size() != 1) continue;
+                List<UsingFieldData> usedFields = implementationMatches.get(0).getUsingFields();
+                if (usedFields == null) continue;
+                boolean readsTypeField = false;
+                for (UsingFieldData used : usedFields) {
+                    FieldData field = used.getField();
+                    if (field != null
+                            && serverElement.getName().equals(field.getClassName())
+                            && typeField.getName().equals(field.getName())
+                            && typeField.getTypeName().equals(field.getTypeName())) {
+                        readsTypeField = true;
+                        break;
                     }
+                }
+                if (!readsTypeField) continue;
+                if (match != null) return null;
+                baseMethod.setAccessible(true);
+                match = baseMethod;
+            }
+            return match;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Field resolveLoggingFeatureField(DexKitBridge bridge, Class<?> loggingData) {
+        if (loggingData == null) return null;
+        try {
+            var matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().declaredClass(loggingData.getName())
+                            .usingStrings("LoggingData(__typename=", ", trackId=", ", feature=")));
+            if (matches == null || matches.size() != 1) return null;
+            List<UsingFieldData> usedFields = matches.get(0).getUsingFields();
+            if (usedFields == null) return null;
+
+            FieldData feature = null;
+            // In the generated LoggingData toString, feature is the final String member
+            // after __typename and trackId. Select that field by semantic rendering order.
+            for (UsingFieldData used : usedFields) {
+                FieldData field = used.getField();
+                if (field != null && "java.lang.String".equals(field.getTypeName())) {
+                    feature = field;
+                }
+            }
+            if (feature == null || !loggingData.getName().equals(feature.getClassName())) return null;
+            return findNamedField(loggingData, feature.getName());
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static boolean hasDeppRegistryPredicateContract(
+            Method candidate, Class<?> elementBase
+    ) {
+        if (candidate == null || elementBase == null
+                || candidate.getReturnType() != boolean.class
+                || !java.util.Arrays.equals(candidate.getParameterTypes(),
+                        new Class<?>[]{elementBase})
+                || Modifier.isAbstract(candidate.getModifiers())
+                || Modifier.isStatic(candidate.getModifiers())
+                || candidate.getDeclaringClass().isInterface()
+                || candidate.isBridge() || candidate.isSynthetic()) {
+            return false;
+        }
+
+        Class<?> owner = candidate.getDeclaringClass();
+        boolean hasElementTypeSet = false;
+        for (Field field : safeDeclaredFields(owner)) {
+            try {
+                if (!Modifier.isStatic(field.getModifiers())
+                        && java.util.Set.class.isAssignableFrom(field.getType())) {
+                    hasElementTypeSet = true;
+                    break;
                 }
             } catch (Throwable ignored) {
-                // Optional narrowing signal.
+                continue;
             }
         }
+        if (!hasElementTypeSet) return false;
 
-        // 1. adBreakCallbackClass: Runnable(broker, long, List[, byte])
-        List<ClassData> cbCandidates = new ArrayList<>();
-        for (ClassData cd : brokerRunnables) {
-            if (matchesCallbackCtor(cd, brokerName)) {
-                cbCandidates.add(cd);
-            }
-        }
-        if (cbCandidates.size() > 1 && !brokerConstructed.isEmpty()) {
-            List<ClassData> direct = filterByNames(cbCandidates, brokerConstructed);
-            if (!direct.isEmpty()) cbCandidates = direct;
-        }
-        ClassData cbMatch = cbCandidates.size() == 1 ? cbCandidates.get(0) : null;
-        if (cbMatch != null) {
-            putLoadedClass(cbMatch.getName(), classLoader,
-                    NetflixMappingProfile.SYM_AD_BREAK_CALLBACK_CLASS, symbols, resolvedClasses);
-        }
-
-        // 2. vodAdSegmentClass: Runnable(broker, Object[, byte]) / PlaylistTimestamp
-        List<ClassData> segCandidates = new ArrayList<>();
-        for (ClassData cd : brokerRunnables) {
-            if (cbMatch != null && cd.getName().equals(cbMatch.getName())) continue;
-            if (matchesSegmentObjCtor(cd, brokerName) && classUsesTypeOrString(cd, SEGMENT_TIMESTAMP_ANCHOR)) {
-                segCandidates.add(cd);
-            }
-        }
-        if (segCandidates.isEmpty()) {
-            for (ClassData cd : brokerRunnables) {
-                if (cbMatch != null && cd.getName().equals(cbMatch.getName())) continue;
-                if (matchesSegmentObjCtor(cd, brokerName)) {
-                    segCandidates.add(cd);
-                }
-            }
-        }
-        if (segCandidates.isEmpty()) {
-            for (ClassData cd : brokerRunnables) {
-                if (cbMatch != null && cd.getName().equals(cbMatch.getName())) continue;
-                if (matchesSegmentSingleRefCtor(cd, brokerName)) {
-                    segCandidates.add(cd);
-                }
-            }
-        }
-        if (segCandidates.size() > 1 && !brokerConstructed.isEmpty()) {
-            List<ClassData> direct = filterByNames(segCandidates, brokerConstructed);
-            if (!direct.isEmpty()) segCandidates = direct;
-        }
-        ClassData segMatch = segCandidates.size() == 1 ? segCandidates.get(0) : null;
-        if (segMatch != null) {
-            putLoadedClass(segMatch.getName(), classLoader,
-                    NetflixMappingProfile.SYM_VOD_AD_SEGMENT_CLASS, symbols, resolvedClasses);
-        } else {
-            putUniqueClass(bridge, classLoader, SEGMENT_TIMESTAMP_ANCHOR,
-                    NetflixMappingProfile.SYM_VOD_AD_SEGMENT_CLASS, symbols, resolvedClasses);
-        }
-
-        // 3. vodAdPlaygraphClass: Runnable(broker, ...) referencing AdInterstitialType / remaining Runnable
-        List<ClassData> pgCandidates = new ArrayList<>();
-        for (ClassData cd : brokerRunnables) {
-            if (cbMatch != null && cd.getName().equals(cbMatch.getName())) continue;
-            if (segMatch != null && cd.getName().equals(segMatch.getName())) continue;
-            if (classUsesTypeOrString(cd, "AdInterstitialType")) {
-                pgCandidates.add(cd);
-            }
-        }
-        if (pgCandidates.isEmpty()) {
-            for (ClassData cd : brokerRunnables) {
-                if (cbMatch != null && cd.getName().equals(cbMatch.getName())) continue;
-                if (segMatch != null && cd.getName().equals(segMatch.getName())) continue;
-                if (brokerConstructed.isEmpty() || brokerConstructed.contains(cd.getName())) {
-                    pgCandidates.add(cd);
-                }
-            }
-        }
-        if (pgCandidates.size() == 1) {
-            putLoadedClass(pgCandidates.get(0).getName(), classLoader,
-                    NetflixMappingProfile.SYM_VOD_AD_PLAYGRAPH_CLASS, symbols, resolvedClasses);
-        }
-
-        // 4. adPlaygraphBreakClass: cross-checked directly against broker's addBreaks / removeBreaks!
-        discoverAdPlaygraphBreakClass(bridge, classLoader, broker, brokerData, symbols, resolvedClasses);
+        // The filter registry pairs its boolean skip predicate with a resolver returning
+        // a filter interface for the same element type.
+        return findUniqueDeclaredMethod(owner, method ->
+                !Modifier.isStatic(method.getModifiers())
+                        && method.getParameterTypes().length == 1
+                        && method.getParameterTypes()[0] == elementBase
+                        && method.getReturnType().isInterface()) != null;
     }
+
+    private static Method resolveUniqueDeppSkipMethod(
+            DexKitBridge bridge, Class<?> elementBase, ClassLoader classLoader
+    ) {
+        if (elementBase == null) return null;
+        try {
+            var matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().returnType("boolean")
+                            .paramTypes(elementBase.getName())));
+            if (matches == null) return null;
+            Method match = null;
+            for (MethodData data : matches) {
+                try {
+                    Method candidate = data.getMethodInstance(classLoader);
+                    if (!hasDeppRegistryPredicateContract(candidate, elementBase)) continue;
+                    if (match != null) return null;
+                    candidate.setAccessible(true);
+                    match = candidate;
+                } catch (Throwable ignored) {
+                    continue;
+                }
+            }
+            return match;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void putClass(Map<String, String> symbols, Map<String, Class<?>> classes,
+                                 String key, Class<?> value) {
+        if (value == null) return;
+        symbols.put(key, value.getName());
+        classes.put(key, value);
+    }
+
+    private static Method findNamedDeclaredMethod(Class<?> owner, String name,
+                                                   Class<?>... parameterTypes) {
+        if (owner == null || name == null || name.isEmpty()) return null;
+        try {
+            Method method = owner.getDeclaredMethod(name,
+                    parameterTypes == null ? new Class<?>[0] : parameterTypes);
+            if (method.isBridge() || method.isSynthetic()) return null;
+            method.setAccessible(true);
+            return method;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Field findNamedField(Class<?> owner, String name) {
+        if (owner == null || name == null || name.isEmpty()) return null;
+        try {
+            Field field = owner.getDeclaredField(name);
+            if (field.isSynthetic()) return null;
+            field.setAccessible(true);
+            return field;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static Method resolveHawkinsViewSingleColor(Class<?> viewColor, Class<?> composeTokenColor) {
+        if (viewColor == null) return null;
+        if (composeTokenColor != null) {
+            Method crossBound = findUniqueDeclaredMethod(viewColor, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == int.class
+                        && p.length == 1 && p[0] == composeTokenColor;
+            });
+            if (crossBound != null) return crossBound;
+        }
+        Method tokenNamed = findUniqueDeclaredMethod(viewColor, m -> {
+            Class<?>[] p = m.getParameterTypes();
+            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == int.class
+                    && p.length == 1 && p[0].getName().contains("Token");
+        });
+        if (tokenNamed != null) return tokenNamed;
+        return findUniqueDeclaredMethod(viewColor, m -> {
+            Class<?>[] p = m.getParameterTypes();
+            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == int.class
+                    && p.length == 1 && !p[0].isPrimitive();
+        });
+    }
+
+    static Method resolveBottomTabVisibilityMethod(Class<?> bottomTab) {
+        if (bottomTab == null || !bottomTab.isInterface()) return null;
+        // BottomTab also exposes a default zero-argument boolean helper. Visibility is
+        // the unique abstract zero-argument boolean contract, not the default helper.
+        return findUniqueDeclaredMethod(bottomTab, method ->
+                Modifier.isAbstract(method.getModifiers())
+                        && method.getReturnType() == boolean.class
+                        && method.getParameterTypes().length == 0);
+    }
+
+    private static Method findUniqueDeclaredMethod(Class<?> owner, Predicate<Method> predicate) {
+        if (owner == null || predicate == null) return null;
+        Method match = null;
+        for (Method method : safeDeclaredMethods(owner)) {
+            if (method.isBridge() || method.isSynthetic()) continue;
+            try {
+                if (!predicate.test(method)) continue;
+            } catch (Throwable ignored) {
+                continue;
+            }
+            if (match != null) return null;
+            match = method;
+        }
+        if (match != null) {
+            try {
+                match.setAccessible(true);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return match;
+    }
+
+    private static Field findSemanticField(Class<?> owner, String name,
+                                           Class<?> expectedType, Field fallback) {
+        if (owner != null && name != null) {
+            Field match = null;
+            for (Field field : safeDeclaredFields(owner)) {
+                try {
+                    if (name.equals(field.getName())
+                            && (expectedType == null
+                            || expectedType.isAssignableFrom(field.getType())
+                            || field.getType() == expectedType)) {
+                        if (match != null) return null;
+                        match = field;
+                    }
+                } catch (Throwable ignored) {
+                    continue;
+                }
+            }
+            if (match != null) {
+                try {
+                    match.setAccessible(true);
+                    return match;
+                } catch (Throwable ignored) {
+                    return null;
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private static Field findUniqueField(Class<?> owner, Class<?> type) {
+        return findUniqueField(owner, field -> field.getType() == type);
+    }
+
+    private static Field findUniqueField(Class<?> owner, Predicate<Field> predicate) {
+        if (owner == null || predicate == null) return null;
+        Field match = null;
+        for (Field field : safeDeclaredFields(owner)) {
+            try {
+                if (!predicate.test(field)) continue;
+            } catch (Throwable ignored) {
+                continue;
+            }
+            if (match != null) return null;
+            match = field;
+        }
+        if (match != null) {
+            try {
+                match.setAccessible(true);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return match;
+    }
+
+    private static boolean containsType(Class<?>[] types, Class<?> target) {
+        if (target == null) return false;
+        for (Class<?> type : types) if (type == target) return true;
+        return false;
+    }
+
+    private static boolean isVoidSignature(Method method, Class<?>... params) {
+        return method.getReturnType() == void.class
+                && java.util.Arrays.equals(method.getParameterTypes(), params);
+    }
+
+    private static void putMethod(Map<String, String> symbols, Map<String, Method> targets,
+                                  String key, Method method) {
+        if (method == null) return;
+        symbols.put(key, method.getName());
+        targets.put(key, method);
+    }
+
+    private static void putField(Map<String, String> symbols, Map<String, Field> targets,
+                                 String key, Field field) {
+        if (field == null) return;
+        symbols.put(key, field.getName());
+        targets.put(key, field);
+    }
+
+    private static Constructor<?> findUniquePayloadConstructor(Class<?> eventClass) {
+        if (eventClass == null) return null;
+        Constructor<?> match = null;
+        for (Constructor<?> constructor : safeDeclaredConstructors(eventClass)) {
+            try {
+                Class<?>[] p = constructor.getParameterTypes();
+                if (p.length != 1 || p[0].isPrimitive() || p[0] == String.class) continue;
+                if (findUniqueField(eventClass, f -> f.getType() == p[0]) == null) continue;
+                if (match != null) return null;
+                match = constructor;
+            } catch (Throwable ignored) {
+                continue;
+            }
+        }
+        if (match != null) {
+            try {
+                match.setAccessible(true);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return match;
+    }
+
+    static Class<?> findUniqueListContainerInterface(
+            Class<?> concreteElement, Class<?> elementBase
+    ) {
+        if (concreteElement == null || elementBase == null) return null;
+        java.util.Set<Class<?>> interfaces = new java.util.LinkedHashSet<>();
+        collectInterfaces(concreteElement, interfaces);
+        Class<?> match = null;
+        for (Class<?> candidate : interfaces) {
+            Method children = findUniqueDeclaredMethod(candidate, method ->
+                    method.getParameterTypes().length == 0
+                            && List.class.isAssignableFrom(method.getReturnType())
+                            && isListOfElementBase(method.getGenericReturnType(), elementBase));
+            if (children == null) continue;
+            if (match != null) return null;
+            match = candidate;
+        }
+        return match;
+    }
+
+    private static void collectInterfaces(Class<?> type, java.util.Set<Class<?>> result) {
+        if (type == null) return;
+        for (Class<?> iface : safeGetInterfaces(type)) {
+            if (result.add(iface)) collectInterfaces(iface, result);
+        }
+        collectInterfaces(safeGetSuperclass(type), result);
+    }
+
+    private static boolean isListOfElementBase(
+            java.lang.reflect.Type genericReturnType, Class<?> elementBase
+    ) {
+        if (!(genericReturnType instanceof java.lang.reflect.ParameterizedType)) return false;
+        java.lang.reflect.Type[] arguments =
+                ((java.lang.reflect.ParameterizedType) genericReturnType).getActualTypeArguments();
+        if (arguments.length != 1) return false;
+        return isElementTypeArgument(arguments[0], elementBase);
+    }
+
+    private static boolean isElementTypeArgument(
+            java.lang.reflect.Type type, Class<?> elementBase
+    ) {
+        if (type instanceof Class<?>) {
+            Class<?> candidate = (Class<?>) type;
+            return candidate == elementBase || elementBase.isAssignableFrom(candidate);
+        }
+        if (type instanceof java.lang.reflect.ParameterizedType) {
+            return isElementTypeArgument(
+                    ((java.lang.reflect.ParameterizedType) type).getRawType(), elementBase);
+        }
+        if (type instanceof java.lang.reflect.WildcardType) {
+            java.lang.reflect.WildcardType wildcard =
+                    (java.lang.reflect.WildcardType) type;
+            for (java.lang.reflect.Type bound : wildcard.getUpperBounds()) {
+                if (isElementTypeArgument(bound, elementBase)) return true;
+            }
+            return false;
+        }
+        if (type instanceof java.lang.reflect.TypeVariable<?>) {
+            for (java.lang.reflect.Type bound :
+                    ((java.lang.reflect.TypeVariable<?>) type).getBounds()) {
+                if (isElementTypeArgument(bound, elementBase)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static void discoverBottomTabImplementations(
+            DexKitBridge bridge,
+            ClassLoader classLoader,
+            Class<?> bottomTabInterface,
+            Map<String, String> symbols,
+            Map<String, Class<?>> resolvedClasses
+    ) {
+        try {
+            var matches = bridge.findClass(FindClass.create().matcher(
+                    ClassMatcher.create().addInterface(bottomTabInterface.getName())));
+            if (matches == null || matches.isEmpty()) return;
+            int index = 0;
+            for (var candidateData : matches) {
+                try {
+                    Class<?> candidate = Class.forName(
+                            candidateData.getName(), false, classLoader);
+                    if (candidate == bottomTabInterface || candidate.isInterface()
+                            || Modifier.isAbstract(candidate.getModifiers())
+                            || !bottomTabInterface.isAssignableFrom(candidate)) {
+                        continue;
+                    }
+                    String key = NetflixRuntimeSymbols.SYM_BOTTOM_TAB_IMPLEMENTATION_CLASS_PREFIX
+                            + index + "Class";
+                    symbols.put(key, candidate.getName());
+                    resolvedClasses.put(key, candidate);
+                    index++;
+                } catch (Throwable ignored) {
+                    // One unavailable tab implementation must not block other tabs.
+                }
+            }
+        } catch (Throwable ignored) {
+            // Bottom tab discovery is optional; no class is guessed from old names.
+        }
+    }
+
+    private static void discoverMomentsFlagFields(
+            DexKitBridge bridge,
+            Class<?> flagsClass,
+            Map<String, String> symbols
+    ) {
+        // The generated toString labels surround the moments values in semantic order.
+        // DexKit's usingFields result preserves the field-access order in that method.
+        try {
+            var matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().usingStrings(
+                            "PlayerFeatureFlags(brightnessControlsSupported=",
+                            ", momentsEnabled=",
+                            ", isMomentsForAdsPlanEnabled=")));
+            if (matches == null || matches.size() != 1) return;
+            MethodData toStringData = matches.get(0);
+            if (!flagsClass.getName().equals(toStringData.getClassName())) return;
+            List<UsingFieldData> usingFields = toStringData.getUsingFields();
+            if (usingFields == null || usingFields.size() < 4) return;
+
+            FieldData moments = usingFields.get(2).getField();
+            FieldData adsMoments = usingFields.get(3).getField();
+            if (!flagsClass.getName().equals(moments.getClassName())
+                    || !flagsClass.getName().equals(adsMoments.getClassName())
+                    || !"boolean".equals(moments.getTypeName())
+                    || !"boolean".equals(adsMoments.getTypeName())
+                    || moments.getName().equals(adsMoments.getName())) {
+                return;
+            }
+            symbols.put(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD,
+                    moments.getName());
+            symbols.put(NetflixRuntimeSymbols.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD,
+                    adsMoments.getName());
+        } catch (Throwable ignored) {
+            // Without a uniquely matched toString and typed field sequence, Moments stays off.
+        }
+    }
+
+    private static Field findNamedField(Class<?> owner, String name, Class<?> expectedType) {
+        if (owner == null || name == null || name.isEmpty()) return null;
+        try {
+            Field field = owner.getDeclaredField(name);
+            if (expectedType != null && field.getType() != expectedType) return null;
+            field.setAccessible(true);
+            return field;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void putUniqueClassByStrings(DexKitBridge bridge, ClassLoader classLoader,
+                                                   String symbol, Map<String, String> out,
+                                                   Map<String, Class<?>> resolvedClasses,
+                                                   String... anchors) {
+        if (anchors == null || anchors.length == 0) return;
+        try {
+            var matches = bridge.findClass(FindClass.create()
+                    .matcher(ClassMatcher.create().usingStrings(anchors)));
+            if (matches == null || matches.size() != 1) return;
+            String name = matches.get(0).getName();
+            Class<?> resolved = Class.forName(name, false, classLoader);
+            out.put(symbol, name);
+            resolvedClasses.put(symbol, resolved);
+        } catch (Throwable ignored) {
+            // Missing or ambiguous feature targets remain unavailable.
+        }
+    }
+
+    private static void putKnownClass(ClassLoader classLoader, String name, String symbol,
+                                      Map<String, String> out,
+                                      Map<String, Class<?>> resolvedClasses) {
+        try {
+            Class<?> resolved = Class.forName(name, false, classLoader);
+            out.put(symbol, resolved.getName());
+            resolvedClasses.put(symbol, resolved);
+        } catch (Throwable ignored) {
+            // Public class may be absent from a Netflix release; do not infer a replacement.
+        }
+    }
+
+    private static Class<?> uniqueClass(DexKitBridge bridge, ClassLoader classLoader,
+                                        String anchor) {
+        try {
+            var matches = bridge.findClass(FindClass.create()
+                    .matcher(ClassMatcher.create().usingStrings(anchor)));
+            if (matches == null || matches.size() != 1) return null;
+            return Class.forName(matches.get(0).getName(), false, classLoader);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Class<?> enclosingOwner(Class<?> candidate) {
+        if (candidate == null) return null;
+        try {
+            Class<?> enclosing = candidate.getEnclosingClass();
+            if (enclosing != null) return enclosing;
+            Class<?> declaring = candidate.getDeclaringClass();
+            return declaring != null ? declaring : candidate;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Method findUniqueVodIngestMethod(Class<?> owner) {
+        if (owner == null) return null;
+        Method match = null;
+        for (Method method : safeDeclaredMethods(owner)) {
+            try {
+                Class<?>[] parameters = method.getParameterTypes();
+                if (method.isBridge() || method.isSynthetic()
+                        || method.getReturnType() == void.class || method.getReturnType().isPrimitive()
+                        || parameters.length != 6 || parameters[0] != long.class
+                        || parameters[1].isPrimitive() || !hasAdBreaksListField(parameters[1])
+                        || parameters[2] != String.class || parameters[3] != String.class
+                        || parameters[4].isPrimitive() || parameters[5] != List.class) {
+                    continue;
+                }
+                if (match != null) return null;
+                match = method;
+            } catch (Throwable ignored) {
+                continue;
+            }
+        }
+        return match;
+    }
+
+    private static boolean hasAdBreaksListField(Class<?> owner) {
+        return findAdBreaksListField(owner) != null;
+    }
+
+    private static void putUniqueClass(DexKitBridge bridge, ClassLoader classLoader,
+                                       String anchor, String symbol, Map<String, String> out,
+                                       Map<String, Class<?>> resolvedClasses) {
+        var matches = bridge.findClass(FindClass.create()
+                .matcher(ClassMatcher.create().usingStrings(anchor)));
+        if (matches == null || matches.size() != 1) {
+            return;
+        }
+        String name = matches.get(0).getName();
+        try {
+            Class<?> resolved = Class.forName(name, false, classLoader);
+            out.put(symbol, name);
+            resolvedClasses.put(symbol, resolved);
+        } catch (Throwable ignored) {
+            // A DEX candidate that cannot be loaded by Netflix's classloader is not a target.
+        }
+    }
+
+    /**
+     * Rebinds a cached semantic result to a live Method object. The cache stores only names;
+     * reflection revalidates the full signature and uniqueness on every process start.
+     */
+    private static Method resolveCachedVodMethod(Map<String, String> symbols,
+                                                  ClassLoader classLoader) {
+        String className = symbols.get(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS);
+        String methodName = symbols.get(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD);
+        if (className == null || methodName == null) return null;
+        try {
+            Class<?> owner = Class.forName(className, false, classLoader);
+            return findUniqueIngestMethod(owner, methodName);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Method findUniqueIngestMethod(Class<?> owner, String methodName) {
+        if (owner == null) return null;
+        Method match = null;
+        for (Method method : safeDeclaredMethods(owner)) {
+            try {
+                Class<?>[] parameters = method.getParameterTypes();
+                if (methodName != null && !methodName.equals(method.getName())) continue;
+                if (method.isBridge() || method.isSynthetic()
+                        || method.getReturnType() == void.class || method.getReturnType().isPrimitive()
+                        || parameters.length != 6 || parameters[0] != long.class
+                        || parameters[1].isPrimitive() || !hasAdBreaksListField(parameters[1])
+                        || parameters[2] != String.class || parameters[3] != String.class
+                        || parameters[4].isPrimitive() || parameters[5] != List.class) {
+                    continue;
+                }
+                if (match != null) return null;
+                match = method;
+            } catch (Throwable ignored) {
+                continue;
+            }
+        }
+        return match;
+    }
+
+    private static Field findUniqueListField(Class<?> owner) {
+        Field match = null;
+        for (Field field : safeDeclaredFields(owner)) {
+            try {
+                if (!List.class.isAssignableFrom(field.getType())) continue;
+                if (match != null) return null;
+                match = field;
+            } catch (Throwable ignored) {
+                continue;
+            }
+        }
+        return match;
+    }
+
+    private static Field findAdBreaksListField(Class<?> owner) {
+        if (owner == null) return null;
+        Field match = null;
+        for (Field field : safeDeclaredFields(owner)) {
+            try {
+                if (!"adBreaks".equals(field.getName())
+                        || !List.class.isAssignableFrom(field.getType())) continue;
+                if (match != null) return null;
+                match = field;
+            } catch (Throwable ignored) {
+                continue;
+            }
+        }
+        if (match != null) {
+            try {
+                match.setAccessible(true);
+                return match;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        // Only accept a structural fallback when a single List field exists.
+        return findUniqueListField(owner);
+    }
+
+    private static final String LOCAL_DISCOVERY_CACHE_FILE = "scarlet_runtime_discovery.json";
+    private static final long MAX_LOCAL_CACHE_BYTES = 512L * 1024L;
+
+    static File[] resolveLocalCacheFiles(String dataDir, String targetPackage) {
+        String effectiveDataDir = (dataDir != null && !dataDir.isEmpty())
+                ? dataDir
+                : ("/data/user/0/" + targetPackage);
+        return new File[]{
+                new File(new File(effectiveDataDir, "cache"), LOCAL_DISCOVERY_CACHE_FILE),
+                new File(new File(effectiveDataDir, "code_cache"), LOCAL_DISCOVERY_CACHE_FILE)
+        };
+    }
+
+    static String[] readLocalDiscoveryCache(File[] cacheFiles) {
+        if (cacheFiles == null) return null;
+        for (File cacheFile : cacheFiles) {
+            String[] parsed = readLocalDiscoveryCache(cacheFile);
+            if (parsed != null) return parsed;
+        }
+        return null;
+    }
+
+    static String[] readLocalDiscoveryCache(File cacheFile) {
+        if (cacheFile == null) return null;
+        try {
+            if (!cacheFile.isFile()) return null;
+            long length = cacheFile.length();
+            if (length <= 0L || length > MAX_LOCAL_CACHE_BYTES) return null;
+            byte[] bytes;
+            try (FileInputStream in = new FileInputStream(cacheFile);
+                 ByteArrayOutputStream out = new ByteArrayOutputStream((int) length)) {
+                byte[] buffer = new byte[4096];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                }
+                bytes = out.toByteArray();
+            }
+            String content = new String(bytes, StandardCharsets.UTF_8);
+            int newline = content.indexOf('\n');
+            if (newline <= 0 || newline + 1 >= content.length()) return null;
+            String fingerprint = content.substring(0, newline).trim();
+            String cacheJson = content.substring(newline + 1).trim();
+            if (fingerprint.isEmpty() || cacheJson.isEmpty()) return null;
+            return new String[]{fingerprint, cacheJson};
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static boolean writeLocalDiscoveryCache(File[] cacheFiles, String fingerprint, String cacheJson) {
+        if (cacheFiles == null) return false;
+        for (File cacheFile : cacheFiles) {
+            if (writeLocalDiscoveryCache(cacheFile, fingerprint, cacheJson)) return true;
+        }
+        return false;
+    }
+
+    static boolean writeLocalDiscoveryCache(File cacheFile, String fingerprint, String cacheJson) {
+        if (cacheFile == null
+                || fingerprint == null || fingerprint.isEmpty()
+                || cacheJson == null || cacheJson.isEmpty()) {
+            return false;
+        }
+        try {
+            File parent = cacheFile.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            byte[] payload = (fingerprint.trim() + "\n" + cacheJson).getBytes(StandardCharsets.UTF_8);
+            File tempFile = new File(parent, cacheFile.getName() + ".tmp");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tempFile)) {
+                out.write(payload);
+            }
+            if (!tempFile.renameTo(cacheFile)) {
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(cacheFile)) {
+                    out.write(payload);
+                }
+                tempFile.delete();
+            }
+            return cacheFile.isFile() && cacheFile.length() > 0L;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static String toCacheJson(Map<String, String> symbols) {
+        return toCacheJson(symbols, 0, Collections.emptyMap());
+    }
+
+    static String toCacheJson(Map<String, String> symbols,
+                              int playerRootViewId,
+                              Map<Integer, String> resourceColorRoles) {
+        StringBuilder sb = new StringBuilder(4096);
+        sb.append("{\"_schema\":").append(RUNTIME_CACHE_SCHEMA);
+        if (playerRootViewId != 0) {
+            sb.append(",\"_playerRootViewId\":");
+            appendJsonString(sb, formatHexId(playerRootViewId));
+        }
+        if (symbols != null) {
+            for (Map.Entry<String, String> entry : symbols.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null
+                        || entry.getValue().isEmpty() || entry.getKey().startsWith("_")) {
+                    continue;
+                }
+                sb.append(',');
+                appendJsonString(sb, entry.getKey());
+                sb.append(':');
+                appendJsonString(sb, entry.getValue());
+            }
+        }
+        if (resourceColorRoles != null && !resourceColorRoles.isEmpty()) {
+            sb.append(",\"_colors\":{");
+            boolean first = true;
+            for (Map.Entry<Integer, String> entry : resourceColorRoles.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isEmpty()) {
+                    continue;
+                }
+                if (!first) sb.append(',');
+                first = false;
+                appendJsonString(sb, formatHexId(entry.getKey()));
+                sb.append(':');
+                appendJsonString(sb, entry.getValue());
+            }
+            sb.append('}');
+        }
+        sb.append('}');
+        return sb.toString();
+    }
+
+    static boolean isCurrentCacheSchema(String json) {
+        if (json == null || json.trim().isEmpty()) return false;
+        try {
+            Object parsed = new SimpleJsonParser(json).parse();
+            if (!(parsed instanceof Map)) return false;
+            @SuppressWarnings("unchecked")
+            Map<String, Object> root = (Map<String, Object>) parsed;
+            Object schemaObj = root.get("_schema");
+            return schemaObj instanceof Number
+                    && ((Number) schemaObj).intValue() == RUNTIME_CACHE_SCHEMA;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static Map<String, String> parseCache(String json) {
+        if (json == null || json.trim().isEmpty()) return null;
+        try {
+            Object parsed = new SimpleJsonParser(json).parse();
+            if (!(parsed instanceof Map)) return null;
+            @SuppressWarnings("unchecked")
+            Map<String, Object> root = (Map<String, Object>) parsed;
+            Map<String, String> symbols = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : root.entrySet()) {
+                String key = entry.getKey();
+                Object value = entry.getValue();
+                if (key != null && !key.startsWith("_")
+                        && value instanceof String && !((String) value).isEmpty()) {
+                    symbols.put(key, (String) value);
+                }
+            }
+            return symbols.isEmpty() ? null : symbols;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static Map<Integer, String> parseCachedColors(String json) {
+        if (json == null || json.trim().isEmpty()) return Collections.emptyMap();
+        try {
+            Object parsed = new SimpleJsonParser(json).parse();
+            if (!(parsed instanceof Map)) return Collections.emptyMap();
+            @SuppressWarnings("unchecked")
+            Map<String, Object> root = (Map<String, Object>) parsed;
+            Object colObj = root.get("_colors");
+            if (!(colObj instanceof Map)) return Collections.emptyMap();
+            @SuppressWarnings("unchecked")
+            Map<String, Object> rawCol = (Map<String, Object>) colObj;
+            Map<Integer, String> colors = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : rawCol.entrySet()) {
+                int id = parseHexOrInt(entry.getKey());
+                if (id != 0 && entry.getValue() instanceof String
+                        && VALID_COLOR_ROLES.contains(entry.getValue())) {
+                    colors.put(id, (String) entry.getValue());
+                }
+            }
+            return colors;
+        } catch (Throwable ignored) {
+            return Collections.emptyMap();
+        }
+    }
+
+    static int parseCachedPlayerRootViewId(String json) {
+        if (json == null || json.trim().isEmpty()) return 0;
+        try {
+            Object parsed = new SimpleJsonParser(json).parse();
+            if (!(parsed instanceof Map)) return 0;
+            @SuppressWarnings("unchecked")
+            Map<String, Object> root = (Map<String, Object>) parsed;
+            return parseHexOrInt(root.get("_playerRootViewId"));
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static int parseHexOrInt(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).intValue();
+        }
+        if (value instanceof String) {
+            String s = ((String) value).trim();
+            if (s.isEmpty()) return 0;
+            try {
+                if (s.startsWith("0x") || s.startsWith("0X")) {
+                    return Integer.parseUnsignedInt(s.substring(2), 16);
+                }
+                return (int) Long.parseLong(s, 10);
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        return 0;
+    }
+
+    private static String formatHexId(int id) {
+        return String.format(Locale.US, "0x%08x", id);
+    }
+
+    private static void appendJsonString(StringBuilder sb, String value) {
+        sb.append('"');
+        if (value != null) {
+            for (int i = 0; i < value.length(); i++) {
+                char c = value.charAt(i);
+                switch (c) {
+                    case '"': sb.append("\\\""); break;
+                    case '\\': sb.append("\\\\"); break;
+                    case '\b': sb.append("\\b"); break;
+                    case '\f': sb.append("\\f"); break;
+                    case '\n': sb.append("\\n"); break;
+                    case '\r': sb.append("\\r"); break;
+                    case '\t': sb.append("\\t"); break;
+                    default:
+                        if (c < 0x20) {
+                            sb.append(String.format(Locale.US, "\\u%04x", (int) c));
+                        } else {
+                            sb.append(c);
+                        }
+                }
+            }
+        }
+        sb.append('"');
+    }
+
+    private static Map<String, Class<?>> resolveCachedClasses(Map<String, String> symbols,
+                                                                 ClassLoader classLoader) {
+        Map<String, Class<?>> resolved = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : symbols.entrySet()) {
+            if (!entry.getKey().endsWith("Class")
+                    && !entry.getKey().endsWith("Interface")) continue;
+            try {
+                resolved.put(entry.getKey(),
+                        Class.forName(entry.getValue(), false, classLoader));
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return resolved;
+    }
+
+    private static boolean validateCachedSymbols(Map<String, String> symbols,
+                                                  ClassLoader classLoader) {
+        for (Map.Entry<String, String> entry : symbols.entrySet()) {
+            if (!entry.getKey().endsWith("Class")) continue;
+            try {
+                Class.forName(entry.getValue(), false, classLoader);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static String computeDexFingerprint(String apkPath) {
+        if (apkPath == null || apkPath.isEmpty()) return null;
+        File file = new File(apkPath);
+        if (!file.isFile()) return null;
+        try (ZipFile zipFile = new ZipFile(file)) {
+            ZipEntry entry = zipFile.getEntry("classes4.dex");
+            if (entry == null) {
+                entry = zipFile.getEntry("classes.dex");
+            }
+            if (entry != null) {
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                try (InputStream input = zipFile.getInputStream(entry)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = input.read(buffer)) != -1) {
+                        digest.update(buffer, 0, read);
+                    }
+                }
+                StringBuilder out = new StringBuilder(64);
+                for (byte value : digest.digest()) {
+                    out.append(String.format(Locale.US, "%02x", value & 0xff));
+                }
+                return out.toString();
+            }
+        } catch (Throwable ignored) {
+            // Fall back to whole-file SHA-256 for non-zip inputs.
+        }
+        return sha256File(apkPath);
+    }
+
+    private static String sha256File(String path) {
+        if (path == null || path.isEmpty()) return null;
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (FileInputStream input = new FileInputStream(new File(path))) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+            }
+            StringBuilder out = new StringBuilder(64);
+            for (byte value : digest.digest()) out.append(String.format(Locale.US, "%02x", value & 0xff));
+            return out.toString();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // ART-safe reflection helpers
+    // -------------------------------------------------------------------------
+
+    private static Method[] safeDeclaredMethods(Class<?> owner) {
+        if (owner == null) return new Method[0];
+        try {
+            return owner.getDeclaredMethods();
+        } catch (Throwable ignored) {
+            return new Method[0];
+        }
+    }
+
+    private static Field[] safeDeclaredFields(Class<?> owner) {
+        if (owner == null) return new Field[0];
+        try {
+            return owner.getDeclaredFields();
+        } catch (Throwable ignored) {
+            return new Field[0];
+        }
+    }
+
+    private static Constructor<?>[] safeDeclaredConstructors(Class<?> owner) {
+        if (owner == null) return new Constructor<?>[0];
+        try {
+            return owner.getDeclaredConstructors();
+        } catch (Throwable ignored) {
+            return new Constructor<?>[0];
+        }
+    }
+
+    private static Class<?>[] safeGetInterfaces(Class<?> owner) {
+        if (owner == null) return new Class<?>[0];
+        try {
+            return owner.getInterfaces();
+        } catch (Throwable ignored) {
+            return new Class<?>[0];
+        }
+    }
+
+    private static Class<?> safeGetSuperclass(Class<?> owner) {
+        if (owner == null) return null;
+        try {
+            return owner.getSuperclass();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Method safeGetDeclaredMethod(Class<?> owner, String name, Class<?>... params) {
+        if (owner == null || name == null || name.isEmpty()) return null;
+        try {
+            Method m = owner.getDeclaredMethod(name, params);
+            if (m.isBridge() || m.isSynthetic()) return null;
+            m.setAccessible(true);
+            return m;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Type safeGenericType(Field field) {
+        if (field == null) return null;
+        try {
+            return field.getGenericType();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Type safeGenericParamType(Method method, int index) {
+        if (method == null || index < 0) return null;
+        try {
+            Type[] params = method.getGenericParameterTypes();
+            return index < params.length ? params[index] : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void runGuarded(Runnable action) {
+        try {
+            action.run();
+        } catch (Throwable ignored) {
+            // One optional target failing on ART (e.g. NoClassDefFoundError) must never abort discovery.
+        }
+    }
+
+    private static Class<?> loadClassQuiet(String name, ClassLoader classLoader) {
+        if (name == null || name.isEmpty()) return null;
+        try {
+            return Class.forName(name, false, classLoader);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void putLoadedClass(String className, ClassLoader classLoader,
+                                       String symbolKey, Map<String, String> symbols,
+                                       Map<String, Class<?>> resolvedClasses) {
+        Class<?> cls = loadClassQuiet(className, classLoader);
+        if (cls != null) {
+            symbols.put(symbolKey, cls.getName());
+            resolvedClasses.put(symbolKey, cls);
+        }
+    }
+
+    private static Class<?> extractFirstTypeArg(Type genericType) {
+        if (!(genericType instanceof ParameterizedType)) return null;
+        Type[] args = ((ParameterizedType) genericType).getActualTypeArguments();
+        if (args.length != 1) return null;
+        Type arg = args[0];
+        if (arg instanceof Class<?>) {
+            return (Class<?>) arg;
+        }
+        if (arg instanceof java.lang.reflect.WildcardType) {
+            Type[] upper = ((java.lang.reflect.WildcardType) arg).getUpperBounds();
+            if (upper.length == 1 && upper[0] instanceof Class<?>) {
+                return (Class<?>) upper[0];
+            }
+        }
+        return null;
+    }
+
+    // -------------------------------------------------------------------------
+    // Live-verified Group 1-6 discovery helpers (Hawkins, Compose, Views, Player, AdBreak)
+    // -------------------------------------------------------------------------
 
     private static void discoverAdPlaygraphBreakClass(
             DexKitBridge bridge,
             ClassLoader classLoader,
             Class<?> broker,
-            ClassData brokerData,
             Map<String, String> symbols,
             Map<String, Class<?>> resolvedClasses
     ) {
-        // Primary: inspect generic List<BreakClass> parameter of addBreaks / removeBreaks.
         Method addBreaks = findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, long.class, List.class));
         Method removeBreaks = findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, long.class, ArrayList.class));
         for (Method m : new Method[]{addBreaks, removeBreaks}) {
@@ -672,7 +2662,12 @@ public final class NetflixRuntimeDiscovery {
             }
         }
 
-        // Secondary: inspect DexKit field accesses & invokes inside broker's addBreaks/removeBreaks methods.
+        ClassData brokerData = null;
+        try {
+            brokerData = bridge.getClassData(broker.getName());
+        } catch (Throwable ignored) {
+            // Fall through.
+        }
         if (brokerData != null) {
             Set<String> candidateNames = new LinkedHashSet<>();
             try {
@@ -715,7 +2710,6 @@ public final class NetflixRuntimeDiscovery {
             }
         }
 
-        // Tertiary fallback: structural matcher requiring long + List + boolean + AdBreakPresentationType enum field.
         putUniqueClassByMatcher(bridge, classLoader, "adPlaygraphBreakClass", symbols,
                 resolvedClasses, ClassMatcher.create().fields(FieldsMatcher.create()
                         .add(FieldMatcher.create().type("long"))
@@ -723,7 +2717,7 @@ public final class NetflixRuntimeDiscovery {
                         .add(FieldMatcher.create().type("boolean"))
                         .add(FieldMatcher.create().type(
                                 ClassMatcher.create().className("AdBreakPresentationType",
-                                        org.luckypray.dexkit.query.enums.StringMatchType.Contains)))));
+                                        StringMatchType.Contains)))));
     }
 
     private static boolean isPlaygraphBreakCandidate(Class<?> cls) {
@@ -733,135 +2727,43 @@ public final class NetflixRuntimeDiscovery {
         boolean hasBoolean = false;
         for (Field f : safeDeclaredFields(cls)) {
             if (Modifier.isStatic(f.getModifiers())) continue;
-            Class<?> t = f.getType();
-            if (t == long.class) hasLong = true;
-            else if (List.class.isAssignableFrom(t)) hasList = true;
-            else if (t == boolean.class) hasBoolean = true;
+            try {
+                Class<?> t = f.getType();
+                if (t == long.class) hasLong = true;
+                else if (List.class.isAssignableFrom(t)) hasList = true;
+                else if (t == boolean.class) hasBoolean = true;
+            } catch (Throwable ignored) {
+                continue;
+            }
         }
         return hasLong && hasList && hasBoolean;
     }
 
-    private static void discoverPauseAdTargets(DexKitBridge bridge,
-                                               ClassLoader classLoader,
-                                               Map<String, String> symbols,
-                                               Map<String, Class<?>> resolvedClasses) {
-        Class<?> pauseEvent = null;
-        try {
-            ClassDataList matches = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create().usingStrings(PAUSE_EVENT_ANCHOR)));
-            if (matches != null && !matches.isEmpty()) {
-                List<ClassData> narrowed = new ArrayList<>();
-                for (ClassData cd : matches) {
-                    if (cd.getName().contains("$")) {
-                        Class<?> cls = loadClassQuiet(cd.getName(), classLoader);
-                        if (cls != null && findUniquePayloadConstructor(cls) != null) {
-                            narrowed.add(cd);
-                        }
-                    }
-                }
-                ClassData hit = narrowed.size() == 1 ? narrowed.get(0)
-                        : (matches.size() == 1 ? matches.get(0) : null);
-                if (hit != null) {
-                    pauseEvent = loadClassQuiet(hit.getName(), classLoader);
-                    if (pauseEvent != null) {
-                        symbols.put(NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS,
-                                pauseEvent.getName());
-                        resolvedClasses.put(NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS,
-                                pauseEvent);
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-            // Fail closed.
-        }
-
-        // pauseAdMetadataClass: SuspendLambda referencing PauseAdsPlayerData (9.93-9.94)
-        // OR PlayerPaused / PauseAdsPlayerData emitter class (9.95+, e.g. PlayerFragmentV2).
-        String pauseEventOuter = null;
-        if (pauseEvent != null) {
-            String n = pauseEvent.getName();
-            int dollar = n.indexOf('$');
-            pauseEventOuter = dollar > 0 ? n.substring(0, dollar) : n;
-        }
-        try {
-            Set<String> emitterClasses = new LinkedHashSet<>();
-            // 1. Check SuspendLambda subclasses referencing PauseAdsPlayerData.
-            ClassDataList coroutines = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create()
-                            .superClass("kotlin.coroutines.jvm.internal.SuspendLambda")
-                            .addMethod(MethodMatcher.create()
-                                    .name("invokeSuspend")
-                                    .addInvoke(MethodMatcher.create()
-                                            .declaredClass(PAUSE_ADS_PLAYER_DATA_NAME)))));
-            if (coroutines != null && coroutines.size() == 1) {
-                putLoadedClass(coroutines.get(0).getName(), classLoader,
-                        NetflixMappingProfile.SYM_PAUSE_AD_METADATA_CLASS, symbols, resolvedClasses);
-                return;
-            }
-
-            // 2. Callers constructing pauseAdEventClass.<init> or PauseAdsPlayerData.<init>.
-            if (pauseEvent != null) {
-                Constructor<?> pauseCtor = findUniquePayloadConstructor(pauseEvent);
-                if (pauseCtor != null) {
-                    MethodData ctorData = bridge.getMethodData(pauseCtor);
-                    if (ctorData != null) {
-                        for (MethodData caller : ctorData.getCallers()) {
-                            String owner = caller.getDeclaredClassName();
-                            if (!owner.equals(pauseEvent.getName())
-                                    && (pauseEventOuter == null || !owner.equals(pauseEventOuter))) {
-                                emitterClasses.add(owner);
-                            }
-                        }
-                    }
-                }
-            }
-            if (emitterClasses.isEmpty()) {
-                MethodDataList pdCallers = bridge.findMethod(FindMethod.create()
-                        .matcher(MethodMatcher.create()
-                                .addInvoke(MethodMatcher.create()
-                                        .declaredClass(PAUSE_ADS_PLAYER_DATA_NAME)
-                                        .name("<init>"))));
-                if (pdCallers != null) {
-                    for (MethodData caller : pdCallers) {
-                        String owner = caller.getDeclaredClassName();
-                        if (pauseEvent == null || !owner.equals(pauseEvent.getName())) {
-                            emitterClasses.add(owner);
-                        }
-                    }
-                }
-            }
-            if (emitterClasses.size() > 1) {
-                // Narrow to the class that also constructs PauseAdsPlayerData.
-                Set<String> both = new LinkedHashSet<>();
-                for (String clsName : emitterClasses) {
-                    ClassData cd = bridge.getClassData(clsName);
-                    if (cd != null && classUsesTypeOrString(cd, PAUSE_ADS_PLAYER_DATA_NAME)) {
-                        both.add(clsName);
-                    }
-                }
-                if (both.size() == 1) {
-                    emitterClasses = both;
-                }
-            }
-            if (emitterClasses.size() == 1) {
-                putLoadedClass(emitterClasses.iterator().next(), classLoader,
-                        NetflixMappingProfile.SYM_PAUSE_AD_METADATA_CLASS, symbols, resolvedClasses);
-            }
-        } catch (Throwable ignored) {
-            // Optional diagnostic symbol.
-        }
+    private static void bindAdPlaygraphBreakFields(Class<?> breakClass,
+                                                   Map<String, String> symbols,
+                                                   Map<String, Field> fields) {
+        putField(symbols, fields, "adPlaygraphBreakLocationField",
+                findSemanticField(breakClass, "locationMs", long.class,
+                        findUniqueField(breakClass, long.class)));
+        putField(symbols, fields, "adPlaygraphBreakTypeField",
+                findUniqueField(breakClass, f -> {
+                    Class<?> t = f.getType();
+                    return t.isEnum() || t.getName().contains("AdBreakPresentationType");
+                }));
+        putField(symbols, fields, "adPlaygraphBreakSegmentsField",
+                findSemanticField(breakClass, "ads", List.class,
+                        findUniqueListField(breakClass)));
+        putField(symbols, fields, "adPlaygraphBreakHydratedField",
+                findSemanticField(breakClass, "isHydrated", boolean.class,
+                        findUniqueField(breakClass, boolean.class)));
     }
-
-    // -------------------------------------------------------------------------
-    // Group 2 discovery helpers (Hawkins)
-    // -------------------------------------------------------------------------
 
     private static void discoverHawkinsTypographyClass(DexKitBridge bridge,
                                                        ClassLoader classLoader,
                                                        Map<String, String> symbols,
                                                        Map<String, Class<?>> resolvedClasses) {
-        Class<?> viewTypo = resolvedClasses.get(NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS);
-        Class<?> textStyle = resolvedClasses.get(NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_CLASS);
+        Class<?> viewTypo = resolvedClasses.get(NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS);
+        Class<?> textStyle = resolvedClasses.get(NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_CLASS);
         try {
             ClassDataList matches = bridge.findClass(FindClass.create()
                     .matcher(ClassMatcher.create().usingStrings(" typography values")));
@@ -884,8 +2786,8 @@ public final class NetflixRuntimeDiscovery {
             }
             if (candidates.size() == 1) {
                 Class<?> resolved = candidates.get(0);
-                symbols.put(NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_CLASS, resolved.getName());
-                resolvedClasses.put(NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_CLASS, resolved);
+                symbols.put(NetflixRuntimeSymbols.SYM_HAWKINS_TYPOGRAPHY_CLASS, resolved.getName());
+                resolvedClasses.put(NetflixRuntimeSymbols.SYM_HAWKINS_TYPOGRAPHY_CLASS, resolved);
             }
         } catch (Throwable ignored) {
             // Fail closed.
@@ -896,13 +2798,20 @@ public final class NetflixRuntimeDiscovery {
                                                       ClassLoader classLoader,
                                                       Map<String, String> symbols,
                                                       Map<String, Class<?>> resolvedClasses) {
-        Class<?> hawkinsColor = resolvedClasses.get(NetflixMappingProfile.SYM_HAWKINS_COLOR_CLASS);
+        Class<?> hawkinsColor = resolvedClasses.get(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_CLASS);
         if (hawkinsColor == null) return;
         Method composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
             Class<?>[] p = m.getParameterTypes();
             return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
                     && p.length == 2 && !p[0].isPrimitive() && p[1].isInterface();
         });
+        if (composeColor == null) {
+            composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
+                        && p.length == 2 && p[0].getName().contains("Token") && p[1].isInterface();
+            });
+        }
         if (composeColor == null) return;
         Class<?> composerClass = composeColor.getParameterTypes()[1];
 
@@ -933,7 +2842,6 @@ public final class NetflixRuntimeDiscovery {
                 String retType = caller.getReturnTypeName();
                 if (retType == null || isPrimitiveName(retType) || "void".equals(retType)) continue;
                 if (isJdkOrAndroidClass(retType)) continue;
-                // Color map builder constructs and returns its ColorMap type.
                 boolean constructsRet = false;
                 for (MethodData inv : caller.getInvokes()) {
                     if (inv.isConstructor() && retType.equals(inv.getDeclaredClassName())) {
@@ -949,19 +2857,15 @@ public final class NetflixRuntimeDiscovery {
                 MethodData hit = candidates.get(0);
                 Class<?> mapClass = loadClassQuiet(hit.getDeclaredClassName(), classLoader);
                 if (mapClass != null) {
-                    symbols.put(NetflixMappingProfile.SYM_HAWKINS_COLOR_MAP_CLASS, mapClass.getName());
-                    resolvedClasses.put(NetflixMappingProfile.SYM_HAWKINS_COLOR_MAP_CLASS, mapClass);
-                    symbols.put(NetflixMappingProfile.SYM_HAWKINS_COLOR_MAP_METHOD, hit.getName());
+                    symbols.put(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_MAP_CLASS, mapClass.getName());
+                    resolvedClasses.put(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_MAP_CLASS, mapClass);
+                    symbols.put(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_MAP_METHOD, hit.getName());
                 }
             }
         } catch (Throwable ignored) {
             // Optional guard.
         }
     }
-
-    // -------------------------------------------------------------------------
-    // Group 3 & 4 discovery helpers (Compose)
-    // -------------------------------------------------------------------------
 
     private static void discoverComposeSnapshotFactory(DexKitBridge bridge,
                                                        ClassLoader classLoader,
@@ -975,42 +2879,44 @@ public final class NetflixRuntimeDiscovery {
                             .addInvoke(MethodMatcher.create()
                                     .declaredClass(PARCELABLE_MUTABLE_STATE_NAME)
                                     .name("<init>"))));
-            if (matches == null || matches.isEmpty()) return;
-            List<MethodData> narrowed = new ArrayList<>();
-            for (MethodData md : matches) {
-                String ret = md.getReturnTypeName();
-                if (ret == null || "void".equals(ret) || isPrimitiveName(ret)) continue;
-                narrowed.add(md);
-            }
-            if (narrowed.size() == 1) {
-                MethodData hit = narrowed.get(0);
-                Class<?> factory = loadClassQuiet(hit.getDeclaredClassName(), classLoader);
-                if (factory != null) {
-                    symbols.put(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS,
-                            factory.getName());
-                    resolvedClasses.put(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS,
-                            factory);
-                    symbols.put(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD,
-                            hit.getName());
+            if (matches != null && !matches.isEmpty()) {
+                List<MethodData> narrowed = new ArrayList<>();
+                for (MethodData md : matches) {
+                    String ret = md.getReturnTypeName();
+                    if (ret == null || "void".equals(ret) || isPrimitiveName(ret)) continue;
+                    narrowed.add(md);
+                }
+                if (narrowed.size() == 1) {
+                    MethodData hit = narrowed.get(0);
+                    Class<?> factory = loadClassQuiet(hit.getDeclaredClassName(), classLoader);
+                    if (factory != null) {
+                        symbols.put(NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS,
+                                factory.getName());
+                        resolvedClasses.put(NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS,
+                                factory);
+                        symbols.put(NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD,
+                                hit.getName());
+                        return;
+                    }
                 }
             }
         } catch (Throwable ignored) {
-            // Fallback to direct returnType matcher for older unobfuscated builds.
-            putUniqueClassByMatcher(bridge, classLoader,
-                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS, symbols, resolvedClasses,
-                    ClassMatcher.create().methods(MethodsMatcher.create().add(
-                            MethodMatcher.create()
-                                    .modifiers(Modifier.PUBLIC | Modifier.STATIC)
-                                    .returnType(PARCELABLE_MUTABLE_STATE_NAME)
-                                    .paramTypes("java.lang.Object"))));
+            // Fall through to direct returnType matcher.
         }
+        putUniqueClassByMatcher(bridge, classLoader,
+                NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS, symbols, resolvedClasses,
+                ClassMatcher.create().methods(MethodsMatcher.create().add(
+                        MethodMatcher.create()
+                                .modifiers(Modifier.PUBLIC | Modifier.STATIC)
+                                .returnType(PARCELABLE_MUTABLE_STATE_NAME)
+                                .paramTypes("java.lang.Object"))));
     }
 
     private static void discoverComposeShapeFactory(DexKitBridge bridge,
                                                     ClassLoader classLoader,
                                                     Map<String, String> symbols,
                                                     Map<String, Class<?>> resolvedClasses) {
-        Class<?> cornerClass = resolvedClasses.get(NetflixMappingProfile.SYM_COMPOSE_CORNER_CLASS);
+        Class<?> cornerClass = resolvedClasses.get(NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_CLASS);
         if (cornerClass == null) return;
         try {
             MethodDataList singleFloatCallers = bridge.findMethod(FindMethod.create()
@@ -1024,13 +2930,12 @@ public final class NetflixRuntimeDiscovery {
             List<Class<?>> candidates = new ArrayList<>();
             Set<String> seen = new HashSet<>();
             for (MethodData md : singleFloatCallers) {
-                String ownerName = md.getDeclaredClassName();
-                if (ownerName.equals(cornerClass.getName()) || !seen.add(ownerName)) continue;
+                String owner = md.getDeclaredClassName();
+                if (!seen.add(owner)) continue;
                 String ret = md.getReturnTypeName();
                 if (ret == null || "void".equals(ret) || isPrimitiveName(ret)) continue;
-                Class<?> cls = loadClassQuiet(ownerName, classLoader);
+                Class<?> cls = loadClassQuiet(owner, classLoader);
                 if (cls == null) continue;
-                // Must also declare a 4-float static factory returning the same shape type.
                 Method fourFloat = findUniqueDeclaredMethod(cls, m -> {
                     Class<?>[] p = m.getParameterTypes();
                     return Modifier.isStatic(m.getModifiers())
@@ -1045,8 +2950,8 @@ public final class NetflixRuntimeDiscovery {
             }
             if (candidates.size() == 1) {
                 Class<?> resolved = candidates.get(0);
-                symbols.put(NetflixMappingProfile.SYM_COMPOSE_SHAPE_FACTORY_CLASS, resolved.getName());
-                resolvedClasses.put(NetflixMappingProfile.SYM_COMPOSE_SHAPE_FACTORY_CLASS, resolved);
+                symbols.put(NetflixRuntimeSymbols.SYM_COMPOSE_SHAPE_FACTORY_CLASS, resolved.getName());
+                resolvedClasses.put(NetflixRuntimeSymbols.SYM_COMPOSE_SHAPE_FACTORY_CLASS, resolved);
             }
         } catch (Throwable ignored) {
             // Optional Compose shape hook.
@@ -1057,7 +2962,7 @@ public final class NetflixRuntimeDiscovery {
                                                       ClassLoader classLoader,
                                                       Map<String, String> symbols,
                                                       Map<String, Class<?>> resolvedClasses) {
-        Class<?> borderNode = resolvedClasses.get(NetflixMappingProfile.SYM_COMPOSE_BORDER_NODE_CLASS);
+        Class<?> borderNode = resolvedClasses.get(NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_NODE_CLASS);
         if (borderNode == null) return;
         try {
             MethodDataList callers = bridge.findMethod(FindMethod.create()
@@ -1067,17 +2972,20 @@ public final class NetflixRuntimeDiscovery {
                             .addInvoke(MethodMatcher.create()
                                     .declaredClass(borderNode.getName())
                                     .name("<init>"))));
-            if (callers == null || callers.isEmpty()) return;
-            Set<String> ownerNames = new LinkedHashSet<>();
-            for (MethodData md : callers) {
-                String owner = md.getDeclaredClassName();
-                if (!owner.equals(borderNode.getName())) {
-                    ownerNames.add(owner);
+            if (callers != null && !callers.isEmpty()) {
+                Set<String> ownerNames = new LinkedHashSet<>();
+                for (MethodData md : callers) {
+                    String owner = md.getDeclaredClassName();
+                    if (!owner.equals(borderNode.getName())) {
+                        ownerNames.add(owner);
+                    }
                 }
-            }
-            if (ownerNames.size() == 1) {
-                putLoadedClass(ownerNames.iterator().next(), classLoader,
-                        NetflixMappingProfile.SYM_COMPOSE_BORDER_MOD_CLASS, symbols, resolvedClasses);
+                if (ownerNames.size() == 1) {
+                    putLoadedClass(ownerNames.iterator().next(), classLoader,
+                            NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_MOD_CLASS,
+                            symbols, resolvedClasses);
+                    return;
+                }
             }
         } catch (Throwable ignored) {
             // Optional Compose border hook.
@@ -1115,7 +3023,7 @@ public final class NetflixRuntimeDiscovery {
             }
             if (factoryClasses.size() == 1) {
                 putLoadedClass(factoryClasses.iterator().next(), classLoader,
-                        NetflixMappingProfile.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS,
+                        NetflixRuntimeSymbols.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS,
                         symbols, resolvedClasses);
             }
         } catch (Throwable ignored) {
@@ -1143,27 +3051,22 @@ public final class NetflixRuntimeDiscovery {
             }
             if (candidates.size() == 1) {
                 Class<?> resolved = candidates.get(0);
-                symbols.put(NetflixMappingProfile.SYM_COMPOSE_SPACED_BY_CLASS, resolved.getName());
-                resolvedClasses.put(NetflixMappingProfile.SYM_COMPOSE_SPACED_BY_CLASS, resolved);
+                symbols.put(NetflixRuntimeSymbols.SYM_COMPOSE_SPACED_BY_CLASS, resolved.getName());
+                resolvedClasses.put(NetflixRuntimeSymbols.SYM_COMPOSE_SPACED_BY_CLASS, resolved);
             }
         } catch (Throwable ignored) {
             // Optional Compose spacing hook.
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Group 5 discovery helpers (Epoxy & Android Views)
-    // -------------------------------------------------------------------------
-
     private static void discoverEpoxySpacingDecorator(DexKitBridge bridge,
                                                       ClassLoader classLoader,
                                                       Map<String, String> symbols,
                                                       Map<String, Class<?>> resolvedClasses) {
-        // Direct check if unobfuscated class is present.
         Class<?> unobf = loadClassQuiet("com.airbnb.epoxy.EpoxyItemSpacingDecorator", classLoader);
         if (unobf != null) {
-            symbols.put(NetflixMappingProfile.SYM_EPOXY_SPACING_DECORATOR_CLASS, unobf.getName());
-            resolvedClasses.put(NetflixMappingProfile.SYM_EPOXY_SPACING_DECORATOR_CLASS, unobf);
+            symbols.put(NetflixRuntimeSymbols.SYM_EPOXY_SPACING_DECORATOR_CLASS, unobf.getName());
+            resolvedClasses.put(NetflixRuntimeSymbols.SYM_EPOXY_SPACING_DECORATOR_CLASS, unobf);
             return;
         }
         try {
@@ -1182,20 +3085,18 @@ public final class NetflixRuntimeDiscovery {
             List<ClassData> candidates = new ArrayList<>(matches);
             candidates = narrowClassData(candidates, cd ->
                     classInvokesMethod(cd, "android.graphics.Rect", "setEmpty"));
-            candidates = narrowClassData(candidates, cd ->
-                    classWritesAllRectEdges(cd));
+            candidates = narrowClassData(candidates, cd -> classWritesAllRectEdges(cd));
             candidates = narrowClassData(candidates, cd ->
                     classUsesTypeOrString(cd, "androidx.recyclerview.widget.GridLayoutManager")
                             && classUsesTypeOrString(cd, "androidx.recyclerview.widget.LinearLayoutManager"));
             candidates = narrowClassData(candidates, cd ->
                     classInvokesMethod(cd, null, "canScrollHorizontally")
                             && classInvokesMethod(cd, null, "canScrollVertically"));
-            candidates = narrowClassData(candidates, cd ->
-                    classHasIntAndMultipleBooleans(cd));
+            candidates = narrowClassData(candidates, cd -> classHasIntAndMultipleBooleans(cd));
 
             if (candidates.size() == 1) {
                 putLoadedClass(candidates.get(0).getName(), classLoader,
-                        NetflixMappingProfile.SYM_EPOXY_SPACING_DECORATOR_CLASS,
+                        NetflixRuntimeSymbols.SYM_EPOXY_SPACING_DECORATOR_CLASS,
                         symbols, resolvedClasses);
             }
         } catch (Throwable ignored) {
@@ -1219,7 +3120,7 @@ public final class NetflixRuntimeDiscovery {
             if (helpers != null && helpers.size() == 1) {
                 helperData = helpers.get(0);
                 putLoadedClass(helperData.getName(), classLoader,
-                        NetflixMappingProfile.SYM_VIEW_OUTLINE_HELPER_CLASS,
+                        NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_HELPER_CLASS,
                         symbols, resolvedClasses);
             }
         } catch (Throwable ignored) {
@@ -1249,7 +3150,7 @@ public final class NetflixRuntimeDiscovery {
                             && classInvokesMethod(cd, "android.graphics.Outline", "setRoundRect"));
             if (candidates.size() == 1) {
                 putLoadedClass(candidates.get(0).getName(), classLoader,
-                        NetflixMappingProfile.SYM_VIEW_OUTLINE_PROVIDER_CLASS,
+                        NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_PROVIDER_CLASS,
                         symbols, resolvedClasses);
             }
         } catch (Throwable ignored) {
@@ -1262,9 +3163,9 @@ public final class NetflixRuntimeDiscovery {
                                                             Map<String, String> symbols,
                                                             Map<String, Class<?>> resolvedClasses) {
         putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_NETFLIX_BUTTON_ATTRS_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_ATTRS_CLASS, symbols, resolvedClasses,
                 "NetflixButtonAttributes(strokeColor=");
-        Class<?> buttonAttrs = resolvedClasses.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_ATTRS_CLASS);
+        Class<?> buttonAttrs = resolvedClasses.get(NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_ATTRS_CLASS);
 
         ClassData buttonViewData = null;
         if (buttonAttrs != null) {
@@ -1286,7 +3187,7 @@ public final class NetflixRuntimeDiscovery {
                     if (cands.size() == 1) {
                         buttonViewData = cands.get(0);
                         putLoadedClass(buttonViewData.getName(), classLoader,
-                                NetflixMappingProfile.SYM_NETFLIX_BUTTON_VIEW_CLASS,
+                                NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_VIEW_CLASS,
                                 symbols, resolvedClasses);
                     }
                 }
@@ -1295,7 +3196,7 @@ public final class NetflixRuntimeDiscovery {
             }
         }
 
-        Class<?> buttonView = resolvedClasses.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_VIEW_CLASS);
+        Class<?> buttonView = resolvedClasses.get(NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_VIEW_CLASS);
         if (buttonView != null) {
             Set<String> constructedByBtn = buttonViewData != null
                     ? collectConstructedClasses(buttonViewData) : Collections.emptySet();
@@ -1314,7 +3215,7 @@ public final class NetflixRuntimeDiscovery {
                     }
                     if (cands.size() == 1) {
                         putLoadedClass(cands.get(0).getName(), classLoader,
-                                NetflixMappingProfile.SYM_NETFLIX_BUTTON_OUTLINE_CLASS,
+                                NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_OUTLINE_CLASS,
                                 symbols, resolvedClasses);
                     }
                 }
@@ -1337,7 +3238,7 @@ public final class NetflixRuntimeDiscovery {
                         }
                         if (cands.size() == 1) {
                             putLoadedClass(cands.get(0).getName(), classLoader,
-                                    NetflixMappingProfile.SYM_NETFLIX_BUTTON_DRAWABLE_CLASS,
+                                    NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_DRAWABLE_CLASS,
                                     symbols, resolvedClasses);
                         }
                     }
@@ -1347,9 +3248,6 @@ public final class NetflixRuntimeDiscovery {
             }
         }
 
-        // netflixCardOutlineClass: ViewOutlineProvider with single int radius field,
-        // invoking getMeasuredWidth(), getMeasuredHeight(), setRoundRect(int,int,int,int,float),
-        // and NOT getPaddingBottom().
         try {
             ClassDataList cardOutlines = bridge.findClass(FindClass.create()
                     .matcher(ClassMatcher.create()
@@ -1375,7 +3273,7 @@ public final class NetflixRuntimeDiscovery {
                         !classInvokesMethod(cd, "android.view.View", "getPaddingBottom"));
                 if (cands.size() == 1) {
                     putLoadedClass(cands.get(0).getName(), classLoader,
-                            NetflixMappingProfile.SYM_NETFLIX_CARD_OUTLINE_CLASS,
+                            NetflixRuntimeSymbols.SYM_NETFLIX_CARD_OUTLINE_CLASS,
                             symbols, resolvedClasses);
                 }
             }
@@ -1389,15 +3287,11 @@ public final class NetflixRuntimeDiscovery {
                                                      Map<String, String> symbols,
                                                      Map<String, Class<?>> resolvedClasses) {
         putUniqueClassByMatcher(bridge, classLoader,
-                NetflixMappingProfile.SYM_NETFLIX_TEXT_VIEW_CLASS, symbols, resolvedClasses,
+                NetflixRuntimeSymbols.SYM_NETFLIX_TEXT_VIEW_CLASS, symbols, resolvedClasses,
                 ClassMatcher.create()
                         .superClass("androidx.appcompat.widget.AppCompatTextView")
                         .addMethod(MethodMatcher.create().name("setTextOrGone")));
     }
-
-    // -------------------------------------------------------------------------
-    // Group 6 discovery helpers (Player & letterboxing + playerRootViewId)
-    // -------------------------------------------------------------------------
 
     private static void discoverNetflixActivityTarget(DexKitBridge bridge,
                                                       ClassLoader classLoader,
@@ -1405,10 +3299,9 @@ public final class NetflixRuntimeDiscovery {
                                                       Map<String, Class<?>> resolvedClasses) {
         Class<?> netflixAct = loadClassQuiet(NETFLIX_ACTIVITY_NAME, classLoader);
         if (netflixAct == null) {
-            // Under R8 full mode, NetflixActivity is obfuscated on PlayerActivity's superclass chain.
-            Class<?> playerAct = resolvedClasses.get(NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS);
+            Class<?> playerAct = resolvedClasses.get(NetflixRuntimeSymbols.SYM_PLAYER_ACTIVITY_CLASS);
             if (playerAct != null) {
-                Class<?> cur = playerAct.getSuperclass();
+                Class<?> cur = safeGetSuperclass(playerAct);
                 while (cur != null && cur != Object.class
                         && !cur.getName().startsWith("android.")
                         && !cur.getName().startsWith("androidx.")) {
@@ -1421,7 +3314,7 @@ public final class NetflixRuntimeDiscovery {
                     } catch (Throwable ignored) {
                         // Keep walking superclass chain.
                     }
-                    cur = cur.getSuperclass();
+                    cur = safeGetSuperclass(cur);
                 }
             }
         }
@@ -1435,14 +3328,13 @@ public final class NetflixRuntimeDiscovery {
         }
         if (netflixAct == null) return;
 
-        // Discover isPlayerActivity() method (either unobfuscated or R8-renamed, e.g. az()).
         Method named = safeGetDeclaredMethod(netflixAct, "isPlayerActivity");
         if (named != null && named.getReturnType() == boolean.class) {
             symbols.put("netflixActivityIsPlayerActivityMethod", named.getName());
             return;
         }
 
-        Class<?> playerAct = resolvedClasses.get(NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS);
+        Class<?> playerAct = resolvedClasses.get(NetflixRuntimeSymbols.SYM_PLAYER_ACTIVITY_CLASS);
         if (playerAct == null) return;
         try {
             ClassData baseData = bridge.getClassData(netflixAct.getName());
@@ -1500,7 +3392,6 @@ public final class NetflixRuntimeDiscovery {
                     activityCandidates.add(cls);
                     continue;
                 }
-                // Check enclosing class if this is a Companion/inner class.
                 int dollar = cd.getName().indexOf('$');
                 if (dollar > 0) {
                     Class<?> outer = loadClassQuiet(cd.getName().substring(0, dollar), classLoader);
@@ -1510,7 +3401,6 @@ public final class NetflixRuntimeDiscovery {
                         continue;
                     }
                 }
-                // Check Activity classes referenced via methods/fields of this launcher class.
                 for (MethodData md : cd.getMethods()) {
                     for (MethodData inv : md.getInvokes()) {
                         String owner = inv.getDeclaredClassName();
@@ -1524,8 +3414,8 @@ public final class NetflixRuntimeDiscovery {
             }
             if (activityCandidates.size() == 1) {
                 Class<?> resolved = activityCandidates.get(0);
-                symbols.put(NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS, resolved.getName());
-                resolvedClasses.put(NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS, resolved);
+                symbols.put(NetflixRuntimeSymbols.SYM_PLAYER_AUX_HOST_CLASS, resolved.getName());
+                resolvedClasses.put(NetflixRuntimeSymbols.SYM_PLAYER_AUX_HOST_CLASS, resolved);
             }
         } catch (Throwable ignored) {
             // Optional player aux host.
@@ -1545,7 +3435,7 @@ public final class NetflixRuntimeDiscovery {
             cands = narrowClassData(cands, cd -> hasMethodNamed(cd, "setSubtitleTrackById"));
             if (cands.size() == 1) {
                 putLoadedClass(cands.get(0).getName(), classLoader,
-                        NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS,
+                        NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS,
                         symbols, resolvedClasses);
             }
         } catch (Throwable ignored) {
@@ -1559,7 +3449,6 @@ public final class NetflixRuntimeDiscovery {
                                                 String playerVideoSurfaceClassName) {
         if (resourceIndex == null) return 0;
         try {
-            // Step 1: PlayerActivity method referencing "player_fragment" -> player fragment class.
             ClassData playerActData = bridge.getClassData(PLAYER_ACTIVITY_NAME);
             String playerFragmentClassName = null;
             if (playerActData != null) {
@@ -1581,7 +3470,6 @@ public final class NetflixRuntimeDiscovery {
                 }
             }
 
-            // Step 2: Fragment's View (LayoutInflater, ViewGroup, Bundle) method -> layout resId.
             if (playerFragmentClassName != null) {
                 ClassData fragData = bridge.getClassData(playerFragmentClassName);
                 if (fragData != null) {
@@ -1593,7 +3481,6 @@ public final class NetflixRuntimeDiscovery {
                                 .equals(md.getParamTypeNames())) {
                             collectLayoutIdsFromMethod(md, resourceIndex, layoutIds);
                             if (layoutIds.isEmpty()) {
-                                // 1-hop ViewBinding / inflate helper called from onCreateView.
                                 for (MethodData inv : md.getInvokes()) {
                                     if (!isJdkOrAndroidClass(inv.getDeclaredClassName())) {
                                         collectLayoutIdsFromMethod(inv, resourceIndex, layoutIds);
@@ -1611,7 +3498,6 @@ public final class NetflixRuntimeDiscovery {
                 }
             }
 
-            // Step 3: Fallback scan over layout XML entries referencing PlaylistVideoView / video surface.
             return resourceIndex.findPlayerLayoutRootViewIdFallback(playerVideoSurfaceClassName);
         } catch (Throwable ignored) {
             return 0;
@@ -1643,2259 +3529,27 @@ public final class NetflixRuntimeDiscovery {
                     || "android.app.Fragment".equals(n)) {
                 return true;
             }
-            cur = cur.getSuperclass();
+            cur = safeGetSuperclass(cur);
         }
         return false;
     }
 
     // -------------------------------------------------------------------------
-    // Group 7 discovery helpers (UI Declutter — all 25 SYM_* keys)
+    // DexKit narrowing utilities
     // -------------------------------------------------------------------------
-
-    private static void discoverDeppTargets(DexKitBridge bridge,
-                                            ClassLoader classLoader,
-                                            Map<String, String> symbols,
-                                            Map<String, Class<?>> resolvedClasses) {
-        Class<?> billboardUiBg = resolvedClasses.get(NetflixMappingProfile.SYM_BILLBOARD_UI_BG_CLASS);
-        ClassData billboardUiBgData = billboardUiBg != null
-                ? bridge.getClassData(billboardUiBg.getName()) : null;
-        Set<String> bbReferencedTypes = billboardUiBgData != null
-                ? collectReferencedTypes(billboardUiBgData) : Collections.emptySet();
-
-        // 1. deppElementBaseClass: abstract class with equals(Object), System.identityHashCode,
-        // abstract String (), and abstract inner-class ($) 0-arg data accessor.
-        Class<?> deppElemClass = null;
-        try {
-            ClassDataList matches = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create()
-                            .modifiers(Modifier.PUBLIC | Modifier.ABSTRACT)
-                            .addMethod(MethodMatcher.create()
-                                    .name("equals")
-                                    .returnType("boolean")
-                                    .paramTypes("java.lang.Object"))
-                            .addMethod(MethodMatcher.create()
-                                    .addInvoke(MethodMatcher.create()
-                                            .declaredClass("java.lang.System")
-                                            .name("identityHashCode")))));
-            if (matches != null && !matches.isEmpty()) {
-                List<Class<?>> cands = new ArrayList<>();
-                for (ClassData cd : matches) {
-                    if (Modifier.isInterface(cd.getModifiers())) continue;
-                    Class<?> cls = loadClassQuiet(cd.getName(), classLoader);
-                    if (cls == null || cls.isInterface() || !Modifier.isAbstract(cls.getModifiers())) {
-                        continue;
-                    }
-                    if (!hasAbstractStringMethod(cls) || !hasAbstractInnerDataMethod(cls)) {
-                        continue;
-                    }
-                    if (!bbReferencedTypes.isEmpty() && !bbReferencedTypes.contains(cls.getName())) {
-                        continue;
-                    }
-                    cands.add(cls);
-                }
-                if (cands.size() == 1) {
-                    deppElemClass = cands.get(0);
-                    symbols.put(NetflixMappingProfile.SYM_DEPP_ELEMENT_BASE_CLASS,
-                            deppElemClass.getName());
-                    resolvedClasses.put(NetflixMappingProfile.SYM_DEPP_ELEMENT_BASE_CLASS,
-                            deppElemClass);
-                }
-            }
-        } catch (Throwable ignored) {
-            // Optional declutter.
-        }
-        if (deppElemClass == null) return;
-
-        // 2. deppElementDataMethod: abstract 0-arg inner-class ($) method on deppElementBaseClass.
-        List<Method> dataMethods = new ArrayList<>();
-        for (Method m : safeDeclaredMethods(deppElemClass)) {
-            if (Modifier.isAbstract(m.getModifiers())
-                    && m.getParameterTypes().length == 0
-                    && m.getReturnType().getName().contains("$")) {
-                dataMethods.add(m);
-            }
-        }
-        if (dataMethods.size() > 1 && billboardUiBgData != null) {
-            Set<String> bbInvoked = collectInvokedMethodNamesOnClass(
-                    billboardUiBgData, deppElemClass.getName());
-            List<Method> narrowed = new ArrayList<>();
-            for (Method m : dataMethods) {
-                if (bbInvoked.contains(m.getName())) narrowed.add(m);
-            }
-            if (!narrowed.isEmpty()) dataMethods = narrowed;
-        }
-        if (dataMethods.size() == 1) {
-            symbols.put(NetflixMappingProfile.SYM_DEPP_ELEMENT_DATA_METHOD,
-                    dataMethods.get(0).getName());
-        }
-
-        // 3. deppContainerInterface + deppContainerChildrenMethod:
-        // Interface implemented by subclasses of deppElementBaseClass with 0-arg List<deppElem> method.
-        try {
-            ClassDataList subclasses = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create().superClass(deppElemClass.getName())));
-            Set<String> ifaceNames = new LinkedHashSet<>();
-            if (subclasses != null) {
-                for (ClassData sub : subclasses) {
-                    for (ClassData iface : sub.getInterfaces()) {
-                        if (!isJdkOrAndroidClass(iface.getName())) {
-                            ifaceNames.add(iface.getName());
-                        }
-                    }
-                }
-            }
-            List<Class<?>> containerCandidates = new ArrayList<>();
-            for (String ifaceName : ifaceNames) {
-                Class<?> iface = loadClassQuiet(ifaceName, classLoader);
-                if (iface == null || !iface.isInterface()) continue;
-                Method childrenM = findUniqueListChildrenMethod(iface, deppElemClass);
-                if (childrenM != null) {
-                    containerCandidates.add(iface);
-                }
-            }
-            if (containerCandidates.size() > 1) {
-                // Prefer interface declaring a default method or Orientation reference.
-                List<Class<?>> withDefault = new ArrayList<>();
-                for (Class<?> c : containerCandidates) {
-                    for (Method m : safeDeclaredMethods(c)) {
-                        if (m.isDefault()) {
-                            withDefault.add(c);
-                            break;
-                        }
-                    }
-                }
-                if (withDefault.size() == 1) containerCandidates = withDefault;
-            }
-            if (containerCandidates.size() == 1) {
-                Class<?> container = containerCandidates.get(0);
-                symbols.put(NetflixMappingProfile.SYM_DEPP_CONTAINER_INTERFACE, container.getName());
-                resolvedClasses.put(NetflixMappingProfile.SYM_DEPP_CONTAINER_INTERFACE, container);
-                Method childrenM = findUniqueListChildrenMethod(container, deppElemClass);
-                if (childrenM != null) {
-                    symbols.put(NetflixMappingProfile.SYM_DEPP_CONTAINER_CHILDREN_METHOD,
-                            childrenM.getName());
-                }
-            }
-        } catch (Throwable ignored) {
-            // Optional declutter.
-        }
-
-        // 4. deppFilterRegistryClass + deppFilterSkipMethod + deppElementTypeMethod:
-        // public final boolean skip(DeppElement) invoking Set.contains + DeppElement.<type>():String.
-        try {
-            MethodDataList skipMatches = bridge.findMethod(FindMethod.create()
-                    .matcher(MethodMatcher.create()
-                            .modifiers(Modifier.PUBLIC | Modifier.FINAL)
-                            .returnType("boolean")
-                            .paramTypes(deppElemClass.getName())
-                            .addInvoke(MethodMatcher.create()
-                                    .declaredClass("java.util.Set")
-                                    .name("contains"))
-                            .addInvoke(MethodMatcher.create()
-                                    .declaredClass(deppElemClass.getName())
-                                    .returnType("java.lang.String")
-                                    .paramCount(0))));
-            if (skipMatches != null && skipMatches.size() == 1) {
-                MethodData skip = skipMatches.get(0);
-                Class<?> filterCls = loadClassQuiet(skip.getDeclaredClassName(), classLoader);
-                if (filterCls != null) {
-                    symbols.put(NetflixMappingProfile.SYM_DEPP_FILTER_REGISTRY_CLASS,
-                            filterCls.getName());
-                    resolvedClasses.put(NetflixMappingProfile.SYM_DEPP_FILTER_REGISTRY_CLASS,
-                            filterCls);
-                    symbols.put(NetflixMappingProfile.SYM_DEPP_FILTER_SKIP_METHOD, skip.getName());
-
-                    Set<String> abstractStringMethods = new HashSet<>();
-                    for (Method m : safeDeclaredMethods(deppElemClass)) {
-                        if (Modifier.isAbstract(m.getModifiers())
-                                && m.getReturnType() == String.class
-                                && m.getParameterTypes().length == 0) {
-                            abstractStringMethods.add(m.getName());
-                        }
-                    }
-                    Set<String> invokedTypeMethods = new LinkedHashSet<>();
-                    for (MethodData inv : skip.getInvokes()) {
-                        if (deppElemClass.getName().equals(inv.getDeclaredClassName())
-                                && "java.lang.String".equals(inv.getReturnTypeName())
-                                && inv.getParamCount() == 0
-                                && abstractStringMethods.contains(inv.getName())) {
-                            invokedTypeMethods.add(inv.getName());
-                        }
-                    }
-                    if (invokedTypeMethods.size() == 1) {
-                        symbols.put(NetflixMappingProfile.SYM_DEPP_ELEMENT_TYPE_METHOD,
-                                invokedTypeMethods.iterator().next());
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-            // Optional declutter.
-        }
-    }
-
-    private static void discoverPinotSectionTargets(DexKitBridge bridge,
-                                                    ClassLoader classLoader,
-                                                    Map<String, String> symbols,
-                                                    Map<String, Class<?>> resolvedClasses,
-                                                    DexToStringInspector dexInspector) {
-        // Outer class has "PinotSectionData(__typename=" + ", loggingData=";
-        // inner LoggingData class has "LoggingData(__typename=" + ", feature=".
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PINOT_SECTION_DATA_CLASS, symbols, resolvedClasses,
-                "PinotSectionData(__typename=", ", loggingData=");
-        Class<?> pinotSection = resolvedClasses.get(NetflixMappingProfile.SYM_PINOT_SECTION_DATA_CLASS);
-        if (pinotSection == null) return;
-
-        Class<?> loggingClass = null;
-        try {
-            ClassDataList loggingMatches = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create()
-                            .usingStrings("LoggingData(__typename=", ", feature=")));
-            if (loggingMatches != null && !loggingMatches.isEmpty()) {
-                List<ClassData> cands = new ArrayList<>(loggingMatches);
-                String prefix = pinotSection.getName() + "$";
-                cands = narrowClassData(cands, cd -> cd.getName().startsWith(prefix));
-                if (cands.size() == 1) {
-                    loggingClass = loadClassQuiet(cands.get(0).getName(), classLoader);
-                }
-            }
-        } catch (Throwable ignored) {
-            // Continue.
-        }
-        if (loggingClass == null) return;
-
-        symbols.put("pinotLoggingDataClass", loggingClass.getName());
-        resolvedClasses.put("pinotLoggingDataClass", loggingClass);
-
-        Field loggingField = findUniqueField(pinotSection, loggingClass);
-        if (loggingField != null) {
-            symbols.put(NetflixMappingProfile.SYM_PINOT_SECTION_LOGGING_FIELD,
-                    loggingField.getName());
-        }
-
-        if (dexInspector != null) {
-            Map<String, String> labelFields = dexInspector.inspectToStringLabelFields(
-                    loggingClass.getName());
-            String featureFieldName = labelFields.get("feature");
-            if (featureFieldName != null) {
-                Field f = findNamedField(loggingClass, featureFieldName, String.class);
-                if (f != null) {
-                    symbols.put(NetflixMappingProfile.SYM_PINOT_LOGGING_FEATURE_FIELD, f.getName());
-                }
-            }
-        }
-    }
-
-    private static void discoverBottomTabTargets(DexKitBridge bridge,
-                                                 ClassLoader classLoader,
-                                                 Map<String, String> symbols,
-                                                 Map<String, Class<?>> resolvedClasses,
-                                                 ApkResourceIndex resourceIndex) {
-        Class<?> bottomTab = resolvedClasses.get("bottomTabInterface");
-        if (bottomTab == null) return;
-
-        try {
-            // Map BottomTab$Name subclasses to canonical tab kind via their string clues.
-            Map<String, String> nameSubKind = new HashMap<>();
-            ClassDataList nameSubclasses = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create().superClass(BOTTOM_TAB_NAME_CLASS)));
-            if (nameSubclasses != null) {
-                for (ClassData sub : nameSubclasses) {
-                    String kind = classifyTabNameSubclass(sub);
-                    if (kind != null) {
-                        nameSubKind.put(sub.getName(), kind);
-                    }
-                }
-            }
-
-            // Collect all concrete BottomTab implementations.
-            ClassDataList impls = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create().addInterface(BOTTOM_TAB_INTERFACE)));
-            if (impls == null || impls.isEmpty()) return;
-
-            List<ClassData> concreteImpls = new ArrayList<>();
-            for (ClassData cd : impls) {
-                if (Modifier.isAbstract(cd.getModifiers()) || Modifier.isInterface(cd.getModifiers())) {
-                    continue;
-                }
-                if (loadClassQuiet(cd.getName(), classLoader) != null) {
-                    concreteImpls.add(cd);
-                }
-            }
-
-            // Classify protected system tabs (Home, MyNetflix, Search) so they are never hidden.
-            List<ClassData> hideable = new ArrayList<>();
-            for (ClassData cd : concreteImpls) {
-                String prot = classifyProtectedBottomTab(cd, nameSubKind, resourceIndex);
-                if (prot == null) {
-                    hideable.add(cd);
-                }
-            }
-
-            Map<String, List<ClassData>> resolved = new LinkedHashMap<>();
-            Set<String> claimed = new HashSet<>();
-
-            String[][] specs = {
-                    {NetflixMappingProfile.SYM_BOTTOM_TAB_GAMES_CLASS, "games"},
-                    {NetflixMappingProfile.SYM_BOTTOM_TAB_CLIPS_CLASS, "clips"},
-                    {NetflixMappingProfile.SYM_BOTTOM_TAB_UP_NEXT_CLASS, "up_next"}
-            };
-
-            // Pass 1: BottomTab$Name subclass reference.
-            for (String[] spec : specs) {
-                String symKey = spec[0];
-                String kind = spec[1];
-                List<ClassData> hits = new ArrayList<>();
-                for (ClassData cd : hideable) {
-                    if (claimed.contains(cd.getName())) continue;
-                    if (matchesBottomTabByNameSubclass(cd, kind, nameSubKind)) {
-                        hits.add(cd);
-                    }
-                }
-                if (hits.size() == 1) {
-                    resolved.put(symKey, hits);
-                    claimed.add(hits.get(0).getName());
-                }
-            }
-
-            // Pass 2: AppView / CommandValue / string / resource label clues.
-            for (String[] spec : specs) {
-                String symKey = spec[0];
-                String kind = spec[1];
-                if (resolved.containsKey(symKey)) continue;
-                List<ClassData> hits = new ArrayList<>();
-                for (ClassData cd : hideable) {
-                    if (claimed.contains(cd.getName())) continue;
-                    if (matchesBottomTabByClues(cd, kind, resourceIndex)) {
-                        hits.add(cd);
-                    }
-                }
-                resolved.put(symKey, hits);
-                if (hits.size() == 1) {
-                    claimed.add(hits.get(0).getName());
-                }
-            }
-
-            for (String[] spec : specs) {
-                List<ClassData> hits = resolved.get(spec[0]);
-                if (hits != null && hits.size() == 1) {
-                    putLoadedClass(hits.get(0).getName(), classLoader,
-                            spec[0], symbols, resolvedClasses);
-                }
-            }
-        } catch (Throwable ignored) {
-            // Optional declutter.
-        }
-    }
-
-    private static String classifyTabNameSubclass(ClassData sub) {
-        String name = sub.getName();
-        if (name.endsWith("$Home")) return "home";
-        if (name.endsWith("$MyNetflix")) return "my_netflix";
-        if (name.endsWith("$Search")) return "search";
-        if (name.endsWith("$Games")) return "games";
-        if (name.endsWith("$VerticalVideoFeed") || name.endsWith("$Clips")
-                || name.endsWith("$FastLaughs")) return "clips";
-        if (name.endsWith("$UpNext") || name.endsWith("$NewAndHot")) return "up_next";
-
-        Set<String> strings = collectAllStrings(sub);
-        for (String s : strings) {
-            if ("Home".equals(s) || "home".equals(s)) return "home";
-            if ("MyNetflix".equals(s) || "My Netflix".equals(s)) return "my_netflix";
-            if ("Search".equals(s) || "search".equals(s)) return "search";
-            if ("Games".equals(s) || "games".equals(s)) return "games";
-            if ("VerticalVideoFeed".equals(s) || "verticalVideoFeed".equals(s)
-                    || "Clips".equals(s) || "FastLaughs".equals(s)) return "clips";
-            if ("UpNext".equals(s) || "upNext".equals(s)
-                    || "NewAndHot".equals(s) || "ComingSoon".equals(s)) return "up_next";
-        }
-        return null;
-    }
-
-    private static String classifyProtectedBottomTab(ClassData cd,
-                                                     Map<String, String> nameSubKind,
-                                                     ApkResourceIndex resourceIndex) {
-        for (String kind : new String[]{"home", "my_netflix", "search"}) {
-            if (matchesBottomTabByNameSubclass(cd, kind, nameSubKind)) {
-                return kind;
-            }
-        }
-        Set<String> fieldAndTypeTokens = collectReferencedTokens(cd);
-        if (fieldAndTypeTokens.contains("browseTitles") || fieldAndTypeTokens.contains("HomeCommand")) {
-            return "home";
-        }
-        if (fieldAndTypeTokens.contains("myNetflix") || fieldAndTypeTokens.contains("MyNetflixCommand")) {
-            return "my_netflix";
-        }
-        if (fieldAndTypeTokens.contains("SearchCommand")
-                || (fieldAndTypeTokens.contains("search") && !fieldAndTypeTokens.contains("newsFeed"))) {
-            return "search";
-        }
-        if (resourceIndex != null) {
-            Set<String> labels = collectReferencedResourceStrings(cd, resourceIndex);
-            if (labels.contains("home")) return "home";
-            if (labels.contains("my netflix")) return "my_netflix";
-            if (labels.contains("search")) return "search";
-        }
-        return null;
-    }
-
-    private static boolean matchesBottomTabByNameSubclass(ClassData cd,
-                                                          String kind,
-                                                          Map<String, String> nameSubKind) {
-        Set<String> refTypes = collectReferencedTypes(cd);
-        for (Map.Entry<String, String> entry : nameSubKind.entrySet()) {
-            if (kind.equals(entry.getValue()) && refTypes.contains(entry.getKey())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean matchesBottomTabByClues(ClassData cd,
-                                                   String kind,
-                                                   ApkResourceIndex resourceIndex) {
-        Set<String> tokens = collectReferencedTokens(cd);
-        Set<String> strings = collectAllStrings(cd);
-        Set<String> labels = resourceIndex != null
-                ? collectReferencedResourceStrings(cd, resourceIndex) : Collections.emptySet();
-        if ("games".equals(kind)) {
-            return containsAny(tokens, "gamesTab", "GamesTabCommand", "GamesTab", "GameTab")
-                    || containsAny(strings, "Games", "games", "gamesTab")
-                    || labels.contains("games");
-        }
-        if ("clips".equals(kind)) {
-            return containsAny(tokens, "VerticalVideoFeed", "verticalVideoFeed", "FastLaughs",
-                    "fastLaughs", "clips", "ClipsCommand", "FastLaughsCommand", "clipsTab")
-                    || containsAny(strings, "VerticalVideoFeed", "verticalVideoFeed",
-                    "FastLaughs", "Clips", "clips")
-                    || containsAny(labels, "clips", "fast laughs", "my clips", "shorts", "feed");
-        }
-        if ("up_next".equals(kind)) {
-            return containsAny(tokens, "UpNext", "upNext", "NewAndHot", "newAndHot",
-                    "ComingSoon", "comingSoon", "newsFeed", "NewsFeedCommand")
-                    || containsAny(strings, "UpNext", "upNext", "New & Hot", "new&Hot",
-                    "NewAndHot", "ComingSoon")
-                    || containsAny(labels, "new & hot", "new &amp; hot", "coming soon", "up next");
-        }
-        return false;
-    }
-
-    private static void discoverContentBarTargets(DexKitBridge bridge,
-                                                  ClassLoader classLoader,
-                                                  Map<String, String> symbols,
-                                                  Map<String, Class<?>> resolvedClasses) {
-        try {
-            ClassDataList matches = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create().usingStrings("contentMenu", "games", "new&Hot")));
-            if (matches == null || matches.isEmpty()) return;
-            List<ClassData> cands = new ArrayList<>(matches);
-            cands = narrowClassData(cands, cd -> classUsesTypeOrString(cd, "DefaultGenreItem"));
-            if (cands.size() != 1) return;
-            ClassData hit = cands.get(0);
-            Class<?> cls = loadClassQuiet(hit.getName(), classLoader);
-            if (cls == null) return;
-            symbols.put(NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_CLASS, cls.getName());
-            resolvedClasses.put(NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_CLASS, cls);
-
-            List<MethodData> methodHits = new ArrayList<>();
-            for (MethodData md : hit.getMethods()) {
-                if (md.isConstructor() || md.isStaticInitializer()) continue;
-                List<String> us = md.getUsingStrings();
-                if (us != null && us.contains("contentMenu")
-                        && us.contains("games") && us.contains("new&Hot")) {
-                    methodHits.add(md);
-                }
-            }
-            if (methodHits.size() > 1) {
-                List<MethodData> staticHits = new ArrayList<>();
-                for (MethodData md : methodHits) {
-                    if (Modifier.isStatic(md.getModifiers())) staticHits.add(md);
-                }
-                if (staticHits.size() == 1) methodHits = staticHits;
-            }
-            if (methodHits.size() == 1) {
-                symbols.put(NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_METHOD,
-                        methodHits.get(0).getName());
-            }
-        } catch (Throwable ignored) {
-            // Optional declutter.
-        }
-    }
-
-    private static void discoverMomentsFeaturesTargets(DexKitBridge bridge,
-                                                       ClassLoader classLoader,
-                                                       Map<String, String> symbols,
-                                                       Map<String, Class<?>> resolvedClasses) {
-        Class<?> userMarks = loadClassQuiet(USER_MARKS_CONTROLLER_NAME, classLoader);
-        if (userMarks == null) return;
-        Field mfField = findNamedField(userMarks, "momentsFeatures", null);
-        if (mfField == null) return;
-        Class<?> momentsCls = mfField.getType();
-        if (momentsCls == null || momentsCls.isPrimitive()) return;
-
-        symbols.put(NetflixMappingProfile.SYM_MOMENTS_FEATURES_CLASS, momentsCls.getName());
-        resolvedClasses.put(NetflixMappingProfile.SYM_MOMENTS_FEATURES_CLASS, momentsCls);
-
-        List<Method> boolMethods = new ArrayList<>();
-        for (Method m : safeDeclaredMethods(momentsCls)) {
-            if (!m.isBridge() && !m.isSynthetic()
-                    && Modifier.isPublic(m.getModifiers())
-                    && !Modifier.isStatic(m.getModifiers())
-                    && m.getReturnType() == boolean.class
-                    && m.getParameterTypes().length == 0) {
-                boolMethods.add(m);
-            }
-        }
-        if (boolMethods.size() > 1) {
-            ClassData umData = bridge.getClassData(USER_MARKS_CONTROLLER_NAME);
-            if (umData != null) {
-                Set<String> called = collectInvokedMethodNamesOnClass(umData, momentsCls.getName());
-                List<Method> narrowed = new ArrayList<>();
-                for (Method m : boolMethods) {
-                    if (called.contains(m.getName())) narrowed.add(m);
-                }
-                if (!narrowed.isEmpty()) boolMethods = narrowed;
-            }
-        }
-        if (boolMethods.size() == 1) {
-            symbols.put(NetflixMappingProfile.SYM_MOMENTS_FEATURES_ENABLED_METHOD,
-                    boolMethods.get(0).getName());
-        }
-    }
-
-    private static void discoverPlayerFeatureFlagsTargets(DexKitBridge bridge,
-                                                          ClassLoader classLoader,
-                                                          Map<String, String> symbols,
-                                                          Map<String, Class<?>> resolvedClasses,
-                                                          DexToStringInspector dexInspector) {
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS, symbols, resolvedClasses,
-                "PlayerFeatureFlags(brightnessControlsSupported=", ", momentsEnabled=",
-                ", isMomentsForAdsPlanEnabled=");
-        Class<?> flagsClass = resolvedClasses.get(
-                NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS);
-        if (flagsClass == null) return;
-
-        Class<?> momentsClass = resolvedClasses.get(NetflixMappingProfile.SYM_MOMENTS_FEATURES_CLASS);
-        try {
-            MethodDataList builders = bridge.findMethod(FindMethod.create()
-                    .matcher(MethodMatcher.create()
-                            .modifiers(Modifier.PUBLIC)
-                            .returnType(flagsClass.getName())
-                            .paramCount(0)
-                            .addInvoke(MethodMatcher.create()
-                                    .declaredClass(flagsClass.getName())
-                                    .name("<init>"))));
-            if (builders != null && !builders.isEmpty()) {
-                List<MethodData> cands = new ArrayList<>();
-                for (MethodData md : builders) {
-                    if (!md.getDeclaredClassName().equals(flagsClass.getName())) {
-                        cands.add(md);
-                    }
-                }
-                if (cands.size() > 1 && momentsClass != null) {
-                    List<MethodData> withMoments = new ArrayList<>();
-                    for (MethodData md : cands) {
-                        ClassData owner = md.getDeclaredClass();
-                        if (owner != null && classUsesTypeOrString(owner, momentsClass.getName())) {
-                            withMoments.add(md);
-                        }
-                    }
-                    if (!withMoments.isEmpty()) cands = withMoments;
-                }
-                if (cands.size() > 1) {
-                    List<MethodData> withAdSupported = new ArrayList<>();
-                    for (MethodData md : cands) {
-                        ClassData owner = md.getDeclaredClass();
-                        if (owner != null && classUsesTypeOrString(owner, "AD_SUPPORTED")) {
-                            withAdSupported.add(md);
-                        }
-                    }
-                    if (!withAdSupported.isEmpty()) cands = withAdSupported;
-                }
-                if (cands.size() == 1) {
-                    MethodData builderMethod = cands.get(0);
-                    Class<?> builderCls = loadClassQuiet(
-                            builderMethod.getDeclaredClassName(), classLoader);
-                    if (builderCls != null) {
-                        symbols.put(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS,
-                                builderCls.getName());
-                        resolvedClasses.put(
-                                NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS,
-                                builderCls);
-                        symbols.put(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD,
-                                builderMethod.getName());
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-            // Optional declutter.
-        }
-
-        if (dexInspector != null) {
-            Map<String, String> labelFields = dexInspector.inspectToStringLabelFields(
-                    flagsClass.getName());
-            String momentsFieldName = labelFields.get("momentsEnabled");
-            String adsMomentsFieldName = labelFields.get("isMomentsForAdsPlanEnabled");
-            if (momentsFieldName != null && !momentsFieldName.equals(adsMomentsFieldName)) {
-                Field f = findNamedField(flagsClass, momentsFieldName, boolean.class);
-                if (f != null) {
-                    symbols.put(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD,
-                            f.getName());
-                }
-            }
-            if (adsMomentsFieldName != null && !adsMomentsFieldName.equals(momentsFieldName)) {
-                Field f = findNamedField(flagsClass, adsMomentsFieldName, boolean.class);
-                if (f != null) {
-                    symbols.put(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD,
-                            f.getName());
-                }
-            }
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Group 8 discovery helpers (Player QoL — all 14 SYM_* keys)
-    // -------------------------------------------------------------------------
-
-    private static void discoverQolTargets(DexKitBridge bridge,
-                                           ClassLoader classLoader,
-                                           Map<String, String> symbols,
-                                           Map<String, Class<?>> resolvedClasses) {
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS, symbols, resolvedClasses,
-                "ThumbsButtonsInput(topLevelVideoId=");
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_TOP_BAR_STATE_CLASS, symbols, resolvedClasses,
-                "PlayerTopBarState(isVisible=", ", thumbsButtonsInput=");
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS, symbols,
-                resolvedClasses, "ContentAdvisoryState(videoId=", ", isAdvisoryDisabled=");
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS, symbols,
-                resolvedClasses, "PlayerBrightnessSliderState(value=");
-
-        String pauseEventOuter = outerClassPrefix(
-                symbols.get(NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS));
-        putUniqueInnerToStringClass(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS,
-                symbols, resolvedClasses, pauseEventOuter,
-                "PlayerBrightnessChangedEvent(newBrightnessValue=");
-        putUniqueInnerToStringClass(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_STARTED_EVENT_CLASS,
-                symbols, resolvedClasses, pauseEventOuter,
-                "PlayerStarted(playbackItem=", ", brightnessValue=");
-
-        putUniqueInnerToStringClass(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_SVOD_EXPERIENCE_CLASS,
-                symbols, resolvedClasses, null,
-                "Svod(skipCreditsType=", ", isSkipCreditsVisible=");
-        String expOuter = outerClassPrefix(
-                symbols.get(NetflixMappingProfile.SYM_PLAYER_SVOD_EXPERIENCE_CLASS));
-        putUniqueInnerToStringClass(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS,
-                symbols, resolvedClasses, expOuter,
-                "Interrupter(isPlayFromBeginningButtonVisible=");
-        putUniqueInnerToStringClass(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS,
-                symbols, resolvedClasses, expOuter,
-                "NextEpisodeSeamless(backgroundImageUrl=", ", thumbsButtonsInput=");
-
-        putUniqueInnerToStringClass(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS,
-                symbols, resolvedClasses, null,
-                "OnSkipCreditsButtonClick(skipCreditsType=");
-        String clickOuter = outerClassPrefix(
-                symbols.get(NetflixMappingProfile.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS));
-        putUniqueInnerToStringClass(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS,
-                symbols, resolvedClasses, clickOuter, "OnContinueWatchingClick");
-        putUniqueInnerToStringClass(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS,
-                symbols, resolvedClasses, clickOuter, "OnNextEpisodeButtonClick");
-        putUniqueInnerToStringClass(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS,
-                symbols, resolvedClasses, clickOuter, "OnWatchCreditsButtonClick");
-
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixMappingProfile.SYM_PLAYER_UI_STATE_CLASS, symbols, resolvedClasses,
-                "PlayerUiState(topBarState=", ", eventSink=");
-    }
-
-    private static void putUniqueInnerToStringClass(DexKitBridge bridge,
-                                                    ClassLoader classLoader,
-                                                    String symbol,
-                                                    Map<String, String> out,
-                                                    Map<String, Class<?>> resolvedClasses,
-                                                    String preferredOuterPrefix,
-                                                    String... anchors) {
-        try {
-            ClassDataList matches = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create()
-                            .addMethod(MethodMatcher.create()
-                                    .name("toString")
-                                    .returnType("java.lang.String")
-                                    .paramCount(0)
-                                    .usingStrings(anchors))));
-            if (matches == null || matches.isEmpty()) {
-                putUniqueClassByStrings(bridge, classLoader, symbol, out, resolvedClasses, anchors);
-                return;
-            }
-            List<ClassData> cands = new ArrayList<>();
-            for (ClassData cd : matches) {
-                if (cd.getName().contains("$")) cands.add(cd);
-            }
-            if (cands.isEmpty()) cands.addAll(matches);
-            if (cands.size() > 1 && preferredOuterPrefix != null) {
-                cands = narrowClassData(cands, cd -> cd.getName().startsWith(preferredOuterPrefix));
-            }
-            if (cands.size() == 1) {
-                putLoadedClass(cands.get(0).getName(), classLoader, symbol, out, resolvedClasses);
-            }
-        } catch (Throwable ignored) {
-            // Optional QoL symbol.
-        }
-    }
-
-    private static String outerClassPrefix(String className) {
-        if (className == null) return null;
-        int dollar = className.indexOf('$');
-        return dollar > 0 ? className.substring(0, dollar + 1) : null;
-    }
-
-    // -------------------------------------------------------------------------
-    // Phase 2: Executable target binding (used on BOTH cold launch and cache hit)
-    // -------------------------------------------------------------------------
-
-    static void discoverExecutableTargets(
-            Map<String, String> symbols,
-            Map<String, Class<?>> classes,
-            Method vodIngestMethod,
-            Map<String, Method> methods,
-            Map<String, Field> fields,
-            Map<String, Constructor<?>> constructors,
-            ClassLoader classLoader,
-            DexKitBridge bridge,
-            DexToStringInspector dexInspector
-    ) {
-        // ---- Group 1: Adblock & Probes ----
-        if (vodIngestMethod != null) {
-            methods.put(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD, vodIngestMethod);
-        }
-
-        Class<?> advertsClass = vodIngestMethod == null
-                ? classes.get("vodAdvertsClass") : vodIngestMethod.getParameterTypes()[1];
-        Field advertsList = advertsClass == null ? null : findAdBreaksListField(advertsClass);
-        if (advertsClass != null) {
-            symbols.put("vodAdvertsClass", advertsClass.getName());
-            classes.put("vodAdvertsClass", advertsClass);
-        }
-        putField(symbols, fields, "vodAdBreaksField", advertsList);
-
-        // Resolve manifest VOD AdBreak item class from Adverts.adBreaks generic List<T> type.
-        Class<?> vodBreakClass = classes.get("vodAdBreakClass");
-        if (vodBreakClass == null && advertsList != null) {
-            vodBreakClass = extractFirstTypeArg(safeGenericType(advertsList));
-            if (vodBreakClass != null && vodBreakClass != Object.class) {
-                symbols.put("vodAdBreakClass", vodBreakClass.getName());
-                classes.put("vodAdBreakClass", vodBreakClass);
-            }
-        }
-
-        Class<?> playgraphBreakClass = classes.get("adPlaygraphBreakClass");
-        if (playgraphBreakClass != null) {
-            runGuarded(() -> bindAdPlaygraphBreakFields(playgraphBreakClass, symbols, fields, dexInspector));
-        }
-        Class<?> vodBreakTarget = vodBreakClass != null ? vodBreakClass : playgraphBreakClass;
-        if (vodBreakTarget != null) {
-            putField(symbols, fields, "vodAdBreakLocationField",
-                    resolveNamedOrUniqueField(symbols, "vodAdBreakLocationField", vodBreakTarget,
-                            "locationMs", f -> f.getType() == long.class));
-            putField(symbols, fields, "vodAdBreakPrerollField",
-                    resolveNamedOrUniqueField(symbols, "vodAdBreakPrerollField", vodBreakTarget,
-                            "isPreroll", f -> f.getType() == boolean.class));
-            putField(symbols, fields, "vodAdBreakAdsField",
-                    resolveNamedOrUniqueField(symbols, "vodAdBreakAdsField", vodBreakTarget,
-                            "ads", f -> List.class.isAssignableFrom(f.getType())));
-        }
-
-        // PauseAdBlocker constructor + pauseAdPayloadField!
-        Class<?> pauseEvent = classes.get(NetflixMappingProfile.SYM_PAUSE_AD_EVENT_CLASS);
-        if (pauseEvent != null) {
-            Constructor<?> pauseCtor = findUniquePayloadConstructor(pauseEvent);
-            if (pauseCtor != null) {
-                constructors.put("pauseAdEventConstructor", pauseCtor);
-                pauseCtor.setAccessible(true);
-                symbols.put("pauseAdEventConstructor", pauseCtor.getDeclaringClass().getName());
-                Class<?> payloadType = pauseCtor.getParameterTypes()[0];
-                Field payloadField = findUniqueField(pauseEvent, f -> f.getType() == payloadType);
-                putField(symbols, fields, "pauseAdPayloadField", payloadField);
-            }
-        }
-
-        // AdBreakCallbackProbe Runnable.run()
-        Class<?> adBreakCallback = classes.get(NetflixMappingProfile.SYM_AD_BREAK_CALLBACK_CLASS);
-        if (adBreakCallback != null) {
-            putMethod(symbols, methods, "adBreakCallbackRunMethod",
-                    findUniqueDeclaredMethod(adBreakCallback, m ->
-                            "run".equals(m.getName())
-                                    && m.getReturnType() == void.class
-                                    && m.getParameterTypes().length == 0));
-        }
-
-        // AdPlaygraphProbe broker methods
-        Class<?> broker = classes.get(NetflixMappingProfile.SYM_AD_PLAYGRAPH_BROKER_CLASS);
-        if (broker != null) {
-            putMethod(symbols, methods, "adPlaygraphAddBreaksMethod",
-                    findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, long.class, List.class)));
-            putMethod(symbols, methods, "adPlaygraphRemoveBreaksMethod",
-                    findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, long.class, ArrayList.class)));
-            putMethod(symbols, methods, "adPlaygraphSkipToIndexMethod",
-                    findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, int.class, long.class, long.class)));
-            putMethod(symbols, methods, "adPlaygraphSkipBreakMethod",
-                    findUniqueDeclaredMethod(broker, m -> isVoidSignature(m, long.class, long.class)));
-        }
-
-        // ---- Group 2: Hawkins ----
-        Class<?> hawkinsColor = classes.get(NetflixMappingProfile.SYM_HAWKINS_COLOR_CLASS);
-        Method composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
-            Class<?>[] p = m.getParameterTypes();
-            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
-                    && p.length == 2 && !p[0].isPrimitive() && p[1].isInterface();
-        });
-        putMethod(symbols, methods, NetflixMappingProfile.SYM_HAWKINS_COLOR_METHOD, composeColor);
-        Class<?> composerClass = composeColor == null ? null : composeColor.getParameterTypes()[1];
-        if (composerClass != null) {
-            classes.put("composeComposerClass", composerClass);
-        }
-
-        Class<?> hawkinsColorMap = classes.get(NetflixMappingProfile.SYM_HAWKINS_COLOR_MAP_CLASS);
-        if (hawkinsColorMap != null && composerClass != null) {
-            Method colorMapMethod = resolveNamedOrUniqueMethod(
-                    symbols, NetflixMappingProfile.SYM_HAWKINS_COLOR_MAP_METHOD, hawkinsColorMap,
-                    m -> {
-                        Class<?>[] p = m.getParameterTypes();
-                        return Modifier.isStatic(m.getModifiers())
-                                && !m.getReturnType().isPrimitive()
-                                && m.getReturnType() != void.class
-                                && p.length == 3
-                                && !p[0].isPrimitive()
-                                && p[1] == composerClass
-                                && p[2] == int.class;
-                    });
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_HAWKINS_COLOR_MAP_METHOD,
-                    colorMapMethod);
-        }
-
-        Class<?> viewColor = classes.get(NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_CLASS);
-        Method singleColor = findUniqueDeclaredMethod(viewColor, m -> {
-            Class<?>[] p = m.getParameterTypes();
-            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == int.class
-                    && p.length == 1 && !p[0].isPrimitive();
-        });
-        putMethod(symbols, methods,
-                NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE, singleColor);
-        Class<?> tokenColor = singleColor == null ? null : singleColor.getParameterTypes()[0];
-        if (tokenColor != null) classes.put("hawkinsTokenColorClass", tokenColor);
-        Method multiColor = findUniqueDeclaredMethod(viewColor, m -> {
-            Class<?>[] p = m.getParameterTypes();
-            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == int.class
-                    && p.length == 3 && p[0] == tokenColor && !p[1].isPrimitive()
-                    && p[2] == int.class;
-        });
-        putMethod(symbols, methods,
-                NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI, multiColor);
-        if (multiColor != null) {
-            classes.put("hawkinsAppearanceClass", multiColor.getParameterTypes()[1]);
-        }
-
-        Class<?> dimenClass = classes.get(NetflixMappingProfile.SYM_HAWKINS_DIMEN_CLASS);
-        Method viewDimen = findUniqueDeclaredMethod(dimenClass, m -> {
-            Class<?>[] p = m.getParameterTypes();
-            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == float.class
-                    && p.length == 1 && !p[0].isPrimitive();
-        });
-        putMethod(symbols, methods, NetflixMappingProfile.SYM_HAWKINS_DIMEN_VIEW_METHOD, viewDimen);
-        Class<?> dimenToken = viewDimen == null ? null : viewDimen.getParameterTypes()[0];
-        if (dimenToken != null) classes.put("hawkinsTokenDimenClass", dimenToken);
-        Method composeDimen = findUniqueDeclaredMethod(dimenClass, m -> {
-            Class<?>[] p = m.getParameterTypes();
-            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == float.class
-                    && p.length == 2 && p[0] == dimenToken && p[1].isInterface();
-        });
-        putMethod(symbols, methods,
-                NetflixMappingProfile.SYM_HAWKINS_DIMEN_COMPOSE_METHOD, composeDimen);
-
-        Class<?> textStyle = classes.get(NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_CLASS);
-        Class<?> hawkinsTypo = classes.get(NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_CLASS);
-        Method composeTypo = findUniqueDeclaredMethod(hawkinsTypo, m -> {
-            Class<?>[] p = m.getParameterTypes();
-            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == textStyle
-                    && p.length == 2 && !p[0].isPrimitive() && p[1].isInterface();
-        });
-        putMethod(symbols, methods,
-                NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_METHOD, composeTypo);
-        Class<?> viewTypo = classes.get(NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS);
-        Method applyViewTypo = findUniqueDeclaredMethod(viewTypo, m -> {
-            Class<?>[] p = m.getParameterTypes();
-            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == void.class
-                    && p.length == 2 && android.view.View.class.isAssignableFrom(p[0])
-                    && !p[1].isPrimitive();
-        });
-        putMethod(symbols, methods,
-                NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_METHOD, applyViewTypo);
-
-        // ---- Group 3: Compose Typography & Snapshot ----
-        Class<?> fontWeight = classes.get(NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS);
-        Class<?> fontFamily = classes.get(NetflixMappingProfile.SYM_COMPOSE_FONT_FAMILY_CLASS);
-        if (textStyle != null) {
-            runGuarded(() -> bindComposeTextStyleTargets(textStyle, fontWeight, fontFamily,
-                    classes, symbols, methods, fields, dexInspector));
-        }
-
-        putField(symbols, fields, NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_VALUE_FIELD,
-                findUniqueField(fontWeight, int.class));
-        putConstructor(symbols, constructors, "composeFontWeightConstructor",
-                findUniqueConstructor(fontWeight,
-                        p -> Arrays.equals(p, new Class<?>[]{int.class})));
-
-        Class<?> snapshotFactory = classes.get(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS);
-        if (snapshotFactory != null) {
-            Method createState = resolveNamedOrUniqueMethod(
-                    symbols, NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD,
-                    snapshotFactory, m -> {
-                        Class<?>[] p = m.getParameterTypes();
-                        return Modifier.isStatic(m.getModifiers()) && p.length == 1
-                                && p[0] == Object.class
-                                && !m.getReturnType().isPrimitive()
-                                && m.getReturnType() != void.class;
-                    });
-            putMethod(symbols, methods,
-                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD, createState);
-        }
-
-        Class<?> snapshotState = classes.get(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_CLASS);
-        if (snapshotState != null) {
-            Method getter = resolveSnapshotStateGetter(
-                    snapshotState,
-                    symbols.get(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD));
-            Method setter = resolveSnapshotStateSetter(
-                    snapshotState,
-                    symbols.get(NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD),
-                    getter,
-                    bridge);
-            putMethod(symbols, methods,
-                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD, getter);
-            putMethod(symbols, methods,
-                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD, setter);
-        }
-
-        // ---- Group 4: Compose Shapes, Borders, Spacing ----
-        Class<?> corner = classes.get(NetflixMappingProfile.SYM_COMPOSE_CORNER_CLASS);
-        if (corner != null) {
-            Method toPx = findUniqueDeclaredMethod(corner, m -> {
-                Class<?>[] p = m.getParameterTypes();
-                return m.getReturnType() == float.class && p.length == 2
-                        && p[0] == long.class && !p[1].isPrimitive();
-            });
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_COMPOSE_CORNER_METHOD, toPx);
-            putField(symbols, fields, NetflixMappingProfile.SYM_COMPOSE_CORNER_DP_FIELD,
-                    findUniqueField(corner, float.class));
-        }
-
-        Class<?> shapeFactory = classes.get(NetflixMappingProfile.SYM_COMPOSE_SHAPE_FACTORY_CLASS);
-        if (shapeFactory != null) {
-            Method roundedAll = findUniqueDeclaredMethod(shapeFactory, m -> {
-                Class<?>[] p = m.getParameterTypes();
-                return Modifier.isStatic(m.getModifiers()) && p.length == 1
-                        && p[0] == float.class
-                        && !m.getReturnType().isPrimitive() && m.getReturnType() != void.class;
-            });
-            Class<?> shapeRet = roundedAll == null ? null : roundedAll.getReturnType();
-            Method roundedEach = findUniqueDeclaredMethod(shapeFactory, m -> {
-                Class<?>[] p = m.getParameterTypes();
-                return Modifier.isStatic(m.getModifiers()) && p.length == 4
-                        && p[0] == float.class && p[1] == float.class
-                        && p[2] == float.class && p[3] == float.class
-                        && (shapeRet == null
-                                ? (!m.getReturnType().isPrimitive() && m.getReturnType() != void.class)
-                                : m.getReturnType() == shapeRet);
-            });
-            putMethod(symbols, methods, "composeShapeRoundedAllMethod", roundedAll);
-            putMethod(symbols, methods, "composeShapeRoundedEachMethod", roundedEach);
-        }
-
-        Class<?> borderNode = classes.get(NetflixMappingProfile.SYM_COMPOSE_BORDER_NODE_CLASS);
-        if (borderNode != null) {
-            Constructor<?> ctor = findUniqueConstructor(borderNode, p ->
-                    p.length == 3 && p[0] == float.class
-                            && !p[1].isPrimitive() && !p[2].isPrimitive());
-            putConstructor(symbols, constructors, "composeBorderNodeConstructor", ctor);
-            if (ctor != null) {
-                Class<?> brush = ctor.getParameterTypes()[1];
-                Class<?> shape = ctor.getParameterTypes()[2];
-                Class<?> borderFactory = classes.get(NetflixMappingProfile.SYM_COMPOSE_BORDER_MOD_CLASS);
-                Method borderBrush = findUniqueDeclaredMethod(borderFactory, m -> {
-                    Class<?>[] p = m.getParameterTypes();
-                    return Modifier.isStatic(m.getModifiers()) && p.length == 4
-                            && ((p[0] == float.class && p[2] == brush && p[3] == shape)
-                            || (p[1] == float.class && p[2] == brush && p[3] == shape));
-                });
-                Method borderColor = findUniqueDeclaredMethod(borderFactory, m -> {
-                    Class<?>[] p = m.getParameterTypes();
-                    return Modifier.isStatic(m.getModifiers()) && p.length == 4
-                            && ((p[0] == float.class && p[1] == long.class && p[3] == shape)
-                            || (p[1] == float.class && p[2] == long.class && p[3] == shape));
-                });
-                putMethod(symbols, methods, "composeBorderModifierBrushMethod", borderBrush);
-                putMethod(symbols, methods, "composeBorderModifierColorMethod", borderColor);
-            }
-        }
-
-        Class<?> strokeFactory = classes.get(
-                NetflixMappingProfile.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS);
-        Method strokeFactoryMethod = findUniqueDeclaredMethod(strokeFactory, m -> {
-            Class<?>[] p = m.getParameterTypes();
-            return Modifier.isStatic(m.getModifiers()) && p.length == 2
-                    && ((p[0] == long.class && p[1] == float.class)
-                    || (p[0] == float.class && p[1] == long.class));
-        });
-        putMethod(symbols, methods, "composeBorderStrokeFactoryMethod", strokeFactoryMethod);
-
-        Class<?> spacedBy = classes.get(NetflixMappingProfile.SYM_COMPOSE_SPACED_BY_CLASS);
-        putConstructor(symbols, constructors, "composeSpacedByConstructor",
-                findUniqueConstructor(spacedBy, p -> p.length == 3
-                        && p[0] == float.class && p[1] == boolean.class && !p[2].isPrimitive()));
-        Class<?> paddingElement = classes.get(
-                NetflixMappingProfile.SYM_COMPOSE_PADDING_ELEMENT_CLASS);
-        putConstructor(symbols, constructors, "composePaddingElementConstructor",
-                findUniqueConstructor(paddingElement, p -> p.length == 6
-                        && p[0] == float.class && p[1] == float.class
-                        && p[2] == float.class && p[3] == float.class
-                        && p[4] == boolean.class && !p[5].isPrimitive()));
-        Class<?> paddingValues = classes.get(
-                NetflixMappingProfile.SYM_COMPOSE_PADDING_VALUES_CLASS);
-        putConstructor(symbols, constructors, "composePaddingValuesConstructor",
-                findUniqueConstructor(paddingValues, p -> p.length == 4
-                        && p[0] == float.class && p[1] == float.class
-                        && p[2] == float.class && p[3] == float.class));
-
-        // ---- Group 5: Views & Epoxy ----
-        Class<?> outlineProvider = classes.get(NetflixMappingProfile.SYM_VIEW_OUTLINE_PROVIDER_CLASS);
-        if (outlineProvider != null) {
-            putField(symbols, fields, NetflixMappingProfile.SYM_VIEW_OUTLINE_RADIUS_FIELD,
-                    findUniqueField(outlineProvider, int.class));
-            putField(symbols, fields, NetflixMappingProfile.SYM_VIEW_OUTLINE_TOP_ONLY_FIELD,
-                    findUniqueField(outlineProvider, boolean.class));
-            putField(symbols, fields, NetflixMappingProfile.SYM_VIEW_OUTLINE_BOTTOM_ONLY_FIELD,
-                    findUniqueField(outlineProvider, android.graphics.Rect.class));
-            putMethod(symbols, methods, "viewOutlineGetOutlineMethod",
-                    findUniqueDeclaredMethod(outlineProvider, m -> m.getReturnType() == void.class
-                            && Arrays.equals(m.getParameterTypes(),
-                                    new Class<?>[]{android.view.View.class,
-                                            android.graphics.Outline.class})));
-        }
-
-        Class<?> buttonView = classes.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_VIEW_CLASS);
-        Class<?> buttonAttrs = classes.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_ATTRS_CLASS);
-        Class<?> buttonOutline = classes.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_OUTLINE_CLASS);
-        Class<?> buttonDrawable = classes.get(NetflixMappingProfile.SYM_NETFLIX_BUTTON_DRAWABLE_CLASS);
-        if (buttonOutline != null && buttonView != null) {
-            putField(symbols, fields, "netflixButtonOutlineViewField",
-                    findUniqueField(buttonOutline, f -> f.getType() == buttonView));
-            putField(symbols, fields, "netflixButtonOutlineRectField",
-                    findUniqueField(buttonOutline, android.graphics.Rect.class));
-            putMethod(symbols, methods, "netflixButtonOutlineGetOutlineMethod",
-                    findUniqueDeclaredMethod(buttonOutline, m -> m.getReturnType() == void.class
-                            && Arrays.equals(m.getParameterTypes(),
-                                    new Class<?>[]{android.view.View.class,
-                                            android.graphics.Outline.class})));
-        }
-        if (buttonView != null && buttonAttrs != null) {
-            putField(symbols, fields, "netflixButtonAttributesField",
-                    findUniqueField(buttonView, f -> f.getType() == buttonAttrs));
-            putMethod(symbols, methods, "netflixButtonSetAttributesMethod",
-                    findUniqueDeclaredMethod(buttonView, m -> m.getReturnType() == void.class
-                            && containsType(m.getParameterTypes(), buttonAttrs)));
-        }
-        if (buttonAttrs != null) {
-            runGuarded(() -> bindNetflixButtonAttrsFields(buttonAttrs, buttonOutline, buttonDrawable,
-                    symbols, fields, bridge, dexInspector));
-        }
-
-        Class<?> cardOutline = classes.get(NetflixMappingProfile.SYM_NETFLIX_CARD_OUTLINE_CLASS);
-        if (cardOutline != null) {
-            putField(symbols, fields, "netflixCardOutlineRadiusField",
-                    findUniqueField(cardOutline, int.class));
-            putMethod(symbols, methods, "netflixCardOutlineGetOutlineMethod",
-                    findUniqueDeclaredMethod(cardOutline, m -> m.getReturnType() == void.class
-                            && Arrays.equals(m.getParameterTypes(),
-                                    new Class<?>[]{android.view.View.class,
-                                            android.graphics.Outline.class})));
-        }
-
-        if (buttonDrawable != null && buttonAttrs != null) {
-            putConstructor(symbols, constructors, "netflixButtonDrawableConstructor",
-                    findUniqueConstructor(buttonDrawable,
-                            p -> Arrays.equals(p, new Class<?>[]{buttonAttrs})));
-        }
-
-        Class<?> imageBorder = classes.get(NetflixMappingProfile.SYM_NETFLIX_IMAGE_BORDER_CLASS);
-        if (imageBorder != null) {
-            putField(symbols, fields, "netflixImageBorderRadiiField",
-                    findUniqueField(imageBorder, float[].class));
-            putField(symbols, fields, "netflixImageBorderStrokeWidthField",
-                    findUniqueField(imageBorder, float.class));
-            putField(symbols, fields, "netflixImageBorderStrokeColorField",
-                    findUniqueField(imageBorder, int.class));
-            putMethod(symbols, methods, "netflixImageBorderUpdatePathsMethod",
-                    findUniqueDeclaredMethod(imageBorder, m -> m.getReturnType() == void.class
-                            && m.getParameterTypes().length == 0));
-        }
-
-        Class<?> epoxy = classes.get(NetflixMappingProfile.SYM_EPOXY_SPACING_DECORATOR_CLASS);
-        if (epoxy != null) {
-            putMethod(symbols, methods, "epoxyGetItemOffsetsMethod",
-                    findUniqueDeclaredMethod(epoxy, m -> {
-                        if (m.getReturnType() != void.class) return false;
-                        Class<?>[] p = m.getParameterTypes();
-                        return p.length == 4
-                                && p[0] == android.graphics.Rect.class
-                                && p[1] == android.view.View.class
-                                && "androidx.recyclerview.widget.RecyclerView".equals(p[2].getName())
-                                && "androidx.recyclerview.widget.RecyclerView$State".equals(p[3].getName());
-                    }));
-        }
-
-        Class<?> netflixTextView = classes.get(NetflixMappingProfile.SYM_NETFLIX_TEXT_VIEW_CLASS);
-        putConstructor(symbols, constructors, "netflixTextViewConstructor",
-                findUniqueConstructor(netflixTextView, p -> Arrays.equals(p,
-                        new Class<?>[]{android.content.Context.class,
-                                android.util.AttributeSet.class, int.class})));
-
-        // ---- Group 6: Player & Letterboxing ----
-        Class<?> videoSurface = classes.get(NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS);
-        putMethod(symbols, methods, "playerVideoSurfaceOnAttachedMethod",
-                findUniqueDeclaredMethod(videoSurface, m ->
-                        "onAttachedToWindow".equals(m.getName())
-                                && m.getReturnType() == void.class
-                                && m.getParameterTypes().length == 0));
-        Class<?> videoCanvas = classes.get(NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS);
-        putConstructor(symbols, constructors, "playerVideoCanvasConstructor",
-                findUniqueConstructor(videoCanvas, p -> Arrays.equals(
-                        p, new Class<?>[]{android.content.Context.class})));
-
-        Class<?> netflixActivity = classes.get("netflixActivityClass");
-        if (netflixActivity != null) {
-            Method isPlayerAct = null;
-            String cachedName = symbols.get("netflixActivityIsPlayerActivityMethod");
-            if (cachedName != null && !cachedName.isEmpty()) {
-                Method direct = safeGetDeclaredMethod(netflixActivity, cachedName);
-                if (direct != null && direct.getReturnType() == boolean.class) {
-                    isPlayerAct = direct;
-                }
-            }
-            if (isPlayerAct == null) {
-                Method directNamed = safeGetDeclaredMethod(netflixActivity, "isPlayerActivity");
-                if (directNamed != null && directNamed.getReturnType() == boolean.class) {
-                    isPlayerAct = directNamed;
-                }
-            }
-            putMethod(symbols, methods, "netflixActivityIsPlayerActivityMethod", isPlayerAct);
-        }
-
-        // ---- Group 7: UI Declutter executable targets ----
-        Class<?> deppElem = classes.get(NetflixMappingProfile.SYM_DEPP_ELEMENT_BASE_CLASS);
-        if (deppElem != null) {
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_DEPP_ELEMENT_TYPE_METHOD,
-                    resolveNamedOrUniqueMethod(symbols,
-                            NetflixMappingProfile.SYM_DEPP_ELEMENT_TYPE_METHOD, deppElem,
-                            m -> Modifier.isAbstract(m.getModifiers())
-                                    && m.getReturnType() == String.class
-                                    && m.getParameterTypes().length == 0));
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_DEPP_ELEMENT_DATA_METHOD,
-                    resolveNamedOrUniqueMethod(symbols,
-                            NetflixMappingProfile.SYM_DEPP_ELEMENT_DATA_METHOD, deppElem,
-                            m -> Modifier.isAbstract(m.getModifiers())
-                                    && m.getParameterTypes().length == 0
-                                    && m.getReturnType().getName().contains("$")));
-        }
-
-        Class<?> deppContainer = classes.get(NetflixMappingProfile.SYM_DEPP_CONTAINER_INTERFACE);
-        if (deppContainer != null) {
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_DEPP_CONTAINER_CHILDREN_METHOD,
-                    resolveNamedOrUniqueMethod(symbols,
-                            NetflixMappingProfile.SYM_DEPP_CONTAINER_CHILDREN_METHOD, deppContainer,
-                            m -> List.class.isAssignableFrom(m.getReturnType())
-                                    && m.getParameterTypes().length == 0));
-        }
-
-        Class<?> deppFilter = classes.get(NetflixMappingProfile.SYM_DEPP_FILTER_REGISTRY_CLASS);
-        if (deppFilter != null && deppElem != null) {
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_DEPP_FILTER_SKIP_METHOD,
-                    resolveNamedOrUniqueMethod(symbols,
-                            NetflixMappingProfile.SYM_DEPP_FILTER_SKIP_METHOD, deppFilter,
-                            m -> m.getReturnType() == boolean.class
-                                    && Arrays.equals(m.getParameterTypes(),
-                                            new Class<?>[]{deppElem})));
-        }
-
-        Class<?> pinotSection = classes.get(NetflixMappingProfile.SYM_PINOT_SECTION_DATA_CLASS);
-        if (pinotSection != null) {
-            Class<?> pinotLogging = classes.get("pinotLoggingDataClass");
-            Field sectionLogging = resolveNamedOrUniqueField(
-                    symbols, NetflixMappingProfile.SYM_PINOT_SECTION_LOGGING_FIELD,
-                    pinotSection, null,
-                    f -> pinotLogging != null
-                            ? f.getType() == pinotLogging
-                            : f.getType().getName().startsWith(pinotSection.getName() + "$"));
-            putField(symbols, fields, NetflixMappingProfile.SYM_PINOT_SECTION_LOGGING_FIELD,
-                    sectionLogging);
-            if (sectionLogging != null) {
-                Class<?> loggingType = sectionLogging.getType();
-                classes.put("pinotLoggingDataClass", loggingType);
-                Field featureField = resolveNamedOrUniqueField(
-                        symbols, NetflixMappingProfile.SYM_PINOT_LOGGING_FEATURE_FIELD,
-                        loggingType, "feature", f -> f.getType() == String.class);
-                putField(symbols, fields, NetflixMappingProfile.SYM_PINOT_LOGGING_FEATURE_FIELD,
-                        featureField);
-            }
-        }
-
-        Class<?> bottomTab = classes.get("bottomTabInterface");
-        if (bottomTab != null) {
-            Method visible = findUniqueDeclaredMethod(bottomTab, m ->
-                    m.getReturnType() == boolean.class && m.getParameterTypes().length == 0);
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_BOTTOM_TAB_VISIBLE_METHOD,
-                    visible);
-        }
-
-        Class<?> contentBar = classes.get(NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_CLASS);
-        if (contentBar != null) {
-            String cachedCbMethod = symbols.get(NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_METHOD);
-            Method cbMethod = null;
-            if (cachedCbMethod != null) {
-                cbMethod = findUniqueDeclaredMethod(contentBar, m ->
-                        cachedCbMethod.equals(m.getName())
-                                && !m.isBridge() && !m.isSynthetic());
-            }
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_METHOD,
-                    cbMethod);
-        }
-
-        Class<?> momentsCls = classes.get(NetflixMappingProfile.SYM_MOMENTS_FEATURES_CLASS);
-        if (momentsCls != null) {
-            Method momentsEnabled = resolveNamedOrUniqueMethod(
-                    symbols, NetflixMappingProfile.SYM_MOMENTS_FEATURES_ENABLED_METHOD,
-                    momentsCls, m -> Modifier.isPublic(m.getModifiers())
-                            && !Modifier.isStatic(m.getModifiers())
-                            && m.getReturnType() == boolean.class
-                            && m.getParameterTypes().length == 0);
-            putMethod(symbols, methods, NetflixMappingProfile.SYM_MOMENTS_FEATURES_ENABLED_METHOD,
-                    momentsEnabled);
-        }
-
-        Class<?> flags = classes.get(NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS);
-        Class<?> flagsBuilder = classes.get(
-                NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS);
-        if (flagsBuilder != null && flags != null) {
-            Method buildFlags = resolveNamedOrUniqueMethod(
-                    symbols, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD,
-                    flagsBuilder, m -> m.getReturnType() == flags
-                            && m.getParameterTypes().length == 0);
-            putMethod(symbols, methods,
-                    NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD, buildFlags);
-        }
-        if (flags != null) {
-            String momentsFieldName = symbols.get(
-                    NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD);
-            String adsMomentsFieldName = symbols.get(
-                    NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD);
-            if (momentsFieldName != null) {
-                putField(symbols, fields,
-                        NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD,
-                        findNamedField(flags, momentsFieldName, boolean.class));
-            }
-            if (adsMomentsFieldName != null) {
-                putField(symbols, fields,
-                        NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD,
-                        findNamedField(flags, adsMomentsFieldName, boolean.class));
-            }
-        }
-    }
-
-    private static void bindAdPlaygraphBreakFields(Class<?> breakClass,
-                                                   Map<String, String> symbols,
-                                                   Map<String, Field> fields,
-                                                   DexToStringInspector dexInspector) {
-        Map<String, String> labelMap = dexInspector != null
-                ? dexInspector.inspectToStringLabelFields(breakClass.getName())
-                : Collections.emptyMap();
-
-        Field locField = resolveBreakField(symbols, "adPlaygraphBreakLocationField", breakClass,
-                labelMap, new String[]{"locationMs", "location", "breakLocationMs"},
-                f -> f.getType() == long.class);
-        Field segField = resolveBreakField(symbols, "adPlaygraphBreakSegmentsField", breakClass,
-                labelMap, new String[]{"ads", "segments", "adSegments"},
-                f -> List.class.isAssignableFrom(f.getType()));
-        Field typeField = resolveBreakField(symbols, "adPlaygraphBreakTypeField", breakClass,
-                labelMap, new String[]{"type", "presentationType", "adBreakPresentationType"},
-                f -> f.getType().isEnum()
-                        || f.getType().getName().contains("AdBreakPresentationType"));
-        if (typeField == null) {
-            typeField = resolveNamedOrUniqueField(symbols, "adPlaygraphBreakTypeField",
-                    breakClass, null, f -> !f.getType().isPrimitive() && !f.getType().isArray()
-                            && !f.getType().getName().startsWith("java."));
-        }
-        Field hydratedField = resolveBreakField(symbols, "adPlaygraphBreakHydratedField", breakClass,
-                labelMap, new String[]{"isHydrated", "hydrated"},
-                f -> f.getType() == boolean.class);
-
-        putField(symbols, fields, "adPlaygraphBreakLocationField", locField);
-        putField(symbols, fields, "adPlaygraphBreakSegmentsField", segField);
-        putField(symbols, fields, "adPlaygraphBreakTypeField", typeField);
-        putField(symbols, fields, "adPlaygraphBreakHydratedField", hydratedField);
-    }
-
-    private static Field resolveBreakField(Map<String, String> symbols,
-                                           String key,
-                                           Class<?> owner,
-                                           Map<String, String> labelMap,
-                                           String[] labelHints,
-                                           Predicate<Field> typePredicate) {
-        String cached = symbols.get(key);
-        if (cached != null) {
-            Field f = findNamedFieldMatching(owner, cached, typePredicate);
-            if (f != null) return f;
-        }
-        for (String hint : labelHints) {
-            String mapped = labelMap.get(hint);
-            if (mapped != null) {
-                Field f = findNamedFieldMatching(owner, mapped, typePredicate);
-                if (f != null) return f;
-            }
-            Field direct = findNamedFieldMatching(owner, hint, typePredicate);
-            if (direct != null) return direct;
-        }
-        return findUniqueField(owner, typePredicate);
-    }
-
-    private static void bindComposeTextStyleTargets(Class<?> textStyle,
-                                                    Class<?> fontWeight,
-                                                    Class<?> fontFamily,
-                                                    Map<String, Class<?>> classes,
-                                                    Map<String, String> symbols,
-                                                    Map<String, Method> methods,
-                                                    Map<String, Field> fields,
-                                                    DexToStringInspector dexInspector) {
-        Class<?> spanStyleCls = classes.get("composeSpanStyleClass");
-        Class<?> paraStyleCls = classes.get("composeParagraphStyleClass");
-        Map<String, String> tsLabels = dexInspector != null
-                ? dexInspector.inspectToStringLabelFields(textStyle.getName())
-                : Collections.emptyMap();
-
-        Field spanField = resolveNamedOrUniqueField(
-                symbols, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_SPAN_FIELD, textStyle,
-                tsLabels.get("alpha"), f -> {
-                    if (spanStyleCls != null) return f.getType() == spanStyleCls;
-                    if (f.getType().getName().endsWith(".SpanStyle")) return true;
-                    return fontWeight != null && fontFamily != null
-                            && findUniqueField(f.getType(), fontWeight) != null
-                            && findUniqueField(f.getType(), fontFamily) != null;
-                });
-        Field paragraphField = resolveNamedOrUniqueField(
-                symbols, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_PARA_FIELD, textStyle,
-                tsLabels.get("textAlign"), f -> {
-                    if (paraStyleCls != null) return f.getType() == paraStyleCls;
-                    return f.getType().getName().endsWith(".ParagraphStyle");
-                });
-        putField(symbols, fields, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_SPAN_FIELD,
-                spanField);
-        putField(symbols, fields, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_PARA_FIELD,
-                paragraphField);
-
-        if (spanField != null) {
-            Class<?> spanType = spanField.getType();
-            Map<String, String> spanLabels = dexInspector != null
-                    ? dexInspector.inspectToStringLabelFields(spanType.getName())
-                    : Collections.emptyMap();
-            Field fontSizeField = resolveNamedOrUniqueField(
-                    symbols, "composeSpanFontSizeField", spanType,
-                    spanLabels.get("fontSize"), f -> f.getType() == long.class);
-            putField(symbols, fields, "composeSpanFontSizeField", fontSizeField);
-            putField(symbols, fields, "composeSpanFontWeightField",
-                    findUniqueField(spanType, f -> fontWeight != null && f.getType() == fontWeight));
-        }
-        if (paragraphField != null) {
-            Class<?> paraType = paragraphField.getType();
-            Map<String, String> paraLabels = dexInspector != null
-                    ? dexInspector.inspectToStringLabelFields(paraType.getName())
-                    : Collections.emptyMap();
-            Field lineHeightField = resolveNamedOrUniqueField(
-                    symbols, "composeParagraphLineHeightField", paraType,
-                    paraLabels.get("lineHeight"), f -> f.getType() == long.class);
-            putField(symbols, fields, "composeParagraphLineHeightField", lineHeightField);
-        }
-
-        Method copy = findUniqueDeclaredMethod(textStyle, m -> {
-            Class<?>[] p = m.getParameterTypes();
-            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == textStyle
-                    && p.length >= 5 && p[0] == textStyle && p[1] == long.class
-                    && p[2] == long.class && containsType(p, fontWeight)
-                    && containsType(p, fontFamily);
-        });
-        putMethod(symbols, methods, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_COPY_METHOD, copy);
-    }
-
-    private static void bindNetflixButtonAttrsFields(Class<?> buttonAttrs,
-                                                     Class<?> buttonOutline,
-                                                     Class<?> buttonDrawable,
-                                                     Map<String, String> symbols,
-                                                     Map<String, Field> fields,
-                                                     DexKitBridge bridge,
-                                                     DexToStringInspector dexInspector) {
-        Map<String, String> attrLabels = dexInspector != null
-                ? dexInspector.inspectToStringLabelFields(buttonAttrs.getName())
-                : Collections.emptyMap();
-
-        // Corner radius: check cache -> outline.getOutline() DexKit field read -> toString("cornerRadius") -> unique int.
-        Field radiusField = null;
-        String cachedRadius = symbols.get("netflixButtonCornerRadiusField");
-        if (cachedRadius != null) {
-            radiusField = findNamedField(buttonAttrs, cachedRadius, int.class);
-        }
-        if (radiusField == null && bridge != null && buttonOutline != null) {
-            try {
-                ClassData outlineData = bridge.getClassData(buttonOutline.getName());
-                if (outlineData != null) {
-                    Set<String> intFieldsRead = new LinkedHashSet<>();
-                    for (MethodData md : outlineData.getMethods()) {
-                        if (!"void".equals(md.getReturnTypeName())
-                                || !Arrays.asList("android.view.View", "android.graphics.Outline")
-                                .equals(md.getParamTypeNames())) {
-                            continue;
-                        }
-                        for (UsingFieldData ufd : md.getUsingFields()) {
-                            FieldData fd = ufd.getField();
-                            if (buttonAttrs.getName().equals(fd.getDeclaredClassName())
-                                    && "int".equals(fd.getTypeName())) {
-                                intFieldsRead.add(fd.getName());
-                            }
-                        }
-                    }
-                    if (intFieldsRead.size() == 1) {
-                        radiusField = findNamedField(
-                                buttonAttrs, intFieldsRead.iterator().next(), int.class);
-                    }
-                }
-            } catch (Throwable ignored) {
-                // Fall through to label map.
-            }
-        }
-        if (radiusField == null) {
-            for (String hint : new String[]{"cornerRadius", "radius"}) {
-                String mapped = attrLabels.get(hint);
-                if (mapped != null) {
-                    radiusField = findNamedField(buttonAttrs, mapped, int.class);
-                    if (radiusField != null) break;
-                }
-            }
-        }
-        if (radiusField == null) {
-            radiusField = findUniqueField(buttonAttrs, int.class);
-        }
-        putField(symbols, fields, "netflixButtonCornerRadiusField", radiusField);
-
-        // Borderless: check cache -> drawable.<init> DexKit field read -> toString("borderless"/"hasIcon") -> unique boolean.
-        Field borderlessField = null;
-        String cachedBorderless = symbols.get("netflixButtonBorderlessField");
-        if (cachedBorderless != null) {
-            borderlessField = findNamedField(buttonAttrs, cachedBorderless, boolean.class);
-        }
-        if (borderlessField == null) {
-            for (String hint : new String[]{"borderless", "isBorderless", "borderlessRipple"}) {
-                String mapped = attrLabels.get(hint);
-                if (mapped != null) {
-                    borderlessField = findNamedField(buttonAttrs, mapped, boolean.class);
-                    if (borderlessField != null) break;
-                }
-            }
-        }
-        if (borderlessField == null && bridge != null && buttonDrawable != null) {
-            try {
-                ClassData drawableData = bridge.getClassData(buttonDrawable.getName());
-                if (drawableData != null) {
-                    Set<String> boolFieldsRead = new LinkedHashSet<>();
-                    for (MethodData md : drawableData.getMethods()) {
-                        if (!md.isConstructor()) continue;
-                        for (UsingFieldData ufd : md.getUsingFields()) {
-                            FieldData fd = ufd.getField();
-                            if (buttonAttrs.getName().equals(fd.getDeclaredClassName())
-                                    && "boolean".equals(fd.getTypeName())) {
-                                boolFieldsRead.add(fd.getName());
-                            }
-                        }
-                    }
-                    if (boolFieldsRead.size() == 1) {
-                        borderlessField = findNamedField(
-                                buttonAttrs, boolFieldsRead.iterator().next(), boolean.class);
-                    }
-                }
-            } catch (Throwable ignored) {
-                // Fall through.
-            }
-        }
-        if (borderlessField == null) {
-            borderlessField = findUniqueField(buttonAttrs, boolean.class);
-        }
-        putField(symbols, fields, "netflixButtonBorderlessField", borderlessField);
-    }
-
-    // -------------------------------------------------------------------------
-    // Snapshot state getter/setter resolution (supports R8 split names & hierarchy)
-    // -------------------------------------------------------------------------
-
-    static Method resolveSnapshotStateGetter(Class<?> stateClass, String preferredName) {
-        if (stateClass == null) return null;
-        if (preferredName != null && !preferredName.isEmpty()) {
-            Method named = findHierarchyMethodByName(stateClass, preferredName,
-                    m -> m.getReturnType() == Object.class && m.getParameterTypes().length == 0);
-            if (named != null) return named;
-        }
-        List<Method> getters = collectHierarchySnapshotMethods(stateClass, true);
-        if (getters.size() == 1) {
-            return makeAccessible(getters.get(0));
-        }
-        if (getters.size() > 1) {
-            List<Method> setters = collectHierarchySnapshotMethods(stateClass, false);
-            Set<String> setterNames = new HashSet<>();
-            for (Method s : setters) setterNames.add(s.getName());
-            List<Method> paired = new ArrayList<>();
-            for (Method g : getters) {
-                if (setterNames.contains(g.getName())) paired.add(g);
-            }
-            if (paired.size() == 1) return makeAccessible(paired.get(0));
-        }
-        return null;
-    }
-
-    static Method resolveSnapshotStateSetter(Class<?> stateClass,
-                                             String preferredName,
-                                             Method getter) {
-        return resolveSnapshotStateSetter(stateClass, preferredName, getter, null);
-    }
-
-    static Method resolveSnapshotStateSetter(Class<?> stateClass,
-                                             String preferredName,
-                                             Method getter,
-                                             DexKitBridge bridge) {
-        if (stateClass == null) return null;
-        Predicate<Method> isSetterSig = m -> m.getReturnType() == void.class
-                && m.getParameterTypes().length == 1
-                && m.getParameterTypes()[0] == Object.class
-                && !"equals".equals(m.getName());
-
-        if (preferredName != null && !preferredName.isEmpty()) {
-            Method explicit = findHierarchyMethodByName(stateClass, preferredName, isSetterSig);
-            if (explicit != null) return explicit;
-        }
-        if (getter != null && !getter.getName().equals(preferredName)) {
-            Method overloaded = findHierarchyMethodByName(stateClass, getter.getName(), isSetterSig);
-            if (overloaded != null) return overloaded;
-        }
-
-        List<Method> setters = collectHierarchySnapshotMethods(stateClass, false);
-        if (setters.size() == 1) {
-            return makeAccessible(setters.get(0));
-        }
-        if (setters.size() > 1 && bridge != null) {
-            // Tie-breaker matching update_netflix_mappings.py: synchronized (monitor-enter) setter.
-            List<Method> synced = new ArrayList<>();
-            for (Method m : setters) {
-                try {
-                    MethodData md = bridge.getMethodData(m);
-                    if (md != null && md.getOpNames() != null
-                            && md.getOpNames().contains("monitor-enter")) {
-                        synced.add(m);
-                    }
-                } catch (Throwable ignored) {
-                    // Ignore DexKit lookup error.
-                }
-            }
-            if (synced.size() == 1) return makeAccessible(synced.get(0));
-        }
-        return null;
-    }
-
-    private static List<Method> collectHierarchySnapshotMethods(Class<?> root, boolean getter) {
-        List<Method> declared = new ArrayList<>();
-        collectSnapshotMethodsOnClass(root, getter, declared, new HashSet<>());
-        if (!declared.isEmpty()) {
-            return declared;
-        }
-        List<Method> inherited = new ArrayList<>();
-        Set<String> seenNames = new HashSet<>();
-        Class<?> cur = root.getSuperclass();
-        while (cur != null && cur != Object.class) {
-            collectSnapshotMethodsOnClass(cur, getter, inherited, seenNames);
-            if (!inherited.isEmpty()) return inherited;
-            cur = cur.getSuperclass();
-        }
-        Set<Class<?>> visitedIfaces = new LinkedHashSet<>();
-        collectInterfacesRecursive(root, visitedIfaces);
-        for (Class<?> iface : visitedIfaces) {
-            collectSnapshotMethodsOnClass(iface, getter, inherited, seenNames);
-        }
-        return inherited;
-    }
-
-    private static void collectSnapshotMethodsOnClass(Class<?> cls,
-                                                      boolean getter,
-                                                      List<Method> out,
-                                                      Set<String> seenNames) {
-        for (Method m : safeDeclaredMethods(cls)) {
-            if (m.isBridge() || m.isSynthetic()) continue;
-            int mods = m.getModifiers();
-            if (!Modifier.isPublic(mods) || Modifier.isStatic(mods)) continue;
-            String name = m.getName();
-            if (getter) {
-                if ("clone".equals(name) || "toString".equals(name) || "getClass".equals(name)) {
-                    continue;
-                }
-                if (m.getReturnType() != Object.class || m.getParameterTypes().length != 0) {
-                    continue;
-                }
-            } else {
-                if ("equals".equals(name)) continue;
-                Class<?>[] p = m.getParameterTypes();
-                if (m.getReturnType() != void.class || p.length != 1 || p[0] != Object.class) {
-                    continue;
-                }
-            }
-            if (seenNames.add(name)) {
-                out.add(m);
-            }
-        }
-    }
-
-    private static Method findHierarchyMethodByName(Class<?> root,
-                                                    String name,
-                                                    Predicate<Method> predicate) {
-        Class<?> cur = root;
-        while (cur != null && cur != Object.class) {
-            Method hit = findUniqueDeclaredMethod(cur, m ->
-                    name.equals(m.getName())
-                            && Modifier.isPublic(m.getModifiers())
-                            && !Modifier.isStatic(m.getModifiers())
-                            && predicate.test(m));
-            if (hit != null) return hit;
-            cur = cur.getSuperclass();
-        }
-        Set<Class<?>> ifaces = new LinkedHashSet<>();
-        collectInterfacesRecursive(root, ifaces);
-        for (Class<?> iface : ifaces) {
-            Method hit = findUniqueDeclaredMethod(iface, m ->
-                    name.equals(m.getName())
-                            && Modifier.isPublic(m.getModifiers())
-                            && !Modifier.isStatic(m.getModifiers())
-                            && predicate.test(m));
-            if (hit != null) return hit;
-        }
-        return null;
-    }
-
-    private static void collectInterfacesRecursive(Class<?> type, Set<Class<?>> out) {
-        if (type == null || type == Object.class) return;
-        for (Class<?> iface : type.getInterfaces()) {
-            if (out.add(iface)) {
-                collectInterfacesRecursive(iface, out);
-            }
-        }
-        collectInterfacesRecursive(type.getSuperclass(), out);
-    }
-
-    private static Method makeAccessible(Method method) {
-        if (method == null) return null;
-        try {
-            method.setAccessible(true);
-            return method;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Generic DexKit & Reflection helpers
-    // -------------------------------------------------------------------------
-
-    private static void putUniqueClassByMatcher(DexKitBridge bridge, ClassLoader classLoader,
-                                                String symbol, Map<String, String> out,
-                                                Map<String, Class<?>> resolvedClasses,
-                                                ClassMatcher matcher) {
-        try {
-            var matches = bridge.findClass(FindClass.create().matcher(matcher));
-            if (matches == null || matches.size() != 1) return;
-            String name = matches.get(0).getName();
-            Class<?> resolved = Class.forName(name, false, classLoader);
-            out.put(symbol, name);
-            resolvedClasses.put(symbol, resolved);
-        } catch (Throwable ignored) {
-            // Structural candidates must be unique and loadable through Netflix's class loader.
-        }
-    }
-
-    private static void putUniqueClassByStrings(DexKitBridge bridge, ClassLoader classLoader,
-                                                String symbol, Map<String, String> out,
-                                                Map<String, Class<?>> resolvedClasses,
-                                                String... anchors) {
-        if (anchors == null || anchors.length == 0) return;
-        try {
-            var matches = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create().usingStrings(anchors)));
-            if (matches == null || matches.size() != 1) return;
-            String name = matches.get(0).getName();
-            Class<?> resolved = Class.forName(name, false, classLoader);
-            out.put(symbol, name);
-            resolvedClasses.put(symbol, resolved);
-        } catch (Throwable ignored) {
-            // Missing or ambiguous feature targets remain unavailable.
-        }
-    }
-
-    private static void putKnownClass(ClassLoader classLoader, String name, String symbol,
-                                      Map<String, String> out,
-                                      Map<String, Class<?>> resolvedClasses) {
-        try {
-            Class<?> resolved = Class.forName(name, false, classLoader);
-            out.put(symbol, resolved.getName());
-            resolvedClasses.put(symbol, resolved);
-        } catch (Throwable ignored) {
-            // Public class may be absent from a Netflix release; do not infer a replacement.
-        }
-    }
-
-    private static void putLoadedClass(String name, ClassLoader classLoader, String symbol,
-                                       Map<String, String> out,
-                                       Map<String, Class<?>> resolvedClasses) {
-        Class<?> resolved = loadClassQuiet(name, classLoader);
-        if (resolved != null) {
-            out.put(symbol, resolved.getName());
-            resolvedClasses.put(symbol, resolved);
-        }
-    }
-
-    private static Class<?> loadClassQuiet(String name, ClassLoader classLoader) {
-        if (name == null || name.isEmpty()) return null;
-        try {
-            return Class.forName(name, false, classLoader);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static MethodData uniqueMethod(DexKitBridge bridge, String anchor) {
-        try {
-            var matches = bridge.findMethod(FindMethod.create()
-                    .matcher(MethodMatcher.create().usingStrings(anchor)));
-            return matches != null && matches.size() == 1 ? matches.get(0) : null;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static void putUniqueClass(DexKitBridge bridge, ClassLoader classLoader,
-                                       String anchor, String symbol, Map<String, String> out,
-                                       Map<String, Class<?>> resolvedClasses) {
-        try {
-            var matches = bridge.findClass(FindClass.create()
-                    .matcher(ClassMatcher.create().usingStrings(anchor)));
-            if (matches == null || matches.size() != 1) {
-                return;
-            }
-            String name = matches.get(0).getName();
-            Class<?> resolved = Class.forName(name, false, classLoader);
-            out.put(symbol, name);
-            resolvedClasses.put(symbol, resolved);
-        } catch (Throwable ignored) {
-            // A DEX candidate that cannot be loaded by Netflix's classloader is not a target.
-        }
-    }
-
-    private static Method validateMethod(MethodData data, ClassLoader classLoader) {
-        try {
-            Method method = data.getMethodInstance(classLoader);
-            Class<?>[] parameters = method.getParameterTypes();
-            if (method.isBridge() || method.isSynthetic() || method.getReturnType() == void.class
-                    || parameters.length != 6 || parameters[0] != long.class
-                    || parameters[2] != String.class || parameters[3] != String.class
-                    || parameters[5] != List.class || parameters[1].isPrimitive()
-                    || findAdBreaksListField(parameters[1]) == null) {
-                return null;
-            }
-            return method;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static Method resolveCachedVodMethod(Map<String, String> symbols,
-                                                 ClassLoader classLoader) {
-        String className = symbols.get(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_CLASS);
-        String methodName = symbols.get(NetflixMappingProfile.SYM_VOD_AD_BLOCKER_METHOD);
-        if (className == null || methodName == null) return null;
-        try {
-            Class<?> owner = Class.forName(className, false, classLoader);
-            return findUniqueIngestMethod(owner, methodName);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static Method findUniqueIngestMethod(Class<?> owner, String methodName) {
-        Method match = null;
-        for (Method method : safeDeclaredMethods(owner)) {
-            Class<?>[] parameters = method.getParameterTypes();
-            if (!methodName.equals(method.getName()) || method.isBridge() || method.isSynthetic()
-                    || method.getReturnType() == void.class || parameters.length != 6
-                    || parameters[0] != long.class || parameters[2] != String.class
-                    || parameters[3] != String.class || parameters[5] != List.class
-                    || parameters[1].isPrimitive() || findAdBreaksListField(parameters[1]) == null) {
-                continue;
-            }
-            if (match != null) return null;
-            match = method;
-        }
-        return match;
-    }
-
-    private static Method findUniqueIngestMethodAnyName(Class<?> owner) {
-        Method match = null;
-        for (Method method : safeDeclaredMethods(owner)) {
-            Class<?>[] parameters = method.getParameterTypes();
-            if (method.isBridge() || method.isSynthetic()
-                    || method.getReturnType() == void.class || parameters.length != 6
-                    || parameters[0] != long.class || parameters[2] != String.class
-                    || parameters[3] != String.class || parameters[5] != List.class
-                    || parameters[1].isPrimitive() || findAdBreaksListField(parameters[1]) == null) {
-                continue;
-            }
-            if (match != null) return null;
-            match = method;
-        }
-        return match;
-    }
-
-    private static Field findAdBreaksListField(Class<?> owner) {
-        Field named = findNamedFieldMatching(owner, "adBreaks",
-                f -> List.class.isAssignableFrom(f.getType()));
-        if (named != null) return named;
-        return findUniqueListField(owner);
-    }
-
-    private static Field findUniqueListField(Class<?> owner) {
-        Field match = null;
-        for (Field field : safeDeclaredFields(owner)) {
-            if (!List.class.isAssignableFrom(field.getType())) continue;
-            if (match != null) return null;
-            match = field;
-        }
-        if (match != null) {
-            try {
-                match.setAccessible(true);
-            } catch (Throwable ignored) {
-                return null;
-            }
-        }
-        return match;
-    }
-
-    private static Constructor<?> findUniqueConstructor(Class<?> owner,
-                                                        Predicate<Class<?>[]> predicate) {
-        if (owner == null || predicate == null) return null;
-        Constructor<?> match = null;
-        for (Constructor<?> constructor : safeDeclaredConstructors(owner)) {
-            try {
-                if (!predicate.test(constructor.getParameterTypes())) continue;
-            } catch (Throwable ignored) {
-                continue;
-            }
-            if (match != null) return null;
-            match = constructor;
-        }
-        if (match != null) {
-            try {
-                match.setAccessible(true);
-            } catch (Throwable ignored) {
-                return null;
-            }
-        }
-        return match;
-    }
-
-    private static void putConstructor(Map<String, String> symbols,
-                                       Map<String, Constructor<?>> targets,
-                                       String key, Constructor<?> constructor) {
-        if (constructor == null) return;
-        symbols.put(key, constructor.getDeclaringClass().getName());
-        targets.put(key, constructor);
-    }
-
-    private static Method resolveNamedOrUniqueMethod(Map<String, String> symbols,
-                                                     String key,
-                                                     Class<?> owner,
-                                                     Predicate<Method> predicate) {
-        if (owner == null) return null;
-        String cachedName = symbols.get(key);
-        if (cachedName != null && !cachedName.isEmpty()) {
-            Method named = findUniqueDeclaredMethod(owner, m ->
-                    cachedName.equals(m.getName()) && predicate.test(m));
-            if (named != null) return named;
-        }
-        return findUniqueDeclaredMethod(owner, predicate);
-    }
-
-    private static Field resolveNamedOrUniqueField(Map<String, String> symbols,
-                                                   String key,
-                                                   Class<?> owner,
-                                                   String hintName,
-                                                   Predicate<Field> predicate) {
-        if (owner == null) return null;
-        String cachedName = symbols.get(key);
-        if (cachedName != null && !cachedName.isEmpty()) {
-            Field named = findNamedFieldMatching(owner, cachedName, predicate);
-            if (named != null) return named;
-        }
-        if (hintName != null && !hintName.isEmpty()) {
-            Field hinted = findNamedFieldMatching(owner, hintName, predicate);
-            if (hinted != null) return hinted;
-        }
-        return findUniqueField(owner, predicate);
-    }
-
-    private static Field findNamedField(Class<?> owner, String name, Class<?> expectedType) {
-        if (owner == null || name == null || name.isEmpty()) return null;
-        try {
-            Field f = owner.getDeclaredField(name);
-            if (expectedType != null && f.getType() != expectedType) return null;
-            f.setAccessible(true);
-            return f;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static Field findNamedFieldMatching(Class<?> owner, String name,
-                                                Predicate<Field> predicate) {
-        if (owner == null || name == null || name.isEmpty()) return null;
-        try {
-            Field f = owner.getDeclaredField(name);
-            if (predicate != null && !predicate.test(f)) return null;
-            f.setAccessible(true);
-            return f;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static Method findUniqueDeclaredMethod(Class<?> owner, Predicate<Method> predicate) {
-        if (owner == null || predicate == null) return null;
-        Method match = null;
-        for (Method method : safeDeclaredMethods(owner)) {
-            if (method.isBridge() || method.isSynthetic()) continue;
-            try {
-                if (!predicate.test(method)) continue;
-            } catch (Throwable ignored) {
-                continue;
-            }
-            if (match != null) return null;
-            match = method;
-        }
-        if (match != null) {
-            try {
-                match.setAccessible(true);
-            } catch (Throwable ignored) {
-                return null;
-            }
-        }
-        return match;
-    }
-
-    private static Field findUniqueField(Class<?> owner, Class<?> type) {
-        return findUniqueField(owner, field -> field.getType() == type);
-    }
-
-    private static Field findUniqueField(Class<?> owner, Predicate<Field> predicate) {
-        if (owner == null || predicate == null) return null;
-        Field match = null;
-        for (Field field : safeDeclaredFields(owner)) {
-            if (Modifier.isStatic(field.getModifiers())) continue;
-            try {
-                if (!predicate.test(field)) continue;
-            } catch (Throwable ignored) {
-                continue;
-            }
-            if (match != null) return null;
-            match = field;
-        }
-        if (match != null) {
-            try {
-                match.setAccessible(true);
-            } catch (Throwable ignored) {
-                return null;
-            }
-        }
-        return match;
-    }
-
-    private static Method[] safeDeclaredMethods(Class<?> owner) {
-        if (owner == null) return new Method[0];
-        try {
-            return owner.getDeclaredMethods();
-        } catch (Throwable ignored) {
-            return new Method[0];
-        }
-    }
-
-    private static Field[] safeDeclaredFields(Class<?> owner) {
-        if (owner == null) return new Field[0];
-        try {
-            return owner.getDeclaredFields();
-        } catch (Throwable ignored) {
-            return new Field[0];
-        }
-    }
-
-    private static Constructor<?>[] safeDeclaredConstructors(Class<?> owner) {
-        if (owner == null) return new Constructor<?>[0];
-        try {
-            return owner.getDeclaredConstructors();
-        } catch (Throwable ignored) {
-            return new Constructor<?>[0];
-        }
-    }
-
-    private static Method safeGetDeclaredMethod(Class<?> owner, String name, Class<?>... params) {
-        if (owner == null || name == null || name.isEmpty()) return null;
-        try {
-            Method m = owner.getDeclaredMethod(name, params);
-            if (m.isBridge() || m.isSynthetic()) return null;
-            m.setAccessible(true);
-            return m;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static Type safeGenericType(Field field) {
-        if (field == null) return null;
-        try {
-            return field.getGenericType();
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static Type safeGenericReturnType(Method method) {
-        if (method == null) return null;
-        try {
-            return method.getGenericReturnType();
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static void runGuarded(Runnable action) {
-        try {
-            action.run();
-        } catch (Throwable ignored) {
-            // One optional target failing on ART (e.g. NoClassDefFoundError) must never abort discovery.
-        }
-    }
-
-    private static Type safeGenericParamType(Method method, int index) {
-        if (method == null || index < 0) return null;
-        try {
-            Type[] params = method.getGenericParameterTypes();
-            return index < params.length ? params[index] : null;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static boolean containsType(Class<?>[] types, Class<?> target) {
-        if (target == null) return false;
-        for (Class<?> type : types) if (type == target) return true;
-        return false;
-    }
-
-    private static boolean isVoidSignature(Method method, Class<?>... params) {
-        return method.getReturnType() == void.class
-                && Arrays.equals(method.getParameterTypes(), params);
-    }
-
-    private static void putMethod(Map<String, String> symbols, Map<String, Method> targets,
-                                  String key, Method method) {
-        if (method == null) return;
-        symbols.put(key, method.getName());
-        targets.put(key, method);
-    }
-
-    private static void putField(Map<String, String> symbols, Map<String, Field> targets,
-                                 String key, Field field) {
-        if (field == null) return;
-        symbols.put(key, field.getName());
-        targets.put(key, field);
-    }
-
-    private static Constructor<?> findUniquePayloadConstructor(Class<?> eventClass) {
-        if (eventClass == null) return null;
-        Constructor<?> match = null;
-        for (Constructor<?> constructor : safeDeclaredConstructors(eventClass)) {
-            Class<?>[] p = constructor.getParameterTypes();
-            if (p.length != 1 || p[0].isPrimitive() || p[0] == String.class) continue;
-            if (findUniqueField(eventClass, f -> f.getType() == p[0]) == null) continue;
-            if (match != null) return null;
-            match = constructor;
-        }
-        if (match != null) {
-            try {
-                match.setAccessible(true);
-            } catch (Throwable ignored) {
-                return null;
-            }
-        }
-        return match;
-    }
-
-    private static Class<?> extractFirstTypeArg(Type genericType) {
-        if (!(genericType instanceof ParameterizedType)) return null;
-        Type[] args = ((ParameterizedType) genericType).getActualTypeArguments();
-        if (args == null || args.length == 0) return null;
-        Type arg = args[0];
-        if (arg instanceof Class<?>) return (Class<?>) arg;
-        if (arg instanceof WildcardType) {
-            Type[] upper = ((WildcardType) arg).getUpperBounds();
-            if (upper != null && upper.length > 0 && upper[0] instanceof Class<?>) {
-                return (Class<?>) upper[0];
-            }
-        }
-        if (arg instanceof ParameterizedType && ((ParameterizedType) arg).getRawType() instanceof Class<?>) {
-            return (Class<?>) ((ParameterizedType) arg).getRawType();
-        }
-        return null;
-    }
-
-    private static Method findUniqueListChildrenMethod(Class<?> iface, Class<?> deppElemClass) {
-        Method match = null;
-        for (Method m : safeDeclaredMethods(iface)) {
-            if (m.isBridge() || m.isSynthetic()) continue;
-            if (!List.class.isAssignableFrom(m.getReturnType()) || m.getParameterTypes().length != 0) {
-                continue;
-            }
-            Class<?> elemArg = extractFirstTypeArg(safeGenericReturnType(m));
-            if (elemArg != null && (elemArg == deppElemClass || deppElemClass.isAssignableFrom(elemArg))) {
-                if (match != null) return null;
-                match = m;
-            }
-        }
-        return match;
-    }
-
-    private static boolean hasAbstractStringMethod(Class<?> cls) {
-        for (Method m : safeDeclaredMethods(cls)) {
-            if (Modifier.isAbstract(m.getModifiers())
-                    && m.getReturnType() == String.class
-                    && m.getParameterTypes().length == 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasAbstractInnerDataMethod(Class<?> cls) {
-        for (Method m : safeDeclaredMethods(cls)) {
-            if (Modifier.isAbstract(m.getModifiers())
-                    && m.getParameterTypes().length == 0
-                    && m.getReturnType().getName().contains("$")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasBrokerLeadingCtor(ClassData cd, String brokerName) {
-        for (MethodData md : cd.getMethods()) {
-            if (!md.isConstructor()) continue;
-            List<String> p = md.getParamTypeNames();
-            if (p != null && !p.isEmpty() && brokerName.equals(p.get(0))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean matchesCallbackCtor(ClassData cd, String brokerName) {
-        for (MethodData md : cd.getMethods()) {
-            if (!md.isConstructor()) continue;
-            List<String> p = md.getParamTypeNames();
-            if (p != null && (p.size() == 3 || (p.size() == 4 && "byte".equals(p.get(3))))
-                    && brokerName.equals(p.get(0))
-                    && "long".equals(p.get(1))
-                    && "java.util.List".equals(p.get(2))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean matchesSegmentObjCtor(ClassData cd, String brokerName) {
-        for (MethodData md : cd.getMethods()) {
-            if (!md.isConstructor()) continue;
-            List<String> p = md.getParamTypeNames();
-            if (p != null && (p.size() == 2 || (p.size() == 3 && "byte".equals(p.get(2))))
-                    && brokerName.equals(p.get(0))
-                    && "java.lang.Object".equals(p.get(1))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean matchesSegmentSingleRefCtor(ClassData cd, String brokerName) {
-        for (MethodData md : cd.getMethods()) {
-            if (!md.isConstructor()) continue;
-            List<String> p = md.getParamTypeNames();
-            if (p != null && (p.size() == 2 || (p.size() == 3 && "byte".equals(p.get(2))))
-                    && brokerName.equals(p.get(0))
-                    && !isPrimitiveName(p.get(1))
-                    && !"java.util.List".equals(p.get(1))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static List<ClassData> filterByNames(List<ClassData> items, Set<String> names) {
-        List<ClassData> out = new ArrayList<>();
-        for (ClassData cd : items) {
-            if (names.contains(cd.getName())) out.add(cd);
-        }
-        return out;
-    }
 
     private static List<ClassData> narrowClassData(List<ClassData> candidates,
                                                    Predicate<ClassData> predicate) {
         if (candidates.size() <= 1) return candidates;
-        List<ClassData> filtered = new ArrayList<>();
+        List<ClassData> matched = new ArrayList<>();
         for (ClassData cd : candidates) {
             try {
-                if (predicate.test(cd)) filtered.add(cd);
+                if (predicate.test(cd)) matched.add(cd);
             } catch (Throwable ignored) {
-                // Skip failing candidate.
+                // Skip unreadable candidate.
             }
         }
-        return filtered.isEmpty() ? candidates : filtered;
+        return matched.isEmpty() ? candidates : matched;
     }
 
     private static boolean hasMethodNamed(ClassData cd, String methodName) {
@@ -3908,8 +3562,9 @@ public final class NetflixRuntimeDiscovery {
     private static boolean classInvokesMethod(ClassData cd, String ownerClassOrNull, String methodName) {
         for (MethodData md : cd.getMethods()) {
             for (MethodData inv : md.getInvokes()) {
-                if (!methodName.equals(inv.getName())) continue;
-                if (ownerClassOrNull == null || ownerClassOrNull.equals(inv.getDeclaredClassName())) {
+                if (methodName.equals(inv.getName())
+                        && (ownerClassOrNull == null
+                        || ownerClassOrNull.equals(inv.getDeclaredClassName()))) {
                     return true;
                 }
             }
@@ -3918,19 +3573,20 @@ public final class NetflixRuntimeDiscovery {
     }
 
     private static boolean classWritesAllRectEdges(ClassData cd) {
-        boolean left = false, right = false, top = false, bottom = false;
+        Set<String> edges = new HashSet<>();
         for (MethodData md : cd.getMethods()) {
             for (UsingFieldData ufd : md.getUsingFields()) {
                 FieldData fd = ufd.getField();
-                if (!"android.graphics.Rect".equals(fd.getDeclaredClassName())) continue;
-                String n = fd.getName();
-                if ("left".equals(n)) left = true;
-                else if ("right".equals(n)) right = true;
-                else if ("top".equals(n)) top = true;
-                else if ("bottom".equals(n)) bottom = true;
+                if ("android.graphics.Rect".equals(fd.getDeclaredClassName())) {
+                    String fn = fd.getName();
+                    if ("left".equals(fn) || "top".equals(fn)
+                            || "right".equals(fn) || "bottom".equals(fn)) {
+                        edges.add(fn);
+                    }
+                }
             }
         }
-        return left && right && top && bottom;
+        return edges.size() == 4;
     }
 
     private static boolean classHasIntAndMultipleBooleans(ClassData cd) {
@@ -3941,7 +3597,7 @@ public final class NetflixRuntimeDiscovery {
             if ("int".equals(fd.getTypeName())) ints++;
             else if ("boolean".equals(fd.getTypeName())) bools++;
         }
-        return ints >= 1 && bools >= 2;
+        return ints >= 1 && bools >= 4;
     }
 
     private static boolean classUsesString(ClassData cd, String needle) {
@@ -3952,45 +3608,40 @@ public final class NetflixRuntimeDiscovery {
     }
 
     private static boolean methodUsesString(MethodData md, String needle) {
-        List<String> strings = md.getUsingStrings();
-        return strings != null && strings.contains(needle);
+        List<String> strs = md.getUsingStrings();
+        return strs != null && strs.contains(needle);
     }
 
     private static boolean classUsesTypeOrString(ClassData cd, String needle) {
-        for (FieldData fd : cd.getFields()) {
-            if (fd.getTypeName().contains(needle) || fd.getName().contains(needle)) return true;
-        }
         for (MethodData md : cd.getMethods()) {
-            if (md.getReturnTypeName().contains(needle)) return true;
+            if (needle.equals(md.getReturnTypeName())) return true;
             for (String p : md.getParamTypeNames()) {
-                if (p.contains(needle)) return true;
-            }
-            for (UsingFieldData ufd : md.getUsingFields()) {
-                FieldData fd = ufd.getField();
-                if (fd.getDeclaredClassName().contains(needle)
-                        || fd.getTypeName().contains(needle)
-                        || fd.getName().contains(needle)) {
-                    return true;
-                }
+                if (needle.equals(p)) return true;
             }
             for (MethodData inv : md.getInvokes()) {
-                if (inv.getDeclaredClassName().contains(needle)
-                        || inv.getReturnTypeName().contains(needle)) {
+                if (needle.equals(inv.getDeclaredClassName())
+                        || needle.equals(inv.getReturnTypeName())) {
+                    return true;
+                }
+                for (String p : inv.getParamTypeNames()) {
+                    if (needle.equals(p)) return true;
+                }
+            }
+            for (UsingFieldData ufd : md.getUsingFields()) {
+                if (needle.equals(ufd.getField().getDeclaredClassName())
+                        || needle.equals(ufd.getField().getTypeName())) {
                     return true;
                 }
             }
-            List<String> strings = md.getUsingStrings();
-            if (strings != null) {
-                for (String s : strings) {
-                    if (s.contains(needle)) return true;
-                }
-            }
+        }
+        for (FieldData fd : cd.getFields()) {
+            if (needle.equals(fd.getTypeName())) return true;
         }
         return false;
     }
 
     private static Set<String> collectConstructedClasses(ClassData cd) {
-        Set<String> out = new HashSet<>();
+        Set<String> out = new LinkedHashSet<>();
         for (MethodData md : cd.getMethods()) {
             for (MethodData inv : md.getInvokes()) {
                 if (inv.isConstructor()) out.add(inv.getDeclaredClassName());
@@ -3999,89 +3650,9 @@ public final class NetflixRuntimeDiscovery {
         return out;
     }
 
-    private static Set<String> collectReferencedTypes(ClassData cd) {
-        Set<String> out = new HashSet<>();
-        for (FieldData fd : cd.getFields()) {
-            out.add(fd.getTypeName());
-        }
-        for (MethodData md : cd.getMethods()) {
-            out.add(md.getReturnTypeName());
-            out.addAll(md.getParamTypeNames());
-            for (UsingFieldData ufd : md.getUsingFields()) {
-                out.add(ufd.getField().getDeclaredClassName());
-                out.add(ufd.getField().getTypeName());
-            }
-            for (MethodData inv : md.getInvokes()) {
-                out.add(inv.getDeclaredClassName());
-                out.add(inv.getReturnTypeName());
-            }
-        }
-        return out;
-    }
-
-    private static Set<String> collectInvokedMethodNamesOnClass(ClassData cd, String targetClass) {
-        Set<String> out = new HashSet<>();
-        for (MethodData md : cd.getMethods()) {
-            for (MethodData inv : md.getInvokes()) {
-                if (targetClass.equals(inv.getDeclaredClassName())) {
-                    out.add(inv.getName());
-                }
-            }
-        }
-        return out;
-    }
-
-    private static Set<String> collectAllStrings(ClassData cd) {
-        Set<String> out = new HashSet<>();
-        for (MethodData md : cd.getMethods()) {
-            List<String> us = md.getUsingStrings();
-            if (us != null) out.addAll(us);
-        }
-        return out;
-    }
-
-    private static Set<String> collectReferencedTokens(ClassData cd) {
-        Set<String> out = new HashSet<>();
-        for (MethodData md : cd.getMethods()) {
-            for (UsingFieldData ufd : md.getUsingFields()) {
-                FieldData fd = ufd.getField();
-                out.add(fd.getName());
-                out.add(fd.getDeclaredClassName());
-            }
-            for (MethodData inv : md.getInvokes()) {
-                out.add(inv.getName());
-                out.add(inv.getDeclaredClassName());
-            }
-        }
-        return out;
-    }
-
-    private static Set<String> collectReferencedResourceStrings(ClassData cd,
-                                                              ApkResourceIndex resourceIndex) {
-        Set<String> out = new HashSet<>();
-        for (MethodData md : cd.getMethods()) {
-            List<UsingNumberData> nums = md.getUsingNumbers();
-            if (nums == null) continue;
-            for (UsingNumberData num : nums) {
-                String s = resourceIndex.getStringValue(num.intValue());
-                if (s != null && !s.isEmpty()) {
-                    out.add(s.trim().toLowerCase(Locale.US));
-                }
-            }
-        }
-        return out;
-    }
-
-    private static boolean containsAny(Set<String> haystack, String... needles) {
-        for (String n : needles) {
-            if (haystack.contains(n)) return true;
-        }
-        return false;
-    }
-
     private static boolean isPrimitiveName(String typeName) {
-        return "boolean".equals(typeName) || "byte".equals(typeName) || "char".equals(typeName)
-                || "short".equals(typeName) || "int".equals(typeName) || "long".equals(typeName)
+        return "boolean".equals(typeName) || "byte".equals(typeName) || "short".equals(typeName)
+                || "char".equals(typeName) || "int".equals(typeName) || "long".equals(typeName)
                 || "float".equals(typeName) || "double".equals(typeName);
     }
 
@@ -4092,268 +3663,53 @@ public final class NetflixRuntimeDiscovery {
                 || name.startsWith("dalvik.");
     }
 
-    // -------------------------------------------------------------------------
-    // Fast DEX fingerprinting (classes4.dex SHA-256, fallback classes.dex)
-    // -------------------------------------------------------------------------
-
-    static String computeDexFingerprint(String apkPath) {
-        if (apkPath == null || apkPath.isEmpty()) return null;
-        File file = new File(apkPath);
-        if (!file.isFile()) return null;
-        try (ZipFile zipFile = new ZipFile(file)) {
-            ZipEntry entry = zipFile.getEntry("classes4.dex");
-            if (entry == null) {
-                entry = zipFile.getEntry("classes.dex");
-            }
-            if (entry == null) {
-                return null;
-            }
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (InputStream input = zipFile.getInputStream(entry)) {
-                byte[] buffer = new byte[64 * 1024];
-                int read;
-                while ((read = input.read(buffer)) != -1) {
-                    digest.update(buffer, 0, read);
-                }
-            }
-            StringBuilder out = new StringBuilder(64);
-            for (byte value : digest.digest()) {
-                out.append(String.format(Locale.US, "%02x", value & 0xff));
-            }
-            return out.toString();
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Profile adapter & Pure-Java Cache JSON (version 2: symbols + playerRootViewId + colors)
-    // -------------------------------------------------------------------------
-
-    private static NetflixMappingProfile createProfile(Map<String, String> symbols,
-                                                       String classes4Sha256,
-                                                       int playerRootViewId,
-                                                       Map<Integer, String> colorRoles) {
-        return new NetflixMappingProfile(
-                NetflixMappingProfile.CURRENT_SCHEMA_VERSION,
-                "runtime-discovered",
-                1L,
-                classes4Sha256,
-                symbols,
-                playerRootViewId,
-                colorRoles == null ? Collections.emptyMap() : colorRoles,
-                false
-        );
-    }
-
-    static String toCacheJson(Map<String, String> symbols,
-                              int playerRootViewId,
-                              Map<Integer, String> resourceColorRoles) {
-        StringBuilder sb = new StringBuilder(4096);
-        sb.append("{\"cacheVersion\":").append(CACHE_VERSION);
-        sb.append(",\"playerRootViewId\":");
-        appendJsonString(sb, NetflixMappingProfile.formatHexId(playerRootViewId));
-        sb.append(",\"symbols\":{");
-        boolean first = true;
-        if (symbols != null) {
-            for (Map.Entry<String, String> entry : symbols.entrySet()) {
-                if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isEmpty()) {
-                    continue;
-                }
-                if (!first) sb.append(',');
-                first = false;
-                appendJsonString(sb, entry.getKey());
-                sb.append(':');
-                appendJsonString(sb, entry.getValue());
-            }
-        }
-        sb.append("},\"colors\":{");
-        first = true;
-        if (resourceColorRoles != null) {
-            for (Map.Entry<Integer, String> entry : resourceColorRoles.entrySet()) {
-                if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isEmpty()) {
-                    continue;
-                }
-                if (!first) sb.append(',');
-                first = false;
-                appendJsonString(sb, NetflixMappingProfile.formatHexId(entry.getKey()));
-                sb.append(':');
-                appendJsonString(sb, entry.getValue());
-            }
-        }
-        sb.append("}}");
-        return sb.toString();
-    }
-
-    static CachePayload parseCache(String json) {
-        if (json == null || json.trim().isEmpty()) return null;
-        try {
-            Object parsed = new SimpleJsonParser(json).parse();
-            if (!(parsed instanceof Map)) return null;
-            @SuppressWarnings("unchecked")
-            Map<String, Object> root = (Map<String, Object>) parsed;
-            Object verObj = root.get("cacheVersion");
-            if (!(verObj instanceof Number)) return null;
-            int version = ((Number) verObj).intValue();
-            if (version != CACHE_VERSION) return null;
-
-            int playerRootId = parseHexOrInt(root.get("playerRootViewId"));
-
-            Map<String, String> symbols = new LinkedHashMap<>();
-            Object symObj = root.get("symbols");
-            if (symObj instanceof Map) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> rawSym = (Map<String, Object>) symObj;
-                for (Map.Entry<String, Object> e : rawSym.entrySet()) {
-                    if (e.getValue() instanceof String && !((String) e.getValue()).isEmpty()) {
-                        symbols.put(e.getKey(), (String) e.getValue());
-                    }
-                }
-            }
-            if (symbols.isEmpty()) return null;
-
-            Map<Integer, String> colors = new LinkedHashMap<>();
-            Object colObj = root.get("colors");
-            if (colObj instanceof Map) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> rawCol = (Map<String, Object>) colObj;
-                for (Map.Entry<String, Object> e : rawCol.entrySet()) {
-                    int id = parseHexOrInt(e.getKey());
-                    if (id != 0 && e.getValue() instanceof String
-                            && NetflixMappingProfile.VALID_COLOR_ROLES.contains(e.getValue())) {
-                        colors.put(id, (String) e.getValue());
-                    }
-                }
-            }
-            return new CachePayload(version, symbols, playerRootId, colors);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static int parseHexOrInt(Object value) {
-        if (value instanceof Number) {
-            return ((Number) value).intValue();
-        }
-        if (value instanceof String) {
-            String s = ((String) value).trim();
-            if (s.isEmpty()) return 0;
-            try {
-                if (s.startsWith("0x") || s.startsWith("0X")) {
-                    return Integer.parseUnsignedInt(s.substring(2), 16);
-                }
-                return (int) Long.parseLong(s, 10);
-            } catch (NumberFormatException ignored) {
-                return 0;
-            }
-        }
-        return 0;
-    }
-
-    private static void appendJsonString(StringBuilder sb, String value) {
-        sb.append('"');
-        if (value != null) {
-            for (int i = 0; i < value.length(); i++) {
-                char c = value.charAt(i);
-                switch (c) {
-                    case '"': sb.append("\\\""); break;
-                    case '\\': sb.append("\\\\"); break;
-                    case '\b': sb.append("\\b"); break;
-                    case '\f': sb.append("\\f"); break;
-                    case '\n': sb.append("\\n"); break;
-                    case '\r': sb.append("\\r"); break;
-                    case '\t': sb.append("\\t"); break;
-                    default:
-                        if (c < 0x20) {
-                            sb.append(String.format(Locale.US, "\\u%04x", (int) c));
-                        } else {
-                            sb.append(c);
-                        }
-                        break;
-                }
-            }
-        }
-        sb.append('"');
-    }
-
-    private static Map<String, Class<?>> resolveCachedClasses(Map<String, String> symbols,
-                                                              ClassLoader classLoader) {
-        Map<String, Class<?>> resolved = new LinkedHashMap<>();
-        for (Map.Entry<String, String> entry : symbols.entrySet()) {
-            if (!entry.getKey().endsWith("Class")
-                    && !entry.getKey().endsWith("Interface")) {
-                continue;
-            }
-            try {
-                resolved.put(entry.getKey(),
-                        Class.forName(entry.getValue(), false, classLoader));
-            } catch (Throwable ignored) {
-                return null;
-            }
-        }
-        return resolved;
-    }
-
     private static Map<Integer, String> buildPaletteRoleMap() {
         Map<Integer, String> m = new HashMap<>();
-        // Brand / accent primary
-        m.put(0xFFE50914, NetflixMappingProfile.ROLE_ACCENT);
-        m.put(0xFFE52115, NetflixMappingProfile.ROLE_ACCENT);
-        m.put(0xFFF6121D, NetflixMappingProfile.ROLE_ACCENT);
-        m.put(0xFFD0021B, NetflixMappingProfile.ROLE_ACCENT);
-        // Brand / accent pressed
-        m.put(0xFFB20710, NetflixMappingProfile.ROLE_ACCENT_PRESSED);
-        m.put(0xFFC11119, NetflixMappingProfile.ROLE_ACCENT_PRESSED);
-        // Pure black canvas
-        m.put(0xFF000000, NetflixMappingProfile.ROLE_BACKGROUND_BLACK);
-        // Navigation bar
-        m.put(0xFF121212, NetflixMappingProfile.ROLE_NAV_BAR);
-        // Low surfaces
-        m.put(0xFF0F0F0F, NetflixMappingProfile.ROLE_SURFACE_LOW);
-        m.put(0xFF161616, NetflixMappingProfile.ROLE_SURFACE_LOW);
-        m.put(0xFF1A1A1A, NetflixMappingProfile.ROLE_SURFACE_LOW);
-        // Mid surfaces
-        m.put(0xFF1F1F1F, NetflixMappingProfile.ROLE_SURFACE);
-        m.put(0xFF212121, NetflixMappingProfile.ROLE_SURFACE);
-        m.put(0xFF221F1F, NetflixMappingProfile.ROLE_SURFACE);
-        m.put(0xFF232323, NetflixMappingProfile.ROLE_SURFACE);
-        m.put(0xFF252525, NetflixMappingProfile.ROLE_SURFACE);
-        m.put(0xFF262626, NetflixMappingProfile.ROLE_SURFACE);
-        // High surfaces
-        m.put(0xFF2B2B2B, NetflixMappingProfile.ROLE_SURFACE_HIGH);
-        m.put(0xFF2D2D2D, NetflixMappingProfile.ROLE_SURFACE_HIGH);
-        m.put(0xFF303030, NetflixMappingProfile.ROLE_SURFACE_HIGH);
-        m.put(0xFF323232, NetflixMappingProfile.ROLE_SURFACE_HIGH);
-        m.put(0xFF333333, NetflixMappingProfile.ROLE_SURFACE_HIGH);
-        m.put(0xFF414141, NetflixMappingProfile.ROLE_SURFACE_HIGH);
-        m.put(0xFF424242, NetflixMappingProfile.ROLE_SURFACE_HIGH);
-        m.put(0xFF444444, NetflixMappingProfile.ROLE_SURFACE_HIGH);
-        m.put(0xFF4D4D4D, NetflixMappingProfile.ROLE_SURFACE_HIGH);
-        m.put(0xFF4F4F4F, NetflixMappingProfile.ROLE_SURFACE_HIGH);
-        // Primary text / icons
-        m.put(0xFFFFFFFF, NetflixMappingProfile.ROLE_TEXT_PRIMARY);
-        m.put(0xFFF5F5F1, NetflixMappingProfile.ROLE_TEXT_PRIMARY);
-        m.put(0xFFEAEAEA, NetflixMappingProfile.ROLE_TEXT_PRIMARY);
-        m.put(0xFFE6E6E6, NetflixMappingProfile.ROLE_TEXT_PRIMARY);
-        m.put(0xFFE5E5E5, NetflixMappingProfile.ROLE_TEXT_PRIMARY);
-        // Secondary / muted text / icons
-        m.put(0xB2FFFFFF, NetflixMappingProfile.ROLE_TEXT_SECONDARY);
-        m.put(0xB3FFFFFF, NetflixMappingProfile.ROLE_TEXT_SECONDARY);
-        m.put(0xFFCCCCCC, NetflixMappingProfile.ROLE_TEXT_SECONDARY);
-        m.put(0xFFC3C3C3, NetflixMappingProfile.ROLE_TEXT_SECONDARY);
-        m.put(0xFFB3B3B3, NetflixMappingProfile.ROLE_TEXT_SECONDARY);
-        m.put(0xFF999999, NetflixMappingProfile.ROLE_TEXT_SECONDARY);
-        m.put(0xFF8C8C8C, NetflixMappingProfile.ROLE_TEXT_SECONDARY);
-        m.put(0xFF8B8B8B, NetflixMappingProfile.ROLE_TEXT_SECONDARY);
-        m.put(0xFF7F7F7F, NetflixMappingProfile.ROLE_TEXT_SECONDARY);
-        m.put(0xFF737373, NetflixMappingProfile.ROLE_TEXT_SECONDARY);
-        m.put(0xFF666666, NetflixMappingProfile.ROLE_TEXT_SECONDARY);
+        m.put(0xFFE50914, "accent");
+        m.put(0xFFE52115, "accent");
+        m.put(0xFFF6121D, "accent");
+        m.put(0xFFD0021B, "accent");
+        m.put(0xFFB20710, "accent_pressed");
+        m.put(0xFFC11119, "accent_pressed");
+        m.put(0xFF000000, "background_black");
+        m.put(0xFF121212, "nav_bar");
+        m.put(0xFF0F0F0F, "surface_low");
+        m.put(0xFF161616, "surface_low");
+        m.put(0xFF1A1A1A, "surface_low");
+        m.put(0xFF1F1F1F, "surface");
+        m.put(0xFF212121, "surface");
+        m.put(0xFF221F1F, "surface");
+        m.put(0xFF232323, "surface");
+        m.put(0xFF252525, "surface");
+        m.put(0xFF262626, "surface");
+        m.put(0xFF2B2B2B, "surface_high");
+        m.put(0xFF2D2D2D, "surface_high");
+        m.put(0xFF303030, "surface_high");
+        m.put(0xFF323232, "surface_high");
+        m.put(0xFF333333, "surface_high");
+        m.put(0xFF414141, "surface_high");
+        m.put(0xFF424242, "surface_high");
+        m.put(0xFF444444, "surface_high");
+        m.put(0xFF4D4D4D, "surface_high");
+        m.put(0xFF4F4F4F, "surface_high");
+        m.put(0xFFFFFFFF, "text_primary");
+        m.put(0xFFF5F5F1, "text_primary");
+        m.put(0xFFEAEAEA, "text_primary");
+        m.put(0xFFE6E6E6, "text_primary");
+        m.put(0xFFE5E5E5, "text_primary");
+        m.put(0xB2FFFFFF, "text_secondary");
+        m.put(0xB3FFFFFF, "text_secondary");
+        m.put(0xFFCCCCCC, "text_secondary");
+        m.put(0xFFC3C3C3, "text_secondary");
+        m.put(0xFFB3B3B3, "text_secondary");
+        m.put(0xFF999999, "text_secondary");
+        m.put(0xFF8C8C8C, "text_secondary");
+        m.put(0xFF8B8B8B, "text_secondary");
+        m.put(0xFF7F7F7F, "text_secondary");
+        m.put(0xFF737373, "text_secondary");
+        m.put(0xFF666666, "text_secondary");
         return Collections.unmodifiableMap(m);
     }
-
-    // -------------------------------------------------------------------------
-    // Pure-Java resources.arsc + Binary AXML parser (no Android Context required)
-    // -------------------------------------------------------------------------
 
     static Map<Integer, String> resolveColorRolesFromApk(String apkPath) {
         ApkResourceIndex index = ApkResourceIndex.load(apkPath);
@@ -4710,7 +4066,7 @@ public final class NetflixRuntimeDiscovery {
                 String role = PALETTE_ARGB_TO_ROLE.get(argb);
                 if (role == null) continue;
                 if (pairedPressedRedIds.contains(id) && directColorArgb(entry.getValue()) != null) {
-                    role = NetflixMappingProfile.ROLE_ACCENT_PRESSED;
+                    role = "accent_pressed";
                 }
                 roles.put(id, role);
             }
@@ -4921,535 +4277,6 @@ public final class NetflixRuntimeDiscovery {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Pure-Java Dalvik code_item inspector for Kotlin data-class toString() fields
-    // -------------------------------------------------------------------------
-
-    static Map<String, String> inspectToStringLabelFields(byte[] dexBytes, String className) {
-        return DexToStringInspector.inspectSingleDex(dexBytes, className);
-    }
-
-    static final class DexToStringInspector {
-        private static final int[] OPCODE_WIDTHS = buildOpcodeWidthTable();
-        private final String apkPath;
-        private List<DexHeader> dexHeaders;
-
-        DexToStringInspector(String apkPath) {
-            this.apkPath = apkPath;
-        }
-
-        Map<String, String> inspectToStringLabelFields(String className) {
-            if (apkPath == null || className == null) return Collections.emptyMap();
-            ensureDexLoaded();
-            if (dexHeaders == null || dexHeaders.isEmpty()) return Collections.emptyMap();
-            String targetDesc = "L" + className.replace('.', '/') + ";";
-            for (DexHeader hdr : dexHeaders) {
-                int classDefOff = findClassDefOffset(hdr, targetDesc);
-                if (classDefOff < 0) continue;
-                int classDataOff = hdr.buf.getInt(classDefOff + 24);
-                if (classDataOff <= 0 || classDataOff >= hdr.dex.length) continue;
-                int codeOff = findMethodCodeOffset(hdr, classDataOff, "toString", "()Ljava/lang/String;");
-                if (codeOff > 0) {
-                    return traceToStringCodeItem(hdr, dexHeaders, targetDesc, codeOff);
-                }
-            }
-            return Collections.emptyMap();
-        }
-
-        private void ensureDexLoaded() {
-            if (dexHeaders != null) return;
-            List<DexHeader> loaded = new ArrayList<>();
-            try (ZipFile zf = new ZipFile(apkPath)) {
-                Enumeration<? extends ZipEntry> entries = zf.entries();
-                while (entries.hasMoreElements()) {
-                    ZipEntry e = entries.nextElement();
-                    String name = e.getName();
-                    if (!e.isDirectory() && name.startsWith("classes") && name.endsWith(".dex")
-                            && !name.contains("/")) {
-                        byte[] dex = readEntryBytes(zf, e);
-                        if (dex.length >= 112 && dex[0] == 'd' && dex[1] == 'e'
-                                && dex[2] == 'x' && dex[3] == '\n') {
-                            loaded.add(new DexHeader(dex,
-                                    ByteBuffer.wrap(dex).order(ByteOrder.LITTLE_ENDIAN)));
-                        }
-                    }
-                }
-            } catch (Throwable ignored) {
-                // Keep partial or empty list.
-            }
-            dexHeaders = loaded;
-        }
-
-        static Map<String, String> inspectSingleDex(byte[] dex, String className) {
-            if (dex == null || dex.length < 112 || className == null) {
-                return Collections.emptyMap();
-            }
-            if (dex[0] != 'd' || dex[1] != 'e' || dex[2] != 'x' || dex[3] != '\n') {
-                return Collections.emptyMap();
-            }
-            ByteBuffer buf = ByteBuffer.wrap(dex).order(ByteOrder.LITTLE_ENDIAN);
-            DexHeader hdr = new DexHeader(dex, buf);
-            String targetDesc = "L" + className.replace('.', '/') + ";";
-
-            int classDefOff = findClassDefOffset(hdr, targetDesc);
-            if (classDefOff < 0) return Collections.emptyMap();
-            int classDataOff = buf.getInt(classDefOff + 24);
-            if (classDataOff <= 0 || classDataOff >= dex.length) return Collections.emptyMap();
-
-            int codeOff = findMethodCodeOffset(hdr, classDataOff, "toString", "()Ljava/lang/String;");
-            if (codeOff <= 0) return Collections.emptyMap();
-
-            return traceToStringCodeItem(hdr, Collections.singletonList(hdr), targetDesc, codeOff);
-        }
-
-        private static final class DexHeader {
-            final byte[] dex;
-            final ByteBuffer buf;
-            final int stringIdsSize, stringIdsOff;
-            final int typeIdsSize, typeIdsOff;
-            final int protoIdsSize, protoIdsOff;
-            final int fieldIdsSize, fieldIdsOff;
-            final int methodIdsSize, methodIdsOff;
-            final int classDefsSize, classDefsOff;
-
-            DexHeader(byte[] dex, ByteBuffer buf) {
-                this.dex = dex;
-                this.buf = buf;
-                this.stringIdsSize = buf.getInt(56);
-                this.stringIdsOff = buf.getInt(60);
-                this.typeIdsSize = buf.getInt(64);
-                this.typeIdsOff = buf.getInt(68);
-                this.protoIdsSize = buf.getInt(72);
-                this.protoIdsOff = buf.getInt(76);
-                this.fieldIdsSize = buf.getInt(80);
-                this.fieldIdsOff = buf.getInt(84);
-                this.methodIdsSize = buf.getInt(88);
-                this.methodIdsOff = buf.getInt(92);
-                this.classDefsSize = buf.getInt(96);
-                this.classDefsOff = buf.getInt(100);
-            }
-
-            String getString(int idx) {
-                if (idx < 0 || idx >= stringIdsSize) return "";
-                int dataOff = buf.getInt(stringIdsOff + idx * 4);
-                if (dataOff <= 0 || dataOff >= dex.length) return "";
-                int[] pos = {dataOff};
-                readUleb128(dex, pos); // utf16_size
-                int start = pos[0];
-                int end = start;
-                while (end < dex.length && dex[end] != 0) end++;
-                return new String(dex, start, end - start, StandardCharsets.UTF_8);
-            }
-
-            String getType(int idx) {
-                if (idx < 0 || idx >= typeIdsSize) return "";
-                return getString(buf.getInt(typeIdsOff + idx * 4));
-            }
-
-            String getFieldClass(int fieldIdx) {
-                if (fieldIdx < 0 || fieldIdx >= fieldIdsSize) return "";
-                return getType(u16(buf, fieldIdsOff + fieldIdx * 8));
-            }
-
-            String getFieldName(int fieldIdx) {
-                if (fieldIdx < 0 || fieldIdx >= fieldIdsSize) return "";
-                return getString(buf.getInt(fieldIdsOff + fieldIdx * 8 + 4));
-            }
-
-            String getMethodClass(int methodIdx) {
-                if (methodIdx < 0 || methodIdx >= methodIdsSize) return "";
-                return getType(u16(buf, methodIdsOff + methodIdx * 8));
-            }
-
-            String getMethodName(int methodIdx) {
-                if (methodIdx < 0 || methodIdx >= methodIdsSize) return "";
-                return getString(buf.getInt(methodIdsOff + methodIdx * 8 + 4));
-            }
-
-            String getMethodProto(int methodIdx) {
-                if (methodIdx < 0 || methodIdx >= methodIdsSize) return "";
-                int protoIdx = u16(buf, methodIdsOff + methodIdx * 8 + 2);
-                if (protoIdx < 0 || protoIdx >= protoIdsSize) return "";
-                int pOff = protoIdsOff + protoIdx * 12;
-                String ret = getType(buf.getInt(pOff + 4));
-                int paramsOff = buf.getInt(pOff + 8);
-                StringBuilder sb = new StringBuilder("(");
-                if (paramsOff > 0 && paramsOff + 4 <= dex.length) {
-                    int size = buf.getInt(paramsOff);
-                    for (int i = 0; i < size && paramsOff + 4 + (i + 1) * 2 <= dex.length; i++) {
-                        sb.append(getType(u16(buf, paramsOff + 4 + i * 2)));
-                    }
-                }
-                sb.append(')').append(ret);
-                return sb.toString();
-            }
-        }
-
-        private static int findClassDefOffset(DexHeader hdr, String targetDesc) {
-            for (int i = 0; i < hdr.classDefsSize; i++) {
-                int off = hdr.classDefsOff + i * 32;
-                if (off + 32 > hdr.dex.length) break;
-                int classIdx = hdr.buf.getInt(off);
-                if (targetDesc.equals(hdr.getType(classIdx))) {
-                    return off;
-                }
-            }
-            return -1;
-        }
-
-        private static int findMethodCodeOffset(DexHeader hdr, int classDataOff,
-                                                String methodName, String protoDesc) {
-            int[] pos = {classDataOff};
-            int staticFields = readUleb128(hdr.dex, pos);
-            int instanceFields = readUleb128(hdr.dex, pos);
-            int directMethods = readUleb128(hdr.dex, pos);
-            int virtualMethods = readUleb128(hdr.dex, pos);
-
-            for (int i = 0; i < staticFields + instanceFields; i++) {
-                readUleb128(hdr.dex, pos);
-                readUleb128(hdr.dex, pos);
-            }
-            int idx = 0;
-            for (int i = 0; i < directMethods; i++) {
-                idx += readUleb128(hdr.dex, pos);
-                readUleb128(hdr.dex, pos);
-                int codeOff = readUleb128(hdr.dex, pos);
-                if (methodName.equals(hdr.getMethodName(idx))
-                        && (protoDesc == null || protoDesc.equals(hdr.getMethodProto(idx)))) {
-                    return codeOff;
-                }
-            }
-            idx = 0;
-            for (int i = 0; i < virtualMethods; i++) {
-                idx += readUleb128(hdr.dex, pos);
-                readUleb128(hdr.dex, pos);
-                int codeOff = readUleb128(hdr.dex, pos);
-                if (methodName.equals(hdr.getMethodName(idx))
-                        && (protoDesc == null || protoDesc.equals(hdr.getMethodProto(idx)))) {
-                    return codeOff;
-                }
-            }
-            return -1;
-        }
-
-        private static Map<String, String> traceToStringCodeItem(DexHeader hdr,
-                                                                 List<DexHeader> allDexes,
-                                                                 String ownerDesc,
-                                                                 int codeOff) {
-            if (codeOff + 16 > hdr.dex.length) return Collections.emptyMap();
-            int insnsSize = hdr.buf.getInt(codeOff + 12);
-            int insnsBase = codeOff + 16;
-            if (insnsSize <= 0 || insnsBase + insnsSize * 2 > hdr.dex.length) {
-                return Collections.emptyMap();
-            }
-
-            Map<Integer, String> regString = new HashMap<>();
-            Map<Integer, String> regField = new HashMap<>();
-            List<String[]> stream = new ArrayList<>(); // [kind ("L"|"F"), value]
-            String lastInvokeResultField = null;
-
-            int pc = 0;
-            while (pc < insnsSize) {
-                int word0 = u16(hdr.buf, insnsBase + pc * 2);
-                int op = word0 & 0xFF;
-                int width = instructionWidth(hdr.buf, insnsBase, pc, word0);
-                if (width <= 0 || pc + width > insnsSize) break;
-
-                if (op >= 0x01 && op <= 0x09) {
-                    // move / move-wide / move-object (12x, 22x, 32x)
-                    int dst, src;
-                    int kind = (op - 1) % 3;
-                    if (kind == 0) {
-                        dst = (word0 >>> 8) & 0xF;
-                        src = (word0 >>> 12) & 0xF;
-                    } else if (kind == 1) {
-                        dst = (word0 >>> 8) & 0xFF;
-                        src = u16(hdr.buf, insnsBase + (pc + 1) * 2);
-                    } else {
-                        dst = u16(hdr.buf, insnsBase + (pc + 1) * 2);
-                        src = u16(hdr.buf, insnsBase + (pc + 2) * 2);
-                    }
-                    copyReg(regString, src, dst);
-                    copyReg(regField, src, dst);
-                    lastInvokeResultField = null;
-                } else if (op >= 0x0a && op <= 0x0c) {
-                    // move-result / move-result-wide / move-result-object
-                    int dst = (word0 >>> 8) & 0xFF;
-                    regString.remove(dst);
-                    if (lastInvokeResultField != null) {
-                        regField.put(dst, lastInvokeResultField);
-                    } else {
-                        regField.remove(dst);
-                    }
-                    lastInvokeResultField = null;
-                } else if (op == 0x1a || op == 0x1b) {
-                    // const-string / const-string/jumbo
-                    int dst = (word0 >>> 8) & 0xFF;
-                    int strIdx = op == 0x1a
-                            ? u16(hdr.buf, insnsBase + (pc + 1) * 2)
-                            : hdr.buf.getInt(insnsBase + (pc + 1) * 2);
-                    regString.put(dst, hdr.getString(strIdx));
-                    regField.remove(dst);
-                    lastInvokeResultField = null;
-                } else if (op >= 0x52 && op <= 0x58) {
-                    // iget* vA, vB, field@CCCC
-                    int dst = (word0 >>> 8) & 0xF;
-                    int fieldIdx = u16(hdr.buf, insnsBase + (pc + 1) * 2);
-                    regString.remove(dst);
-                    if (ownerDesc.equals(hdr.getFieldClass(fieldIdx))) {
-                        regField.put(dst, hdr.getFieldName(fieldIdx));
-                    } else {
-                        regField.remove(dst);
-                    }
-                    lastInvokeResultField = null;
-                } else if ((op >= 0x6e && op <= 0x72) || (op >= 0x74 && op <= 0x78)) {
-                    boolean isRange = op >= 0x74;
-                    int methodIdx = u16(hdr.buf, insnsBase + (pc + 1) * 2);
-                    int[] args = decodeInvokeArgs(hdr.buf, insnsBase, pc, word0, isRange);
-                    String mCls = hdr.getMethodClass(methodIdx);
-                    String mName = hdr.getMethodName(methodIdx);
-                    lastInvokeResultField = null;
-
-                    if ("Ljava/lang/StringBuilder;".equals(mCls)
-                            && ("append".equals(mName) || "<init>".equals(mName))) {
-                        if (args.length >= 2) {
-                            emitRegToStream(args[1], regString, regField, stream);
-                        }
-                    } else if (op == 0x71 || op == 0x77) {
-                        // Static call: could be D8 outlined StringBuilder helper OR value formatter (e.g. TextUnit.toString).
-                        String protoDesc = hdr.getMethodProto(methodIdx);
-                        List<Integer> labelArgIndices = new ArrayList<>();
-                        String singleFieldArg = null;
-                        int fieldArgCount = 0;
-                        for (int i = 0; i < args.length; i++) {
-                            String s = regString.get(args[i]);
-                            if (extractLabelName(s) != null) {
-                                labelArgIndices.add(i);
-                            } else if (regField.containsKey(args[i])) {
-                                singleFieldArg = regField.get(args[i]);
-                                fieldArgCount++;
-                            }
-                        }
-                        boolean isBuilderHelper = !labelArgIndices.isEmpty()
-                                || protoDesc.contains("Ljava/lang/StringBuilder;");
-                        if (isBuilderHelper) {
-                            // D8 outlined StringBuilder helper: trace helper parameter append order across all DEX files!
-                            List<Integer> helperOrder = traceHelperAppendOrder(
-                                    allDexes, mCls, mName, protoDesc);
-                            if (helperOrder != null && !helperOrder.isEmpty()) {
-                                for (int pIdx : helperOrder) {
-                                    if (pIdx >= 0 && pIdx < args.length) {
-                                        emitRegToStream(args[pIdx], regString, regField, stream);
-                                    }
-                                }
-                            }
-                        } else if (fieldArgCount == 1) {
-                            lastInvokeResultField = singleFieldArg;
-                        }
-                    } else if (args.length >= 1 && regField.containsKey(args[0])) {
-                        // Instance call on a field value (e.g. this.spanStyle.getAlpha())
-                        lastInvokeResultField = regField.get(args[0]);
-                    }
-                } else {
-                    lastInvokeResultField = null;
-                }
-                pc += width;
-            }
-
-            Map<String, String> labelToField = new LinkedHashMap<>();
-            for (int i = 0; i < stream.size() - 1; i++) {
-                if ("L".equals(stream.get(i)[0]) && "F".equals(stream.get(i + 1)[0])) {
-                    labelToField.putIfAbsent(stream.get(i)[1], stream.get(i + 1)[1]);
-                }
-            }
-            return labelToField;
-        }
-
-        private static List<Integer> traceHelperAppendOrder(List<DexHeader> allDexes,
-                                                            String helperDesc,
-                                                            String methodName,
-                                                            String protoDesc) {
-            DexHeader hdr = null;
-            int codeOff = -1;
-            for (DexHeader candidate : allDexes) {
-                int classDefOff = findClassDefOffset(candidate, helperDesc);
-                if (classDefOff < 0) continue;
-                int classDataOff = candidate.buf.getInt(classDefOff + 24);
-                if (classDataOff <= 0) continue;
-                int found = findMethodCodeOffset(candidate, classDataOff, methodName, protoDesc);
-                if (found > 0 && found + 16 <= candidate.dex.length) {
-                    hdr = candidate;
-                    codeOff = found;
-                    break;
-                }
-            }
-            if (hdr == null || codeOff <= 0) return null;
-
-            int regSize = u16(hdr.buf, codeOff);
-            int insSize = u16(hdr.buf, codeOff + 2);
-            int insnsSize = hdr.buf.getInt(codeOff + 12);
-            int insnsBase = codeOff + 16;
-            if (insnsSize <= 0 || insnsBase + insnsSize * 2 > hdr.dex.length) return null;
-
-            // Parameter registers occupy [regSize - insSize .. regSize - 1].
-            int firstParamReg = regSize - insSize;
-            Map<Integer, Integer> regToParamSlot = new HashMap<>();
-            for (int r = firstParamReg; r < regSize; r++) {
-                regToParamSlot.put(r, r - firstParamReg);
-            }
-
-            List<Integer> order = new ArrayList<>();
-            int pc = 0;
-            while (pc < insnsSize) {
-                int word0 = u16(hdr.buf, insnsBase + pc * 2);
-                int op = word0 & 0xFF;
-                int width = instructionWidth(hdr.buf, insnsBase, pc, word0);
-                if (width <= 0 || pc + width > insnsSize) break;
-                if ((op >= 0x6e && op <= 0x72) || (op >= 0x74 && op <= 0x78)) {
-                    boolean isRange = op >= 0x74;
-                    int methodIdx = u16(hdr.buf, insnsBase + (pc + 1) * 2);
-                    int[] args = decodeInvokeArgs(hdr.buf, insnsBase, pc, word0, isRange);
-                    String mCls = hdr.getMethodClass(methodIdx);
-                    String mName = hdr.getMethodName(methodIdx);
-                    if ("Ljava/lang/StringBuilder;".equals(mCls)
-                            && ("append".equals(mName) || "<init>".equals(mName))
-                            && args.length >= 2) {
-                        Integer slot = regToParamSlot.get(args[1]);
-                        if (slot != null) order.add(slot);
-                    }
-                }
-                pc += width;
-            }
-            return order;
-        }
-
-        private static void emitRegToStream(int reg,
-                                            Map<Integer, String> regString,
-                                            Map<Integer, String> regField,
-                                            List<String[]> stream) {
-            String s = regString.get(reg);
-            if (s != null) {
-                String label = extractLabelName(s);
-                if (label != null) {
-                    stream.add(new String[]{"L", label});
-                }
-                return;
-            }
-            String f = regField.get(reg);
-            if (f != null) {
-                stream.add(new String[]{"F", f});
-            }
-        }
-
-        private static String extractLabelName(String literal) {
-            if (literal == null || literal.length() < 2 || !literal.endsWith("=")) return null;
-            int eq = literal.length() - 1;
-            int start = eq - 1;
-            while (start >= 0) {
-                char c = literal.charAt(start);
-                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                        || (c >= '0' && c <= '9') || c == '_' || c == '$') {
-                    start--;
-                } else {
-                    break;
-                }
-            }
-            int nameStart = start + 1;
-            if (nameStart >= eq) return null;
-            // Must be preceded by '(' or ", " (Kotlin data class toString format).
-            if (start >= 0) {
-                char prev = literal.charAt(start);
-                if (prev != '(' && prev != ' ' && prev != ',') return null;
-            }
-            return literal.substring(nameStart, eq);
-        }
-
-        private static void copyReg(Map<Integer, String> map, int src, int dst) {
-            String val = map.get(src);
-            if (val != null) map.put(dst, val);
-            else map.remove(dst);
-        }
-
-        private static int[] decodeInvokeArgs(ByteBuffer buf, int insnsBase, int pc,
-                                              int word0, boolean isRange) {
-            if (isRange) {
-                int count = (word0 >>> 8) & 0xFF;
-                int first = u16(buf, insnsBase + (pc + 2) * 2);
-                int[] regs = new int[count];
-                for (int i = 0; i < count; i++) regs[i] = first + i;
-                return regs;
-            }
-            int count = (word0 >>> 12) & 0xF;
-            int word2 = u16(buf, insnsBase + (pc + 2) * 2);
-            int[] regs = new int[Math.min(count, 5)];
-            if (count >= 1) regs[0] = word2 & 0xF;
-            if (count >= 2) regs[1] = (word2 >>> 4) & 0xF;
-            if (count >= 3) regs[2] = (word2 >>> 8) & 0xF;
-            if (count >= 4) regs[3] = (word2 >>> 12) & 0xF;
-            if (count >= 5) regs[4] = (word0 >>> 8) & 0xF;
-            return regs;
-        }
-
-        private static int instructionWidth(ByteBuffer buf, int insnsBase, int pc, int word0) {
-            int op = word0 & 0xFF;
-            if (op == 0x00) {
-                if (word0 == 0x0100) {
-                    int size = u16(buf, insnsBase + (pc + 1) * 2);
-                    return size * 2 + 4;
-                }
-                if (word0 == 0x0200) {
-                    int size = u16(buf, insnsBase + (pc + 1) * 2);
-                    return size * 4 + 2;
-                }
-                if (word0 == 0x0300) {
-                    int elemWidth = u16(buf, insnsBase + (pc + 1) * 2);
-                    int size = buf.getInt(insnsBase + (pc + 2) * 2);
-                    return (int) (((long) size * elemWidth + 1L) / 2L) + 4;
-                }
-                return 1;
-            }
-            return OPCODE_WIDTHS[op];
-        }
-
-        private static int[] buildOpcodeWidthTable() {
-            int[] w = new int[256];
-            Arrays.fill(w, 1);
-            w[0x02] = 2; w[0x03] = 3;
-            w[0x05] = 2; w[0x06] = 3;
-            w[0x08] = 2; w[0x09] = 3;
-            w[0x13] = 2; w[0x14] = 3; w[0x15] = 2;
-            w[0x16] = 2; w[0x17] = 3; w[0x18] = 5; w[0x19] = 2;
-            w[0x1a] = 2; w[0x1b] = 3; w[0x1c] = 2;
-            w[0x1f] = 2; w[0x20] = 2; w[0x22] = 2; w[0x23] = 2;
-            w[0x24] = 3; w[0x25] = 3; w[0x26] = 3;
-            w[0x29] = 2; w[0x2a] = 3; w[0x2b] = 3; w[0x2c] = 3;
-            for (int op = 0x2d; op <= 0x3d; op++) w[op] = 2;
-            for (int op = 0x44; op <= 0x6d; op++) w[op] = 2;
-            for (int op = 0x6e; op <= 0x72; op++) w[op] = 3;
-            for (int op = 0x74; op <= 0x78; op++) w[op] = 3;
-            for (int op = 0x90; op <= 0xaf; op++) w[op] = 2;
-            for (int op = 0xd0; op <= 0xe2; op++) w[op] = 2;
-            w[0xfa] = 4; w[0xfb] = 4; w[0xfc] = 3; w[0xfd] = 3;
-            w[0xfe] = 2; w[0xff] = 2;
-            return w;
-        }
-
-        private static int readUleb128(byte[] data, int[] pos) {
-            int result = 0;
-            int shift = 0;
-            while (pos[0] < data.length) {
-                int b = data[pos[0]++] & 0xFF;
-                result |= (b & 0x7F) << shift;
-                if ((b & 0x80) == 0) break;
-                shift += 7;
-            }
-            return result;
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Shared byte/ZIP/JSON helpers (zero Android / org.json dependencies)
-    // -------------------------------------------------------------------------
 
     private static byte[] readEntryBytes(ZipFile zf, ZipEntry entry) throws Exception {
         ByteArrayOutputStream baos = new ByteArrayOutputStream(

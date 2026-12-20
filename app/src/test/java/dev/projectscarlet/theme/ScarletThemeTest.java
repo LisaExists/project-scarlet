@@ -8,8 +8,6 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import dev.projectscarlet.ScarletConfig;
-import dev.projectscarlet.hooks.NetflixBuildRegistry;
-import dev.projectscarlet.hooks.NetflixMappingProfile;
 import dev.projectscarlet.hooks.NetflixThemeEngine;
 
 import org.junit.Test;
@@ -606,76 +604,43 @@ public final class ScarletThemeTest {
     // -------------------------------------------------------------------------
 
     @Test
-    public void resolveResourceColor_mapsVerifiedNetflix993IdsAndRedFallbackOnly() {
+    public void resolveResourceColor_usesOnlyRuntimeDiscoveredResourceRoles() {
         ScarletTheme theme = ScarletTheme.findPresetById("cyan").theme;
-        java.util.Map<Integer, String> colors993 = NetflixBuildRegistry.resolveForHash(
-                NetflixBuildRegistry.NETFLIX_993_CLASSES4_SHA256, null).profile.colorRoles;
+        java.util.Map<Integer, String> discovered = new java.util.HashMap<>();
+        discovered.put(0x7f060001, "accent");
+        discovered.put(0x7f060002, "background");
+        discovered.put(0x7f060003, "surface_low");
 
         assertEquals(Integer.valueOf(theme.colors.accent),
-                theme.resolveResourceColor(0x7f06003e, 0xFFE50914, true, colors993));
+                theme.resolveResourceColor(0x7f060001, 0xFFE50914, true, discovered));
         assertEquals(Integer.valueOf(theme.colors.background),
-                theme.resolveResourceColor(0x7f060033, 0xFF000000, true, colors993));
-        assertEquals(Integer.valueOf(theme.colors.navBar),
-                theme.resolveResourceColor(0x7f06001c, 0xFF121212, true, colors993));
+                theme.resolveResourceColor(0x7f060002, 0xFF000000, true, discovered));
         assertEquals(Integer.valueOf(theme.colors.surfaceLow),
-                theme.resolveResourceColor(0x7f0604e4, 0xFF161616, true, colors993));
-        assertEquals(Integer.valueOf(theme.colors.textPrimary),
-                theme.resolveResourceColor(0x7f060a27, 0xFFFFFFFF, true, colors993));
-        assertEquals(Integer.valueOf(theme.colors.textSecondary),
-                theme.resolveResourceColor(0x7f06099a, 0xFFB3B3B3, true, colors993));
-        assertEquals(Integer.valueOf(theme.colors.accentPressed),
-                theme.resolveResourceColor(0x7f0609d3, 0xFF99161D, true, colors993));
-        assertEquals(Integer.valueOf(theme.colors.surface),
-                theme.resolveResourceColor(0x7f0602f4, 0xFF232323, true, colors993));
-        assertEquals(Integer.valueOf(theme.colors.surfaceHigh),
-                theme.resolveResourceColor(0x7f0600cc, 0xFF2B2B2B, true, colors993));
+                theme.resolveResourceColor(0x7f060003, 0xFF161616, true, discovered));
 
-        assertEquals(Integer.valueOf((0x66 << 24) | (theme.colors.accent & 0x00FFFFFF)),
-                theme.resolveResourceColor(0x7f06003e, 0x66E50914, true, colors993));
-        assertEquals(Integer.valueOf(theme.colors.accent),
-                theme.resolveResourceColor(0x7f06ffff, 0xFFE50914, true, colors993));
-
-        assertNull(theme.resolveResourceColor(0x0106000b, 0xFFE50914, true, colors993));
-        assertNull(theme.resolveResourceColor(0x7f08003e, 0xFFE50914, true, colors993));
-        assertNull(theme.resolveResourceColor(0x7f06ffff, 0xFF123456, true, colors993));
-        assertNull(theme.resolveResourceColor(0x7f06003e, 0x00E50914, true, colors993));
+        // Unmapped IDs and non-color resources are never guessed from historical resource IDs.
+        assertNull(theme.resolveResourceColor(0x7f060004, 0xFFE50914, true, discovered));
+        assertNull(theme.resolveResourceColor(0x7f080001, 0xFFE50914, true, discovered));
+        assertNull(theme.resolveResourceColor(0x01060001, 0xFFE50914, true, discovered));
     }
 
     @Test
-    public void resolveResourceColor_expandedIdsOpacityBlackGuardAndBrandRedDetection() {
+    public void resolveResourceColor_preservesAlphaAndSurfaceOpacityForDiscoveredRoles() {
         ScarletTheme theme = ScarletTheme.findPresetById("emerald").theme
                 .withSurfaceOpacity(0.50f);
-        java.util.Map<Integer, String> colors993 = NetflixBuildRegistry.resolveForHash(
-                NetflixBuildRegistry.NETFLIX_993_CLASSES4_SHA256, null).profile.colorRoles;
+        java.util.Map<Integer, String> discovered = new java.util.HashMap<>();
+        discovered.put(0x7f060010, "accent");
+        discovered.put(0x7f060011, "surface");
 
-        // Expanded brand reds (BottomNav badge #e52115 & bright red #f6121d)
-        assertEquals(Integer.valueOf(theme.colors.accent),
-                theme.resolveResourceColor(0x7f0609e1, 0xFFE52115, true, colors993));
-        assertEquals(Integer.valueOf(theme.colors.accent),
-                theme.resolveResourceColor(0x7f0609d2, 0xFFF6121D, true, colors993));
-
-        // Expanded surfaces with surfaceOpacity (0xFF * 0.50 = 0x80)
+        assertEquals(Integer.valueOf((0x66 << 24) | (theme.colors.accent & 0x00FFFFFF)),
+                theme.resolveResourceColor(0x7f060010, 0x66E50914, true, discovered));
         assertEquals(Integer.valueOf((0x80 << 24) | (theme.colors.surface & 0x00FFFFFF)),
-                theme.resolveResourceColor(0x7f06003c, 0xFF221F1F, true, colors993));
-        assertEquals(Integer.valueOf((0x80 << 24) | (theme.colors.surface & 0x00FFFFFF)),
-                theme.resolveResourceColor(0x7f0605f6, 0xFF1F1F1F, true, colors993));
+                theme.resolveResourceColor(0x7f060011, 0xFF221F1F, true, discovered));
+        assertNull(theme.resolveResourceColor(0x7f060010, 0x00E50914, true, discovered));
 
-        // Expanded day/night primary text resource
-        assertEquals(Integer.valueOf(theme.colors.textPrimary),
-                theme.resolveResourceColor(0x7f0605f9, 0xFFEAEAEA, true, colors993));
-
-        // Black canvas resource 0x7f060126 respects allowBlackSurface and is never alpha-modulated
-        assertNull(theme.resolveResourceColor(0x7f060126, 0xFF000000, false, colors993));
-        assertEquals(Integer.valueOf(theme.colors.background),
-                theme.resolveResourceColor(0x7f060126, 0xFF000000, true, colors993));
-
-        // Brand red RGB classifier covers all verified Netflix 9.93.0 reds regardless of alpha
         assertTrue(ScarletTheme.isNetflixBrandRedRgb(0xFFE50914));
         assertTrue(ScarletTheme.isNetflixBrandRedRgb(0x80E52115));
         assertTrue(ScarletTheme.isNetflixBrandRedRgb(0xFFF6121D));
-        assertTrue(ScarletTheme.isNetflixBrandRedRgb(0xFFB20710));
-        assertTrue(ScarletTheme.isNetflixBrandRedRgb(0xFFC11119));
-        assertTrue(ScarletTheme.isNetflixBrandRedRgb(0xFFD0021B));
         assertFalse(ScarletTheme.isNetflixBrandRedRgb(0xFF000000));
         assertFalse(ScarletTheme.isNetflixBrandRedRgb(0xFF123456));
     }
@@ -721,17 +686,15 @@ public final class ScarletThemeTest {
     @Test
     public void videoLetterboxing_locksPlayerActivitiesToBlackWhileControlsStayThemeable() {
         // Player & LightBox activities are classified as fullscreen video players
-        NetflixMappingProfile active = NetflixBuildRegistry.getDefaultBuiltInProfile();
-        String playerActivity = active.symbol(NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS);
-        String nonMemberPlayer = active.symbol(NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS);
-        String lightBox = active.symbol(NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS);
-        int playerRootViewId = active.playerRootViewId;
+        String playerActivity = "com.netflix.mediaclient.ui.player.PlayerActivity";
+        String nonMemberPlayer = "com.netflix.mediaclient.ui.player.NonMemberPlayerActivity";
+        String lightBox = "com.netflix.mediaclient.ui.games.impl.lightbox.LightBoxActivity";
         String homeActivity = "com.netflix.mediaclient.ui.home.HomeActivity";
 
-        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(playerActivity, active));
-        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(nonMemberPlayer, active));
-        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(lightBox, active));
-        assertFalse(NetflixThemeEngine.isVideoPlayerClassName(homeActivity, active));
+        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(playerActivity));
+        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(nonMemberPlayer));
+        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(lightBox));
+        assertFalse(NetflixThemeEngine.isVideoPlayerClassName(homeActivity));
         assertFalse(NetflixThemeEngine.isVideoPlayerClassName(null));
         assertFalse(NetflixThemeEngine.isVideoPlayerClassName(""));
 
@@ -740,28 +703,22 @@ public final class ScarletThemeTest {
 
         for (ScarletTheme theme : new ScarletTheme[]{latte, amethyst}) {
             // Player window background is strictly #FF000000 even under light Catppuccin Latte
-            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(playerActivity, theme, active));
-            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(nonMemberPlayer, theme, active));
-            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(lightBox, theme, active));
+            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(playerActivity, theme));
+            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(nonMemberPlayer, theme));
+            assertEquals(0xFF000000, NetflixThemeEngine.resolveWindowBackgroundColor(lightBox, theme));
 
             // Non-player HomeActivity still receives the theme's background color
             assertEquals(theme.colors.background,
-                    NetflixThemeEngine.resolveWindowBackgroundColor(homeActivity, theme, active));
+                    NetflixThemeEngine.resolveWindowBackgroundColor(homeActivity, theme));
 
-            // PlayerFragment root view ID is locked to #FF000000 on Moments Creation exit
-            assertEquals(0xFF000000,
-                    NetflixThemeEngine.resolvePlayerRootBackgroundColor(
-                            playerRootViewId, playerActivity, theme.colors.background, active));
-            assertEquals(0xFF000000,
-                    NetflixThemeEngine.resolvePlayerRootBackgroundColor(
-                            playerRootViewId, nonMemberPlayer, theme.colors.background, active));
-            // Unrelated view IDs or non-player activities pass through untouched
+            // Resource IDs are not persisted across APK updates; unknown IDs fail open to
+            // the requested theme color rather than applying a stale build-specific mapping.
             assertEquals(theme.colors.background,
                     NetflixThemeEngine.resolvePlayerRootBackgroundColor(
-                            0x7f0b0001, playerActivity, theme.colors.background, active));
+                            0x7f0b00a8, playerActivity, theme.colors.background));
             assertEquals(theme.colors.background,
                     NetflixThemeEngine.resolvePlayerRootBackgroundColor(
-                            playerRootViewId, homeActivity, theme.colors.background, active));
+                            0x7f0b0001, playerActivity, theme.colors.background));
 
             // Player scrubber, controls, and sheets remain fully themeable!
             assertEquals(Integer.valueOf(theme.colors.scrubber),

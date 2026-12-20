@@ -470,12 +470,13 @@ class NetflixThemeEngineContractTests(unittest.TestCase):
         self.assertIn("Dark,", appearance)
         self.assertIn("Light;", appearance)
 
-        self.assertIn('TOKEN_CLASS = "com.netflix.hawkins.consumer.tokens.Token"', engine)
-        self.assertIn('TOKEN_COLOR_CLASS = "com.netflix.hawkins.consumer.tokens.Token$a"', engine)
-        self.assertIn('TOKEN_DIMEN_CLASS = "com.netflix.hawkins.consumer.tokens.Token$c"', engine)
-        self.assertIn('TOKEN_TYPOGRAPHY_CLASS = "com.netflix.hawkins.consumer.tokens.Token$d"', engine)
-        self.assertIn('APPEARANCE_CLASS = "com.netflix.hawkins.consumer.tokens.Appearance"', engine)
-        self.assertIn('TOKEN_NAME_METHOD = "d"', engine)
+        # Runtime hook code must not pin the discovered interface or obfuscated accessor.
+        for stale in ("TOKEN_CLASS =", "TOKEN_COLOR_CLASS =", "TOKEN_DIMEN_CLASS =",
+                      "TOKEN_TYPOGRAPHY_CLASS =", "APPEARANCE_CLASS =", "TOKEN_NAME_METHOD ="):
+            self.assertNotIn(stale, engine)
+        symbols = Path("app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeSymbols.java").read_text()
+        self.assertIn("SYM_HAWKINS_COLOR_CLASS", symbols)
+        self.assertIn("SYM_HAWKINS_COLOR_METHOD", symbols)
 
     def test_compose_resolver_fdg_e_matches_classes2_dex_signature(self) -> None:
         fdg = self.files["fDg"]
@@ -488,9 +489,10 @@ class NetflixThemeEngineContractTests(unittest.TestCase):
             r"public static final long e\(Token\.a aVar, InterfaceC2835avO interfaceC2835avO\)",
         )
 
-        self.assertIn('COMPOSE_RESOLVER_CLASS = "o.fDg"', engine)
-        self.assertIn('COMPOSE_COMPOSER_CLASS = "o.avO"', engine)
-        self.assertIn('COMPOSE_RESOLVE_METHOD = "e"', engine)
+        self.assertNotIn("COMPOSE_RESOLVER_CLASS =", engine)
+        self.assertNotIn("COMPOSE_RESOLVE_METHOD =", engine)
+        symbols = Path("app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeSymbols.java").read_text()
+        self.assertIn("SYM_HAWKINS_COLOR_METHOD", symbols)
         self.assertIn("if (composeResolve.getReturnType() != long.class)", engine)
 
     def test_view_resolver_frg_a_and_e_match_classes2_dex_signatures(self) -> None:
@@ -502,9 +504,12 @@ class NetflixThemeEngineContractTests(unittest.TestCase):
         self.assertRegex(frg, r"public static final int a\(Token\.a aVar\)")
         self.assertRegex(frg, r"public static int e\(Token\.a aVar, Appearance appearance, int i\)")
 
-        self.assertIn('VIEW_RESOLVER_CLASS = "o.fRG"', engine)
-        self.assertIn('VIEW_RESOLVE_DARK_METHOD = "a"', engine)
-        self.assertIn('VIEW_RESOLVE_APPEARANCE_METHOD = "e"', engine)
+        self.assertNotIn("VIEW_RESOLVER_CLASS =", engine)
+        self.assertNotIn("VIEW_RESOLVE_DARK_METHOD =", engine)
+        self.assertNotIn("VIEW_RESOLVE_APPEARANCE_METHOD =", engine)
+        symbols = Path("app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeSymbols.java").read_text()
+        self.assertIn("SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE", symbols)
+        self.assertIn("SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI", symbols)
         self.assertIn("if (viewResolveDark.getReturnType() != int.class)", engine)
         self.assertIn("if (viewResolveAppearance.getReturnType() != int.class)", engine)
 
@@ -530,14 +535,15 @@ class NetflixThemeEngineContractTests(unittest.TestCase):
         self.assertIn("0x7f060033", self.files["nkn"])
         self.assertIn(".setBackgroundColor(", self.files["nkn"])
 
-        # NetflixThemeEngine references exact symbols and pure black #FF000000 lock.
-        self.assertIn('PLAYER_ACTIVITY_CLASS = "com.netflix.mediaclient.ui.player.PlayerActivity"', engine)
-        self.assertIn('NON_MEMBER_PLAYER_ACTIVITY_CLASS = "o.ngu"', engine)
-        self.assertIn('LIGHTBOX_ACTIVITY_CLASS = "o.mao"', engine)
-        self.assertIn('PLAYLIST_VIDEO_VIEW_CLASS = "o.jfT"', engine)
-        self.assertIn('SIMPLE_VIDEO_VIEW_CLASS = "o.jfX"', engine)
-        self.assertIn("PLAYER_FRAGMENT_ROOT_ID = 0x7f0b00a8;", engine)
+        # Letterboxing targets are rebound from runtime-discovered classes, not release constants.
+        for stale in ("PLAYER_ACTIVITY_CLASS =", "NON_MEMBER_PLAYER_ACTIVITY_CLASS =",
+                      "LIGHTBOX_ACTIVITY_CLASS =", "PLAYLIST_VIDEO_VIEW_CLASS =",
+                      "SIMPLE_VIDEO_VIEW_CLASS =", "PLAYER_FRAGMENT_ROOT_ID ="):
+            self.assertNotIn(stale, engine)
         self.assertIn("LETTERBOX_COLOR = 0xFF000000;", engine)
+        symbols = Path("app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeSymbols.java").read_text()
+        self.assertIn("SYM_PLAYER_ACTIVITY_CLASS", symbols)
+        self.assertIn("SYM_PLAYER_VIDEO_SURFACE_CLASS", symbols)
 
     def test_expanded_non_color_hawkins_and_view_targets_match_decompiled_sources(self) -> None:
         engine = self.files["theme_engine"]
@@ -677,32 +683,26 @@ class NetflixThemeEngineContractTests(unittest.TestCase):
         self.assertIn("/* JADX INFO: loaded from: classes.dex */", ayz)
         self.assertIn("public static InterfaceC2970axr d(Object obj)", ayz)
 
-        # NetflixThemeEngine pins these exact symbols (and no longer uses stale o.dSJ).
-        self.assertNotIn('VIEW_OUTLINE_HELPER_CLASS = "o.dSJ"', engine)
-        for constant in (
-            'COMPOSE_COLOR_MAP_BUILDER_CLASS = "o.fDf"',
-            'COMPOSE_DIMEN_RESOLVER_CLASS = "o.fDl"',
-            'COMPOSE_DP_CORNER_SIZE_CLASS = "o.Wr"',
-            'COMPOSE_ROUNDED_SHAPE_FACTORY_CLASS = "o.Wx"',
-            'COMPOSE_BORDER_ELEMENT_CLASS = "o.Gl"',
-            'COMPOSE_BORDER_FACTORY_CLASS = "o.Ge"',
-            'COMPOSE_BORDER_STROKE_FACTORY_CLASS = "o.Gj"',
-            'COMPOSE_ARRANGEMENT_SPACED_CLASS = "o.NA$i"',
-            'COMPOSE_PADDING_ELEMENT_CLASS = "o.OT"',
-            'COMPOSE_PADDING_VALUES_CLASS = "o.Pa"',
-            'VIEW_OUTLINE_PROVIDER_DSM_CLASS = "o.dSM"',
-            'VIEW_OUTLINE_PROVIDER_GTY_CLASS = "o.gTY"',
-            'VIEW_OUTLINE_PROVIDER_GUO_CLASS = "o.gUO"',
-            'VIEW_IMAGE_BORDER_DRAWABLE_CLASS = "o.gUi"',
-            'BUTTON_DRAWABLE_CLASS = "o.gTJ"',
-            'EPOXY_SPACING_DECORATOR_CLASS = "o.bXm"',
-            'NETFLIX_TEXT_VIEW_CLASS = "o.gTW"',
-            'COMPOSE_TYPOGRAPHY_RESOLVER_CLASS = "o.fDL"',
-            'VIEW_TYPOGRAPHY_RESOLVER_CLASS = "o.fRJ"',
-            'SNAPSHOT_STATE_FACTORY_CLASS = "o.ayz"',
+        # All Netflix implementation names are discovered at runtime.
+        for line in engine.splitlines():
+            if "static final String" in line or "static final int" in line:
+                self.assertNotRegex(line, r'"(?:o\.|com\.netflix\.)')
+        runtime_symbols = Path(
+            "app/src/main/java/dev/projectscarlet/hooks/NetflixRuntimeSymbols.java"
+        ).read_text(encoding="utf-8")
+        for key in (
+            "SYM_COMPOSE_CORNER_CLASS",
+            "SYM_COMPOSE_BORDER_NODE_CLASS",
+            "SYM_COMPOSE_PADDING_ELEMENT_CLASS",
+            "SYM_EPOXY_SPACING_DECORATOR_CLASS",
+            "SYM_VIEW_OUTLINE_PROVIDER_CLASS",
+            "SYM_NETFLIX_IMAGE_BORDER_CLASS",
+            "SYM_COMPOSE_TEXT_STYLE_CLASS",
+            "SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS",
         ):
-            with self.subTest(constant=constant):
-                self.assertIn(constant, engine)
+            with self.subTest(runtime_symbol=key):
+                self.assertIn(key, runtime_symbols)
+
 
 
 class NetflixUiDeclutterContractTests(unittest.TestCase):
@@ -876,17 +876,11 @@ class NetflixUiDeclutterContractTests(unittest.TestCase):
         self.assertIn('", momentsEnabled=", ", isMomentsForAdsPlanEnabled=", sbA, this.u, this.t', ntd)
         self.assertIn('", liveInteractiveMomentsEnabled=", ", areAnimationsEnabled=", sbA, this.k, this.q', ntd)
 
-        for sym in (
-            "SYM_MOMENTS_FEATURES_CLASS",
-            "SYM_MOMENTS_FEATURES_ENABLED_METHOD",
-            "SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS",
-            "SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD",
-            "SYM_PLAYER_FEATURE_FLAGS_CLASS",
-            "SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD",
-            "SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD",
-        ):
-            with self.subTest(symbol=sym):
-                self.assertIn(sym, declutter)
+        self.assertIn("SYM_PLAYER_FEATURE_FLAGS_CLASS", declutter)
+        self.assertIn("SYM_PLAYER_FEATURE_FLAGS_CONSTRUCTOR", declutter)
+        self.assertIn("getConstructorTarget", declutter)
+        self.assertIn("arguments[2] = Boolean.FALSE", declutter)
+        self.assertIn("arguments[3] = Boolean.FALSE", declutter)
 
 
 class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
@@ -900,9 +894,6 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         cls.theme_engine = THEME_ENGINE.read_text(encoding="utf-8")
         cls.ui_declutter = UI_DECLUTTER.read_text(encoding="utf-8")
         cls.scarlet_module = SCARLET_MODULE.read_text(encoding="utf-8")
-        cls.netflix_build = NETFLIX_BUILD.read_text(encoding="utf-8")
-        cls.mapping_profile = NETFLIX_MAPPING_PROFILE.read_text(encoding="utf-8")
-        cls.build_registry = NETFLIX_BUILD_REGISTRY.read_text(encoding="utf-8")
         cls.scarlet_config = SCARLET_CONFIG.read_text(encoding="utf-8")
         cls.main_activity = MAIN_ACTIVITY.read_text(encoding="utf-8")
         cls.theme_editor_activity = THEME_EDITOR_ACTIVITY.read_text(encoding="utf-8")
@@ -1050,16 +1041,12 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
 
         # #FF000000 player letterboxing protections remain intact in NetflixThemeEngine
         for token in (
-            'PLAYER_ACTIVITY_CLASS = "com.netflix.mediaclient.ui.player.PlayerActivity"',
-            'NON_MEMBER_PLAYER_ACTIVITY_CLASS = "o.ngu"',
-            'LIGHTBOX_ACTIVITY_CLASS = "o.mao"',
-            'PLAYLIST_VIDEO_VIEW_CLASS = "o.jfT"',
-            'SIMPLE_VIDEO_VIEW_CLASS = "o.jfX"',
-            "PLAYER_FRAGMENT_ROOT_ID = 0x7f0b00a8;",
             "LETTERBOX_COLOR = 0xFF000000;",
             "public static boolean isVideoPlayerClassName(",
             "public static int resolveWindowBackgroundColor(",
             "public static int resolvePlayerRootBackgroundColor(",
+            "NetflixRuntimeSymbols.SYM_PLAYER_ACTIVITY_CLASS",
+            "NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS",
         ):
             with self.subTest(letterbox_token=token):
                 self.assertIn(token, self.theme_engine)
@@ -1097,10 +1084,22 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("DexKitBridge.create(apkPath)", resolver)
         self.assertIn("HydrationRequestObservation(locationMs=", resolver)
         self.assertIn("PlayerPaused(pauseAdsPlayerData=", resolver)
-        self.assertIn("matches.size() == 1", resolver)
-        self.assertIn("Method validateMethod(MethodData data", resolver)
-        self.assertIn("data.getMethodInstance(classLoader)", resolver)
-        self.assertIn("findUniqueListField", resolver)
+        self.assertIn("matches.size() != 1", resolver)
+        self.assertIn("uniqueClass(bridge, classLoader, VOD_INGEST_ANCHOR)", resolver)
+        self.assertIn("enclosingOwner(vodAnchorClass)", resolver)
+        self.assertIn("findUniqueVodIngestMethod", resolver)
+        self.assertIn("hasAdBreaksListField", resolver)
+        self.assertIn("findAdBreaksListField", resolver)
+        self.assertIn("findUniqueBrokerSkipMethod", resolver)
+        self.assertIn("ingestOwner.getName().equals(field.getTypeName())", resolver)
+        self.assertIn("PINOT_SERVER_ELEMENT_ANCHOR", resolver)
+        self.assertIn("CONTENT_MENU_BUILDER_ANCHOR", resolver)
+        self.assertIn("SYM_BOTTOM_TAB_IMPLEMENTATION_CLASS_PREFIX", resolver)
+        self.assertIn("discoverMomentsFlagFields", resolver)
+        self.assertIn("findUniqueDeclaredConstructor", resolver)
+        self.assertIn("isPlayerFeatureFlagsConstructor", resolver)
+        self.assertIn("SYM_PLAYER_FEATURE_FLAGS_CONSTRUCTOR", resolver)
+        self.assertIn('"pauseAdPayloadField"', resolver)
         self.assertIn("public final Method vodIngestMethod", resolver)
         self.assertIn("public final Map<String, Class<?>> resolvedClasses", resolver)
         self.assertIn("resolvedClasses.put(symbol, resolved)", resolver)
@@ -1117,7 +1116,8 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
             "BorderModifierNodeElement(width=",
             "PaddingValues(start=",
             "NetflixButtonAttributes(strokeColor=",
-            "PinotSectionData(__typename=",
+            "PinotSectionServerElement(data=",
+            "PinotCompositeSectionData(type=",
             "ComposeLolomoBackgroundControllerImpl",
             "PlayerUiState(topBarState=",
             "PlayerTopBarState(isVisible=",
@@ -1141,8 +1141,10 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
             self.assertNotIn("NetflixMappingProfile", hook)
 
         self.assertNotIn("NetflixBuildRegistry", self.scarlet_module)
+        self.assertIn("owner.getDeclaredMethods()", resolver)
         self.assertIn("getMethodInstance(classLoader)", resolver)
         self.assertIn("computeDexFingerprint(apkPath)", resolver)
+        self.assertIn("sha256File(apkPath)", resolver)
         self.assertIn('"classes4.dex"', resolver)
         self.assertIn("resolveModuleNativeLibDir()", self.scarlet_module)
         # Remote preferences are read-only inside target processes in libxposed API 102.
@@ -1150,7 +1152,21 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("writeLocalDiscoveryCache(", self.scarlet_module)
         self.assertIn("readLocalDiscoveryCache(", self.scarlet_module)
 
-        self.assertIn('implementation("org.luckypray:dexkit:2.3.1")', self.build_gradle)
+        # Runtime cache and UI-declutter discovery must be semantic, version-independent,
+        # and validated against the full Pinot element contract.
+        self.assertIn("RUNTIME_CACHE_SCHEMA = 9", resolver)
+        self.assertIn("isCurrentCacheSchema(cachedSymbolsJson)", resolver)
+        self.assertIn("resolveDeppElementTypeMethod", resolver)
+        self.assertIn("findUniqueListContainerInterface", resolver)
+        self.assertIn("isListOfElementBase", resolver)
+        self.assertIn("resolveUniqueDeppSkipMethod", resolver)
+        self.assertIn("java.util.Set.class.isAssignableFrom(field.getType())", resolver)
+        self.assertIn("method.getReturnType().isInterface()", resolver)
+        self.assertIn("resolveBottomTabVisibilityMethod", resolver)
+        self.assertNotIn("AdBreakRequestResultCallbackWithSink", resolver)
+        self.assertIn("collectInterfaces(concreteElement, interfaces)", resolver)
+
+        self.assertIn('implementation("org.luckypray:dexkit:2.3.0")', self.build_gradle)
         self.assertIn("NetflixRuntimeDiscovery.resolve(", self.scarlet_module)
         self.assertIn("PREF_RUNTIME_DISCOVERY_FINGERPRINT", self.scarlet_module)
         self.assertIn("PREF_RUNTIME_DISCOVERY_CACHE", self.scarlet_module)
@@ -1166,8 +1182,8 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
             with self.subTest(legacy_registry_fallback=path):
                 self.assertNotIn("NetflixBuildRegistry", hook_src)
 
-        # Ad hooks consume executable objects directly; remaining engines are still
-        # on the compatibility adapter and keep their fail-closed profile check.
+        # Every active engine consumes the immutable runtime target set. No legacy
+        # mapping profile or registry remains in production hook code.
         for name, src in (
             ("VodAdBreakBlocker", self.vod_blocker),
             ("PauseAdBlocker", self.pause_blocker),
@@ -1177,14 +1193,13 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
                 install_body = _extract_method_body(src, r"private void install\(\)")
                 self.assertNotIn("NetflixMappingProfile", install_body)
                 self.assertIn("module.hook(", install_body)
-                self.assertIn("DexKit", install_body)
 
         # Theme, UI declutter, QoL, and callback probe all consume live NetflixRuntimeTargets.
         theme_install = _extract_method_body(self.theme_engine, r"private void install\(\)")
         self.assertIn("NetflixRuntimeTargets targets = runtimeTargets", theme_install)
         self.assertIn("targets.getMethodTarget(", theme_install)
-        self.assertNotIn("NetflixMappingProfile profile = resolveActiveProfile();", theme_install)
-        self.assertNotIn("currentProfileOrDefault()", self.theme_engine)
+        self.assertNotIn("NetflixMappingProfile", self.theme_engine)
+        self.assertNotIn("NetflixBuildRegistry", self.theme_engine)
         self.assertNotIn("APP_COLOR_RES_PREFIX", self.theme_engine)
         self.assertIn("targets.playerRootViewId", self.theme_engine)
         self.assertIn("targets.getResourceColorRoles()", self.theme_engine)
@@ -1194,18 +1209,26 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertNotIn('getStaticFieldValue(fontFamilyClass, "c")', self.theme_engine)
 
         ui_install = _extract_method_body(self.ui_declutter, r"private void install\(\)")
-        self.assertIn("NetflixRuntimeTargets targets = runtimeTargets;", ui_install)
-        self.assertRegex(ui_install, r"if \(targets == null && profile == null\)\s*\{[^}]*return;")
+        self.assertIn("NetflixRuntimeTargets profile = resolveRuntimeTargets();", ui_install)
+        self.assertRegex(ui_install, r"if \(profile == null\)\s*\{[^}]*return;")
+        self.assertIn("profile.hasDeclutterSymbols()", ui_install)
 
         qol_src = (HOOKS_DIR / "NetflixQolEngine.java").read_text(encoding="utf-8")
         reconcile_body = _extract_method_body(qol_src, r"private synchronized void reconcileHooks\(\)")
-        self.assertIn("NetflixRuntimeTargets targets = runtimeTargets;", reconcile_body)
-        self.assertIn("if ((targets == null && profile == null) ||", reconcile_body)
+        self.assertIn("NetflixRuntimeTargets profile = resolveRuntimeTargets();", reconcile_body)
+        self.assertIn("if (profile == null ||", reconcile_body)
+        for hook in (self.theme_engine, self.ui_declutter, qol_src):
+            self.assertNotIn("NetflixMappingProfile", hook)
+            self.assertNotIn("NetflixBuildRegistry", hook)
 
-        callback_src = (HOOKS_DIR / "AdBreakCallbackProbe.java").read_text(encoding="utf-8")
-        callback_install = _extract_method_body(callback_src, r"private void install\(\)")
-        self.assertIn("NetflixRuntimeTargets targets = runtimeTargets;", callback_install)
-        self.assertRegex(callback_install, r"if \(targets == null && profile == null\)\s*\{[^}]*return;")
+        # Feature engines consume the already-bound Class/Method/Field objects; only
+        # stable public framework interfaces may still be loaded by their declared name.
+        self.assertIn("profile.getClassTarget(", self.ui_declutter)
+        self.assertIn("profile.getMethodTarget(", self.ui_declutter)
+        self.assertIn("targets.getFieldTarget(", self.ui_declutter)
+        self.assertNotIn("requireSymbol(profile", self.ui_declutter)
+        self.assertIn("profile.getClassTarget(", qol_src)
+        self.assertNotIn("profile.getSymbol(NetflixRuntimeSymbols.SYM_PLAYER_", qol_src)
 
     def test_runtime_discovery_cache_and_pr_build_artifact(self) -> None:
         self.assertIn('PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache"', self.scarlet_config)
@@ -1369,79 +1392,34 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertIn("__pycache__/", gitignore_lines)
         self.assertIn("*.log", gitignore_lines)
 
-        # Registry sync, APK fetcher, index.json, and updater workflow exist and are valid.
-        for path in (
-            SYNC_REGISTRY_TOOL,
-            FETCH_APK_TOOL,
-            MAPPINGS_INDEX_JSON,
-            UPDATE_MAPPINGS_WORKFLOW,
-            ANDROID_BUILD_WORKFLOW,
-        ):
-            with self.subTest(exists=str(path)):
-                self.assertTrue(path.is_file(), f"Missing required automation file: {path}")
+        # Runtime discovery replaces the versioned registry/update pipeline.
+        self.assertTrue(FETCH_APK_TOOL.is_file())
+        self.assertTrue(ANDROID_BUILD_WORKFLOW.is_file())
+        self.assertFalse(SYNC_REGISTRY_TOOL.exists())
+        self.assertFalse(MAPPINGS_INDEX_JSON.exists())
+        self.assertFalse(UPDATE_MAPPINGS_WORKFLOW.exists())
+        self.assertFalse(Path("tools/update_netflix_mappings.py").exists())
+        self.assertFalse(Path("app/src/main/java/dev/projectscarlet/hooks/NetflixBuildRegistry.java").exists())
+        self.assertFalse(Path("app/src/main/java/dev/projectscarlet/hooks/NetflixMappingProfile.java").exists())
 
-        index_data = json.loads(MAPPINGS_INDEX_JSON.read_text(encoding="utf-8"))
-        self.assertEqual(1, index_data.get("schemaVersion"))
-        profiles = index_data.get("profiles")
-        self.assertIsInstance(profiles, list)
-        self.assertGreaterEqual(len(profiles), 1)
-        latest = profiles[0]
-        self.assertEqual(latest.get("versionName"), index_data.get("latestVersionName"))
-        self.assertEqual(latest.get("versionCode"), index_data.get("latestVersionCode"))
-        self.assertEqual(latest.get("classes4Sha256"), index_data.get("latestClasses4Sha256"))
-        for entry in profiles:
-            self.assertGreaterEqual(entry.get("symbolCount", 0), 86)
-            self.assertLessEqual(entry.get("symbolCount", 0), 101)
-            self.assertGreater(entry.get("colorCount", 0), 0)
-        profile_993 = next(
-            (p for p in profiles if p.get("file") == "netflix-9.93.0-74889.json"),
-            None,
-        )
-        self.assertIsNotNone(profile_993, "Canonical netflix-9.93.0-74889.json missing from mappings/index.json")
-        self.assertEqual("9.93.0", profile_993.get("versionName"))
-        self.assertEqual(74889, profile_993.get("versionCode"))
-        self.assertEqual(EXPECTED_CLASSES4_SHA256, profile_993.get("classes4Sha256"))
-        self.assertEqual(87, profile_993.get("symbolCount"))
-        self.assertEqual(164, profile_993.get("colorCount"))
-
-        updater_yml = UPDATE_MAPPINGS_WORKFLOW.read_text(encoding="utf-8")
-        for expected_snippet in (
-            "workflow_dispatch:",
-            "schedule:",
-            "tools/fetch_netflix_apk.py",
-            "tools/update_netflix_mappings.py",
-            "tools/sync_netflix_registry.py --check",
-            "sha256sum --check",
-            "python3 -m unittest discover -s tests -v",
-            ":app:testDebugUnitTest :app:assembleDebug",
-        ):
-            with self.subTest(updater_snippet=expected_snippet):
-                self.assertIn(expected_snippet, updater_yml)
-
-        # android-build.yml still runs Python tests, JVM unit tests, debug APK assembly, and prerelease publishing.
         android_yml = ANDROID_BUILD_WORKFLOW.read_text(encoding="utf-8")
         for expected_snippet in (
             "tests/test_netflix_993_playgraph_signatures.py",
             "tests/test_netflix_993_adblock_contracts.py",
-            "tests/test_update_netflix_mappings.py",
             ":app:testDebugUnitTest",
             ":app:assembleDebug",
-            "gh release create",
-            "--prerelease",
+            "actions/upload-artifact@v4",
         ):
             with self.subTest(android_build_snippet=expected_snippet):
                 self.assertIn(expected_snippet, android_yml)
 
-        # Automation tools and workflows never reference isolated processes.
-        for label, path in (
-            ("tools/sync_netflix_registry.py", SYNC_REGISTRY_TOOL),
-            ("tools/fetch_netflix_apk.py", FETCH_APK_TOOL),
-            (".github/workflows/update-netflix-mappings.yml", UPDATE_MAPPINGS_WORKFLOW),
-        ):
+        # Runtime analysis automation must not reintroduce a version/hash mapping registry.
+        for path in Path(".github/workflows").glob("*.yml"):
             content = path.read_text(encoding="utf-8")
-            for forbidden in ("dQb", "dQc", "dQh", "classes6.dex"):
-                with self.subTest(file=label, forbidden=forbidden):
-                    self.assertNotIn(forbidden, content)
+            with self.subTest(workflow=str(path)):
+                self.assertNotIn("update_netflix_mappings.py", content)
+                self.assertNotIn("sync_netflix_registry.py", content)
+
 
 
 if __name__ == "__main__":

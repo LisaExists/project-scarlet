@@ -14,6 +14,8 @@ public final class NetflixRuntimeSymbols {
     public static final String SYM_PAUSE_AD_EVENT_CLASS = "pauseAdEventClass";
     public static final String SYM_PAUSE_AD_METADATA_CLASS = "pauseAdMetadataClass";
     public static final String SYM_AD_BREAK_CALLBACK_CLASS = "adBreakCallbackClass";
+    public static final String SYM_AD_BREAK_CALLBACK_CLASS_PREFIX = "adBreakCallbackImplementation";
+    public static final String SYM_AD_BREAK_RESULT_ENVELOPE_CLASS = "adBreakResultEnvelopeClass";
     public static final String SYM_AD_PLAYGRAPH_BROKER_CLASS = "adPlaygraphBrokerClass";
     public static final String SYM_HAWKINS_COLOR_CLASS = "hawkinsColorClass";
     public static final String SYM_HAWKINS_COLOR_METHOD = "hawkinsColorMethod";
@@ -71,6 +73,7 @@ public final class NetflixRuntimeSymbols {
     public static final String SYM_PLAYER_VIDEO_SURFACE_CLASS = "playerVideoSurfaceClass";
     public static final String SYM_PLAYER_VIDEO_CANVAS_CLASS = "playerVideoCanvasClass";
     public static final String SYM_DEPP_ELEMENT_BASE_CLASS = "deppElementBaseClass";
+    public static final String SYM_PINOT_SERVER_ELEMENT_CLASS = "pinotServerElementClass";
     public static final String SYM_DEPP_ELEMENT_TYPE_METHOD = "deppElementTypeMethod";
     public static final String SYM_DEPP_ELEMENT_DATA_METHOD = "deppElementDataMethod";
     public static final String SYM_DEPP_CONTAINER_INTERFACE = "deppContainerInterface";
@@ -78,6 +81,7 @@ public final class NetflixRuntimeSymbols {
     public static final String SYM_DEPP_FILTER_REGISTRY_CLASS = "deppFilterRegistryClass";
     public static final String SYM_DEPP_FILTER_SKIP_METHOD = "deppFilterSkipMethod";
     public static final String SYM_PINOT_SECTION_DATA_CLASS = "pinotSectionDataClass";
+    public static final String SYM_PINOT_LOGGING_DATA_CLASS = "pinotLoggingDataClass";
     public static final String SYM_PINOT_SECTION_LOGGING_FIELD = "pinotSectionLoggingField";
     public static final String SYM_PINOT_LOGGING_FEATURE_FIELD = "pinotLoggingFeatureField";
     public static final String SYM_BILLBOARD_BG_CONTROLLER_CLASS = "billboardBgControllerClass";
@@ -86,13 +90,17 @@ public final class NetflixRuntimeSymbols {
     public static final String SYM_BOTTOM_TAB_CLIPS_CLASS = "bottomTabClipsClass";
     public static final String SYM_BOTTOM_TAB_UP_NEXT_CLASS = "bottomTabUpNextClass";
     public static final String SYM_BOTTOM_TAB_VISIBLE_METHOD = "bottomTabVisibleMethod";
+    public static final String SYM_BOTTOM_TAB_INTERFACE_CLASS = "bottomTabInterfaceClass";
+    public static final String SYM_BOTTOM_TAB_IMPLEMENTATION_CLASS_PREFIX = "bottomTabImplementation";
     public static final String SYM_CONTENT_BAR_BUILDER_CLASS = "contentBarBuilderClass";
     public static final String SYM_CONTENT_BAR_BUILDER_METHOD = "contentBarBuilderMethod";
+    public static final String SYM_GENRE_ITEM_IDENTIFIER_METHOD = "genreItemIdentifierMethod";
     public static final String SYM_MOMENTS_FEATURES_CLASS = "momentsFeaturesClass";
     public static final String SYM_MOMENTS_FEATURES_ENABLED_METHOD = "momentsFeaturesEnabledMethod";
     public static final String SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS = "playerFeatureFlagsBuilderClass";
     public static final String SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD = "playerFeatureFlagsBuilderMethod";
     public static final String SYM_PLAYER_FEATURE_FLAGS_CLASS = "playerFeatureFlagsClass";
+    public static final String SYM_PLAYER_FEATURE_FLAGS_CONSTRUCTOR = "playerFeatureFlagsConstructor";
     public static final String SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD = "playerFeatureFlagsMomentsField";
     public static final String SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD = "playerFeatureFlagsAdsMomentsField";
     public static final String SYM_PLAYER_UI_STATE_CLASS = "playerUiStateClass";

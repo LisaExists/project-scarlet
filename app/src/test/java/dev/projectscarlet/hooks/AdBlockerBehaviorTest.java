@@ -6,32 +6,21 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
 import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 /**
  * Behavioral unit tests for Project Scarlet's VOD ad blocker, pause-ad blocker,
- * and exact-build fail-closed gate.
+ * and runtime-target-independent behavior.
  */
 public final class AdBlockerBehaviorTest {
-
-    @Rule
-    public final TemporaryFolder tempFolder = new TemporaryFolder();
 
     /** Synthetic stand-in for Netflix's {@code o.jCc} (manifest AdBreak). */
     private static final class FakeAdBreak {
@@ -339,108 +328,7 @@ public final class AdBlockerBehaviorTest {
         );
     }
 
-    @Test
-    public void runtimeTargetsExposeExpectedAdblockAndProbeKeys() throws Exception {
-        Map<String, Class<?>> classes = new HashMap<>();
-        classes.put("vodAdvertsClass", FakeAdverts.class);
-        classes.put("adPlaygraphBreakClass", FakeAdBreak.class);
-        classes.put("pauseAdEventClass", FakePauseAdsPlayerData.class);
-        classes.put(NetflixMappingProfile.SYM_AD_BREAK_CALLBACK_CLASS, Runnable.class);
+    // Runtime target contracts are covered by DexKit resolver tests; no obfuscated names are pinned here.
 
-        Map<String, Field> fields = new HashMap<>();
-        fields.put("vodAdBreaksField", FakeAdverts.class.getDeclaredField("adBreaks"));
-        fields.put("vodAdBreakLocationField", FakeAdBreak.class.getDeclaredField("locationMs"));
-        fields.put("vodAdBreakPrerollField", FakeAdBreak.class.getDeclaredField("isPreroll"));
-        fields.put("vodAdBreakAdsField", FakeAdBreak.class.getDeclaredField("ads"));
-        fields.put("adPlaygraphBreakLocationField", FakeAdBreak.class.getDeclaredField("locationMs"));
-        fields.put("adPlaygraphBreakSegmentsField", FakeAdBreak.class.getDeclaredField("ads"));
-        fields.put("pauseAdPayloadField", FakePauseAdsPlayerData.class.getDeclaredField("videoId"));
 
-        Map<String, java.lang.reflect.Method> methods = new HashMap<>();
-        methods.put("adBreakCallbackRunMethod", Runnable.class.getDeclaredMethod("run"));
-
-        NetflixRuntimeTargets targets = new NetflixRuntimeTargets(
-                classes,
-                methods,
-                fields,
-                Collections.emptyMap(),
-                Collections.emptyMap(),
-                0x7f0b00a8
-        );
-
-        assertSame(FakeAdverts.class, targets.getClassTarget("vodAdvertsClass"));
-        assertSame(FakeAdBreak.class, targets.getClassTarget("adPlaygraphBreakClass"));
-        assertSame(FakePauseAdsPlayerData.class, targets.getClassTarget("pauseAdEventClass"));
-        assertEquals(
-                FakePauseAdsPlayerData.class.getDeclaredField("videoId"),
-                targets.getFieldTarget("pauseAdPayloadField")
-        );
-        assertEquals(
-                FakeAdBreak.class.getDeclaredField("locationMs"),
-                targets.getFieldTarget("adPlaygraphBreakLocationField")
-        );
-        assertEquals(
-                Runnable.class.getDeclaredMethod("run"),
-                targets.getMethodTarget("adBreakCallbackRunMethod")
-        );
-        assertEquals(0x7f0b00a8, targets.playerRootViewId);
-    }
-
-    // -------------------------------------------------------------------------
-    // Exact-build fail-closed gate (Netflix993Build.matches)
-    // -------------------------------------------------------------------------
-
-    @Test
-    public void netflix993Build_pinsExactClasses4Sha256() {
-        assertEquals(
-                "46240b89fcc0924457f4776784edc176b4c9f092d371e52f370734e573601d76",
-                Netflix993Build.CLASSES4_SHA256
-        );
-    }
-
-    @Test
-    public void netflix993Build_failsClosedOnNullEmptyAndMissingPath() {
-        assertFalse(Netflix993Build.matches(null));
-        assertFalse(Netflix993Build.matches(""));
-        assertFalse(Netflix993Build.matches(
-                new File(tempFolder.getRoot(), "does-not-exist.apk").getAbsolutePath()
-        ));
-    }
-
-    @Test
-    public void netflix993Build_failsClosedOnCorruptNonZipFile() throws IOException {
-        File corruptApk = tempFolder.newFile("corrupt.apk");
-        try (FileOutputStream out = new FileOutputStream(corruptApk)) {
-            out.write("not a zip archive".getBytes(StandardCharsets.UTF_8));
-        }
-        assertFalse(Netflix993Build.matches(corruptApk.getAbsolutePath()));
-    }
-
-    @Test
-    public void netflix993Build_failsClosedWhenClasses4DexIsMissing() throws IOException {
-        File apk = tempFolder.newFile("missing-classes4.apk");
-        writeZip(apk, Collections.singletonMap("classes.dex", "dummy-dex".getBytes(StandardCharsets.UTF_8)));
-        assertFalse(Netflix993Build.matches(apk.getAbsolutePath()));
-    }
-
-    @Test
-    public void netflix993Build_failsClosedWhenClasses4DexHashMismatches() throws IOException {
-        File apk = tempFolder.newFile("wrong-build.apk");
-        Map<String, byte[]> entries = new HashMap<>();
-        entries.put("classes.dex", "primary-dex".getBytes(StandardCharsets.UTF_8));
-        entries.put("classes4.dex", "netflix-9.94.0-different-dex".getBytes(StandardCharsets.UTF_8));
-        writeZip(apk, entries);
-
-        assertFalse(Netflix993Build.matches(apk.getAbsolutePath()));
-    }
-
-    private static void writeZip(File target, Map<String, byte[]> entries) throws IOException {
-        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(target))) {
-            for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
-                zip.putNextEntry(new ZipEntry(entry.getKey()));
-                zip.write(entry.getValue());
-                zip.closeEntry();
-            }
-        }
-    }
 }
