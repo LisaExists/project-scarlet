@@ -1154,7 +1154,7 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
 
         # Runtime cache and UI-declutter discovery must be semantic, version-independent,
         # and validated against the full Pinot element contract.
-        self.assertIn("RUNTIME_CACHE_SCHEMA = 9", resolver)
+        self.assertIn("RUNTIME_CACHE_SCHEMA = 10", resolver)
         self.assertIn("isCurrentCacheSchema(cachedSymbolsJson)", resolver)
         self.assertIn("resolveDeppElementTypeMethod", resolver)
         self.assertIn("findUniqueListContainerInterface", resolver)

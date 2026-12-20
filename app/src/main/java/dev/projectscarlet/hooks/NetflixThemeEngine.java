@@ -523,21 +523,27 @@ public final class NetflixThemeEngine {
                     NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE);
             Method viewResolveAppearance = targets.getMethodTarget(
                     NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI);
-            if (composeResolve == null || viewResolveDark == null || viewResolveAppearance == null) {
+            if (composeResolve == null || viewResolveAppearance == null) {
                 throw new IllegalStateException("DexKit did not resolve the core Hawkins color methods");
             }
             Class<?>[] composeParams = composeResolve.getParameterTypes();
-            Class<?>[] viewDarkParams = viewResolveDark.getParameterTypes();
             Class<?>[] viewAppearanceParams = viewResolveAppearance.getParameterTypes();
             if (composeResolve.getReturnType() != long.class || composeParams.length != 2
-                    || viewResolveDark.getReturnType() != int.class || viewDarkParams.length != 1
                     || viewResolveAppearance.getReturnType() != int.class
                     || viewAppearanceParams.length != 3
-                    || viewDarkParams[0] != viewAppearanceParams[0]) {
+                    || composeParams[0] != viewAppearanceParams[0]
+                    || viewAppearanceParams[2] != int.class) {
                 throw new IllegalStateException("Hawkins color executable targets failed signature validation");
             }
+            if (viewResolveDark != null) {
+                Class<?>[] viewDarkParams = viewResolveDark.getParameterTypes();
+                if (viewResolveDark.getReturnType() != int.class || viewDarkParams.length != 1
+                        || viewDarkParams[0] != viewAppearanceParams[0]) {
+                    throw new IllegalStateException("Hawkins single-arg view color target failed signature validation");
+                }
+            }
 
-            Class<?> tokenColorClass = viewDarkParams[0];
+            Class<?> tokenColorClass = viewAppearanceParams[0];
             Class<?> appearanceClass = viewAppearanceParams[1];
             Class<?> composerClass = composeParams[1];
             if (appearanceClass.isPrimitive() || composerClass.isPrimitive()) {
@@ -584,20 +590,22 @@ public final class NetflixThemeEngine {
                 }
             }));
 
-            pending.add(module.hook(viewResolveDark).intercept(chain -> {
-                Object result = chain.proceed();
-                if (isInsideScarletHud()) return result;
-                ScarletTheme theme = effectiveTheme();
-                if (theme == null || !(result instanceof Integer)) return result;
-                String tokenName = readTokenName(chain.getArgs().get(0));
-                if (tokenName == null) return result;
-                int originalArgb = (Integer) result;
-                Integer mapped = theme.resolveHawkinsToken(
-                        tokenName, originalArgb, !isVideoPlayerResumed());
-                if (mapped == null || mapped == originalArgb) return result;
-                logBounded("view_dark token=" + tokenName);
-                return mapped;
-            }));
+            if (viewResolveDark != null) {
+                pending.add(module.hook(viewResolveDark).intercept(chain -> {
+                    Object result = chain.proceed();
+                    if (isInsideScarletHud()) return result;
+                    ScarletTheme theme = effectiveTheme();
+                    if (theme == null || !(result instanceof Integer)) return result;
+                    String tokenName = readTokenName(chain.getArgs().get(0));
+                    if (tokenName == null) return result;
+                    int originalArgb = (Integer) result;
+                    Integer mapped = theme.resolveHawkinsToken(
+                            tokenName, originalArgb, !isVideoPlayerResumed());
+                    if (mapped == null || mapped == originalArgb) return result;
+                    logBounded("view_dark token=" + tokenName);
+                    return mapped;
+                }));
+            }
 
             pending.add(module.hook(viewResolveAppearance).intercept(chain -> {
                 Object result = chain.proceed();

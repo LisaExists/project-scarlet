@@ -71,7 +71,7 @@ public final class NetflixRuntimeDiscovery {
     private static final String PINOT_COMPOSITE_ELEMENT_ANCHOR =
             "PinotCompositeSectionData(type=";
     private static final String CONTENT_MENU_BUILDER_ANCHOR = "contentMenu";
-    private static final int RUNTIME_CACHE_SCHEMA = 9;
+    private static final int RUNTIME_CACHE_SCHEMA = 10;
     private static final String BOTTOM_TAB_INTERFACE =
             "com.netflix.android.widgetry.widget.tabs.BottomTab";
     private static final String PLAYER_ACTIVITY_NAME =
@@ -312,12 +312,8 @@ public final class NetflixRuntimeDiscovery {
 
         // Hawkins token resolvers. These strings are emitted by the token classes'
         // stable diagnostic paths and are independent of R8-assigned class/member names.
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_CLASS, symbols, resolvedClasses,
-                "Could not find base color values");
-        putUniqueClassByStrings(bridge, classLoader,
-                NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_CLASS, symbols, resolvedClasses,
-                "Could not find dark color values for base theme");
+        runGuarded(() -> discoverHawkinsColorClass(bridge, classLoader, symbols, resolvedClasses));
+        runGuarded(() -> discoverHawkinsViewColorClass(bridge, classLoader, symbols, resolvedClasses));
         putUniqueClassByStrings(bridge, classLoader,
                 NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_CLASS, symbols, resolvedClasses,
                 "Could not find base dimension values");
@@ -877,18 +873,7 @@ public final class NetflixRuntimeDiscovery {
         // Hawkins Compose and Android View color resolvers.
         runGuarded(() -> {
             Class<?> hawkinsColor = classes.get(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_CLASS);
-            Method composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
-                Class<?>[] p = m.getParameterTypes();
-                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
-                        && p.length == 2 && !p[0].isPrimitive() && p[1].isInterface();
-            });
-            if (composeColor == null && hawkinsColor != null) {
-                composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
-                    Class<?>[] p = m.getParameterTypes();
-                    return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
-                            && p.length == 2 && p[0].getName().contains("Token") && p[1].isInterface();
-                });
-            }
+            Method composeColor = resolveHawkinsComposeColorMethod(hawkinsColor);
             putMethod(symbols, methods, NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_METHOD, composeColor);
             Class<?> composerClass = composeColor == null ? null : composeColor.getParameterTypes()[1];
             if (composerClass != null) {
@@ -918,12 +903,7 @@ public final class NetflixRuntimeDiscovery {
             Class<?> tokenColor = singleColor != null
                     ? singleColor.getParameterTypes()[0] : composeTokenColor;
             if (tokenColor != null) classes.put("hawkinsTokenColorClass", tokenColor);
-            Method multiColor = findUniqueDeclaredMethod(viewColor, m -> {
-                Class<?>[] p = m.getParameterTypes();
-                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == int.class
-                        && p.length == 3 && p[0] == tokenColor && !p[1].isPrimitive()
-                        && p[2] == int.class;
-            });
+            Method multiColor = resolveHawkinsViewMultiColor(viewColor, tokenColor);
             putMethod(symbols, methods,
                     NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI, multiColor);
             if (multiColor != null) {
@@ -1698,6 +1678,23 @@ public final class NetflixRuntimeDiscovery {
         }
     }
 
+    static Method resolveHawkinsComposeColorMethod(Class<?> hawkinsColor) {
+        if (hawkinsColor == null) return null;
+        Method composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
+            Class<?>[] p = m.getParameterTypes();
+            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
+                    && p.length == 2 && !p[0].isPrimitive() && p[1].isInterface();
+        });
+        if (composeColor == null) {
+            composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
+                        && p.length == 2 && p[0].getName().contains("Token") && p[1].isInterface();
+            });
+        }
+        return composeColor;
+    }
+
     static Method resolveHawkinsViewSingleColor(Class<?> viewColor, Class<?> composeTokenColor) {
         if (viewColor == null) return null;
         if (composeTokenColor != null) {
@@ -1719,6 +1716,23 @@ public final class NetflixRuntimeDiscovery {
             return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == int.class
                     && p.length == 1 && !p[0].isPrimitive();
         });
+    }
+
+    static Method resolveHawkinsViewMultiColor(Class<?> viewColor, Class<?> tokenColor) {
+        if (viewColor == null || tokenColor == null) return null;
+        return findUniqueDeclaredMethod(viewColor, m -> {
+            Class<?>[] p = m.getParameterTypes();
+            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == int.class
+                    && p.length == 3 && p[0] == tokenColor && !p[1].isPrimitive()
+                    && p[2] == int.class;
+        });
+    }
+
+    static boolean isHawkinsViewColorResolverClass(Class<?> candidate, Class<?> composeTokenColor) {
+        if (candidate == null) return false;
+        Method single = resolveHawkinsViewSingleColor(candidate, composeTokenColor);
+        Class<?> tokenColor = single != null ? single.getParameterTypes()[0] : composeTokenColor;
+        return resolveHawkinsViewMultiColor(candidate, tokenColor) != null;
     }
 
     static Method resolveBottomTabVisibilityMethod(Class<?> bottomTab) {
@@ -2758,6 +2772,93 @@ public final class NetflixRuntimeDiscovery {
                         findUniqueField(breakClass, boolean.class)));
     }
 
+    private static void discoverHawkinsColorClass(DexKitBridge bridge,
+                                                  ClassLoader classLoader,
+                                                  Map<String, String> symbols,
+                                                  Map<String, Class<?>> resolvedClasses) {
+        try {
+            // R8 may inline the diagnostic string into unrelated Compose void callers, so filter
+            // candidates to classes that actually declare the unique static (Token.Color, Composer) -> long
+            // resolver contract.
+            ClassDataList matches = bridge.findClass(FindClass.create()
+                    .matcher(ClassMatcher.create().usingStrings("Could not find base color values")));
+            if (matches == null || matches.isEmpty()) return;
+            List<Class<?>> candidates = new ArrayList<>();
+            for (ClassData cd : matches) {
+                Class<?> cls = loadClassQuiet(cd.getName(), classLoader);
+                if (resolveHawkinsComposeColorMethod(cls) != null) {
+                    candidates.add(cls);
+                }
+            }
+            if (candidates.size() == 1) {
+                putClass(symbols, resolvedClasses,
+                        NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_CLASS, candidates.get(0));
+            }
+        } catch (Throwable ignored) {
+            // Fail closed.
+        }
+    }
+
+    private static void discoverHawkinsViewColorClass(DexKitBridge bridge,
+                                                      ClassLoader classLoader,
+                                                      Map<String, String> symbols,
+                                                      Map<String, Class<?>> resolvedClasses) {
+        Class<?> hawkinsColor = resolvedClasses.get(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_CLASS);
+        Method composeColor = resolveHawkinsComposeColorMethod(hawkinsColor);
+        Class<?> composeTokenColor = composeColor == null ? null : composeColor.getParameterTypes()[0];
+
+        try {
+            // Builds where the 1-arg dark helper remains on the view color class alongside the
+            // 3-arg appearance resolver. Validate the class declares the Hawkins view color
+            // contract so R8-inlined callers (e.g., ViewHolders carrying only the error string)
+            // are rejected.
+            ClassDataList darkMatches = bridge.findClass(FindClass.create()
+                    .matcher(ClassMatcher.create()
+                            .usingStrings("Could not find dark color values for base theme")));
+            if (darkMatches != null && !darkMatches.isEmpty()) {
+                List<Class<?>> candidates = new ArrayList<>();
+                for (ClassData cd : darkMatches) {
+                    Class<?> cls = loadClassQuiet(cd.getName(), classLoader);
+                    if (isHawkinsViewColorResolverClass(cls, composeTokenColor)) {
+                        candidates.add(cls);
+                    }
+                }
+                if (candidates.size() == 1) {
+                    putClass(symbols, resolvedClasses,
+                            NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_CLASS, candidates.get(0));
+                    return;
+                }
+            }
+
+            // Builds (e.g. 9.96.1+) where R8 inlined the 1-arg dark overload into its caller,
+            // leaving only the 3-arg Kotlin default-args resolver (Token.Color, Theme, int) -> int
+            // emitting "Could not find " + ... + " color values".
+            if (composeTokenColor == null) return;
+            MethodDataList multiMatches = bridge.findMethod(FindMethod.create()
+                    .matcher(MethodMatcher.create()
+                            .modifiers(Modifier.STATIC)
+                            .returnType("int")
+                            .paramTypes(composeTokenColor.getName(), (String) null, "int")
+                            .usingStrings("Could not find ", " color values")));
+            if (multiMatches == null || multiMatches.isEmpty()) return;
+
+            Set<Class<?>> candidates = new LinkedHashSet<>();
+            for (MethodData md : multiMatches) {
+                Class<?> cls = loadClassQuiet(md.getDeclaredClassName(), classLoader);
+                if (isHawkinsViewColorResolverClass(cls, composeTokenColor)) {
+                    candidates.add(cls);
+                }
+            }
+            if (candidates.size() == 1) {
+                putClass(symbols, resolvedClasses,
+                        NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_CLASS,
+                        candidates.iterator().next());
+            }
+        } catch (Throwable ignored) {
+            // Fail closed.
+        }
+    }
+
     private static void discoverHawkinsTypographyClass(DexKitBridge bridge,
                                                        ClassLoader classLoader,
                                                        Map<String, String> symbols,
@@ -2799,19 +2900,7 @@ public final class NetflixRuntimeDiscovery {
                                                       Map<String, String> symbols,
                                                       Map<String, Class<?>> resolvedClasses) {
         Class<?> hawkinsColor = resolvedClasses.get(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_CLASS);
-        if (hawkinsColor == null) return;
-        Method composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
-            Class<?>[] p = m.getParameterTypes();
-            return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
-                    && p.length == 2 && !p[0].isPrimitive() && p[1].isInterface();
-        });
-        if (composeColor == null) {
-            composeColor = findUniqueDeclaredMethod(hawkinsColor, m -> {
-                Class<?>[] p = m.getParameterTypes();
-                return Modifier.isStatic(m.getModifiers()) && m.getReturnType() == long.class
-                        && p.length == 2 && p[0].getName().contains("Token") && p[1].isInterface();
-            });
-        }
+        Method composeColor = resolveHawkinsComposeColorMethod(hawkinsColor);
         if (composeColor == null) return;
         Class<?> composerClass = composeColor.getParameterTypes()[1];
 

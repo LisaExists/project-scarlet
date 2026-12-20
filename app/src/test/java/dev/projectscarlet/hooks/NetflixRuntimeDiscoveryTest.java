@@ -92,7 +92,7 @@ public final class NetflixRuntimeDiscoveryTest {
     }
 
     @Test
-    public void schema9CacheJsonRoundTripsSymbolsColorsAndPlayerRootViewId() {
+    public void schema10CacheJsonRoundTripsSymbolsColorsAndPlayerRootViewId() {
         Map<String, String> symbols = new LinkedHashMap<>();
         symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS, "o.VodOwner");
         symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD, "ingest");
@@ -106,7 +106,7 @@ public final class NetflixRuntimeDiscoveryTest {
         String json = NetflixRuntimeDiscovery.toCacheJson(symbols, 0x7f0b00a8, colors);
 
         assertTrue(NetflixRuntimeDiscovery.isCurrentCacheSchema(json));
-        assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":8,\"a\":\"b\"}"));
+        assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":9,\"a\":\"b\"}"));
 
         Map<String, String> parsedSymbols = NetflixRuntimeDiscovery.parseCache(json);
         assertNotNull(parsedSymbols);
@@ -186,9 +186,78 @@ public final class NetflixRuntimeDiscoveryTest {
         assertEquals("a", tokenFallback.getName());
     }
 
+    @Test
+    public void hawkins9961ComposeAndMultiOnlyViewColorContractsRejectInlinedCallers() {
+        // Real Hawkins Compose color resolver (9.96.1 o.gfI) vs R8-inlined void Composable callers (o.eIC/o.eJl).
+        Method composeColor = NetflixRuntimeDiscovery.resolveHawkinsComposeColorMethod(
+                SyntheticHawkinsComposeColor.class);
+        assertNotNull(composeColor);
+        assertEquals("c", composeColor.getName());
+        assertEquals(SyntheticColorToken.class, composeColor.getParameterTypes()[0]);
+        assertNull(NetflixRuntimeDiscovery.resolveHawkinsComposeColorMethod(
+                InlinedComposeCallerFixture.class));
+
+        // 9.96.1 view color class (o.guM): 1-arg dark helper inlined away, only 3-arg default-args resolver remains.
+        assertNull(NetflixRuntimeDiscovery.resolveHawkinsViewSingleColor(
+                MultiOnlyHawkinsViewColorFixture.class, SyntheticColorToken.class));
+        Method multiOnly = NetflixRuntimeDiscovery.resolveHawkinsViewMultiColor(
+                MultiOnlyHawkinsViewColorFixture.class, SyntheticColorToken.class);
+        assertNotNull(multiOnly);
+        assertEquals("c", multiOnly.getName());
+        assertTrue(NetflixRuntimeDiscovery.isHawkinsViewColorResolverClass(
+                MultiOnlyHawkinsViewColorFixture.class, SyntheticColorToken.class));
+
+        // 9.93.x view color class (both 1-arg and 3-arg overloads present).
+        assertTrue(NetflixRuntimeDiscovery.isHawkinsViewColorResolverClass(
+                DualOverloadHawkinsViewColorFixture.class, SyntheticColorToken.class));
+
+        // R8-inlined ViewHolder caller (9.96.1 o.nHj$d) carrying only the error string, no static int resolver.
+        assertFalse(NetflixRuntimeDiscovery.isHawkinsViewColorResolverClass(
+                InlinedViewHolderCallerFixture.class, SyntheticColorToken.class));
+    }
+
+    private interface SyntheticComposer { }
+
+    private enum SyntheticAppearance { DARK, LIGHT }
+
     private static final class SyntheticColorToken { }
 
     private static final class SyntheticRgbHelper { }
+
+    private static final class SyntheticHawkinsComposeColor {
+        public static long c(SyntheticColorToken token, SyntheticComposer composer) {
+            return 0xFFE50914L << 32;
+        }
+    }
+
+    private static final class InlinedComposeCallerFixture {
+        public static void render(String title, SyntheticComposer composer, int flags) {
+        }
+    }
+
+    private static final class MultiOnlyHawkinsViewColorFixture {
+        public static int c(SyntheticColorToken token, SyntheticAppearance appearance, int flags) {
+            return 0xFFE50914;
+        }
+    }
+
+    private static final class DualOverloadHawkinsViewColorFixture {
+        public static int a(SyntheticColorToken token) {
+            return 0xFFE50914;
+        }
+
+        public static int e(SyntheticColorToken token, SyntheticAppearance appearance, int flags) {
+            return 0xFFE50914;
+        }
+    }
+
+    private static final class InlinedViewHolderCallerFixture {
+        public static void logError(Throwable error) {
+        }
+
+        public void bind(boolean active) {
+        }
+    }
 
     private static final class AmbiguousHawkinsViewColorFixture {
         public static int a(SyntheticColorToken token) {
