@@ -2,6 +2,7 @@ package dev.projectscarlet.theme;
 
 import dev.projectscarlet.hooks.NetflixBuildRegistry;
 import dev.projectscarlet.hooks.NetflixMappingProfile;
+import dev.projectscarlet.hooks.NetflixRuntimeTargets;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -884,8 +885,40 @@ public final class ScarletTheme {
     }
 
     /**
+     * Maps a Netflix Android color resource ID to this theme's target color using the
+     * runtime-discovered {@link NetflixRuntimeTargets#getResourceColorRoles()} table.
+     */
+    public Integer resolveResourceColor(
+            int resId,
+            int originalArgb,
+            NetflixRuntimeTargets targets
+    ) {
+        return resolveResourceColor(resId, originalArgb, true, targets);
+    }
+
+    /**
+     * Maps a Netflix Android color resource ID to this theme's target color using the
+     * runtime-discovered {@link NetflixRuntimeTargets#getResourceColorRoles()} table.
+     *
+     * <p>Falls back to the Netflix-brand-red RGB heuristic strictly for app-package
+     * {@code 0x7f06xxxx} resource IDs when not explicitly listed in {@code targets}.
+     */
+    public Integer resolveResourceColor(
+            int resId,
+            int originalArgb,
+            boolean allowBlackSurface,
+            NetflixRuntimeTargets targets
+    ) {
+        Map<Integer, String> colorRoles = targets != null
+                ? targets.getResourceColorRoles()
+                : Collections.emptyMap();
+        return resolveResourceColor(resId, originalArgb, allowBlackSurface, colorRoles);
+    }
+
+    /**
      * Maps a Netflix Android color resource ID to this theme's target color using the supplied
-     * build-specific {@code colorRoles} table (from {@link NetflixMappingProfile#colorRoles}).
+     * build-specific {@code colorRoles} table (from {@link NetflixRuntimeTargets#getResourceColorRoles()}
+     * or {@link NetflixMappingProfile#colorRoles}).
      *
      * <p>Falls back to the Netflix-brand-red RGB heuristic strictly for app-package
      * {@code 0x7f06xxxx} resource IDs when not explicitly listed in {@code colorRoles}.

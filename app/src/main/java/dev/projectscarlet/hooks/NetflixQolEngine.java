@@ -592,6 +592,10 @@ public final class NetflixQolEngine {
         }
     };
 
+    NetflixQolEngine(XposedModule module) {
+        this(module, null, null, null, false);
+    }
+
     NetflixQolEngine(XposedModule module, ClassLoader classLoader, String apkPath) {
         this(module, classLoader, apkPath, null, false);
     }
@@ -677,22 +681,18 @@ public final class NetflixQolEngine {
         return null;
     }
 
-    private NetflixMappingProfile currentProfileOrDefault() {
-        NetflixMappingProfile current = mappingProfile;
-        return current;
-    }
-
     // -------------------------------------------------------------------------
     // Per-feature lazy hook reconciliation (fail-closed, zero hot View hooks)
     // -------------------------------------------------------------------------
 
     private synchronized void reconcileHooks() {
+        NetflixRuntimeTargets targets = runtimeTargets;
         NetflixMappingProfile profile = resolveActiveProfile();
         Config current = config;
-        if (profile == null || current == null || !current.anyEnabled()) {
-            if (profile == null && current != null && current.anyEnabled()) {
+        if ((targets == null && profile == null) || current == null || !current.anyEnabled()) {
+            if (targets == null && profile == null && current != null && current.anyEnabled()) {
                 debugLog(Log.WARN,
-                        "QoL engine refused: Netflix build has no verified mapping profile.");
+                        "QoL engine refused: DexKit runtime targets are unavailable.");
             }
             disable();
             return;
@@ -705,7 +705,9 @@ public final class NetflixQolEngine {
                 installActivityLifecycleHooks(pending);
                 lifecycleHandles.addAll(pending);
                 debugLog(Log.INFO, "Netflix QoL lifecycle hooks installed ("
-                        + lifecycleHandles.size() + " hooks, Netflix " + profile.versionName + ").");
+                        + lifecycleHandles.size() + " hooks, "
+                        + (targets != null ? "DexKit runtime targets" : "Netflix " + profile.versionName)
+                        + ").");
             } catch (Throwable error) {
                 unhookAll(pending);
                 safeLog(Log.ERROR, "QoL lifecycle installation failed closed: "
@@ -719,7 +721,7 @@ public final class NetflixQolEngine {
             if (playerUiAutomationHandles.isEmpty()) {
                 List<XposedInterface.HookHandle> pending = new ArrayList<>();
                 try {
-                    installPlayerUiStateHooks(pending, profile);
+                    installPlayerUiStateHooks(pending, targets, profile);
                     playerUiAutomationHandles.addAll(pending);
                 } catch (Throwable error) {
                     unhookAll(pending);
@@ -736,7 +738,7 @@ public final class NetflixQolEngine {
             if (thumbsHandles.isEmpty()) {
                 List<XposedInterface.HookHandle> pending = new ArrayList<>();
                 try {
-                    installHidePlayerThumbsHooks(pending, profile);
+                    installHidePlayerThumbsHooks(pending, targets, profile);
                     thumbsHandles.addAll(pending);
                 } catch (Throwable error) {
                     unhookAll(pending);
@@ -753,7 +755,7 @@ public final class NetflixQolEngine {
             if (advisoryHandles.isEmpty()) {
                 List<XposedInterface.HookHandle> pending = new ArrayList<>();
                 try {
-                    installPlayerExtrasAdvisoryHooks(pending, profile);
+                    installPlayerExtrasAdvisoryHooks(pending, targets, profile);
                     advisoryHandles.addAll(pending);
                 } catch (Throwable error) {
                     unhookAll(pending);
@@ -770,7 +772,7 @@ public final class NetflixQolEngine {
             if (brightnessHandles.isEmpty()) {
                 List<XposedInterface.HookHandle> pending = new ArrayList<>();
                 try {
-                    installPlayerBrightnessHooks(pending, profile);
+                    installPlayerBrightnessHooks(pending, targets, profile);
                     brightnessHandles.addAll(pending);
                 } catch (Throwable error) {
                     unhookAll(pending);
@@ -804,7 +806,7 @@ public final class NetflixQolEngine {
             if (browsePreviewHandles.isEmpty()) {
                 List<XposedInterface.HookHandle> pending = new ArrayList<>();
                 try {
-                    installBrowsePreviewHooks(pending, profile);
+                    installBrowsePreviewHooks(pending, targets, profile);
                     browsePreviewHandles.addAll(pending);
                 } catch (Throwable error) {
                     unhookAll(pending);
@@ -1406,38 +1408,32 @@ public final class NetflixQolEngine {
 
     private void installPlayerUiStateHooks(
             List<XposedInterface.HookHandle> pending,
+            NetflixRuntimeTargets targets,
             NetflixMappingProfile profile
     ) {
-        String uiStateName = profile.symbol(NetflixMappingProfile.SYM_PLAYER_UI_STATE_CLASS);
-        if (uiStateName == null || uiStateName.isEmpty()) {
+        Class<?> uiStateClass = resolveTargetClass(
+                NetflixMappingProfile.SYM_PLAYER_UI_STATE_CLASS, targets, profile);
+        if (uiStateClass == null) {
             return;
         }
+        String uiStateName = uiStateClass.getName();
         try {
-            Class<?> uiStateClass = Class.forName(uiStateName, false, classLoader);
-            final Class<?> svodClass = loadOptionalClass(
-                    NetflixMappingProfile.SYM_PLAYER_SVOD_EXPERIENCE_CLASS,
-                    profile.symbol(NetflixMappingProfile.SYM_PLAYER_SVOD_EXPERIENCE_CLASS));
-            final Class<?> interrupterClass = loadOptionalClass(
-                    NetflixMappingProfile.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS,
-                    profile.symbol(NetflixMappingProfile.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS));
-            final Class<?> nextEpSeamlessClass = loadOptionalClass(
-                    NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS,
-                    profile.symbol(NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS));
-            final Class<?> skipClickEventClass = loadOptionalClass(
-                    NetflixMappingProfile.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS,
-                    profile.symbol(NetflixMappingProfile.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS));
-            final Class<?> continueClickEventClass = loadOptionalClass(
-                    NetflixMappingProfile.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS,
-                    profile.symbol(NetflixMappingProfile.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS));
-            final Class<?> nextEpClickEventClass = loadOptionalClass(
-                    NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS,
-                    profile.symbol(NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS));
-            final Class<?> watchCreditsClickEventClass = loadOptionalClass(
-                    NetflixMappingProfile.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS,
-                    profile.symbol(NetflixMappingProfile.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS));
-            final Class<?> advisoryStateClass = loadOptionalClass(
-                    NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS,
-                    profile.symbol(NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS));
+            final Class<?> svodClass = resolveTargetClass(
+                    NetflixMappingProfile.SYM_PLAYER_SVOD_EXPERIENCE_CLASS, targets, profile);
+            final Class<?> interrupterClass = resolveTargetClass(
+                    NetflixMappingProfile.SYM_PLAYER_INTERRUPTER_EXPERIENCE_CLASS, targets, profile);
+            final Class<?> nextEpSeamlessClass = resolveTargetClass(
+                    NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS, targets, profile);
+            final Class<?> skipClickEventClass = resolveTargetClass(
+                    NetflixMappingProfile.SYM_PLAYER_SKIP_CREDITS_CLICK_EVENT_CLASS, targets, profile);
+            final Class<?> continueClickEventClass = resolveTargetClass(
+                    NetflixMappingProfile.SYM_PLAYER_CONTINUE_WATCHING_CLICK_EVENT_CLASS, targets, profile);
+            final Class<?> nextEpClickEventClass = resolveTargetClass(
+                    NetflixMappingProfile.SYM_PLAYER_NEXT_EPISODE_CLICK_EVENT_CLASS, targets, profile);
+            final Class<?> watchCreditsClickEventClass = resolveTargetClass(
+                    NetflixMappingProfile.SYM_PLAYER_WATCH_CREDITS_CLICK_EVENT_CLASS, targets, profile);
+            final Class<?> advisoryStateClass = resolveTargetClass(
+                    NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS, targets, profile);
             final Class<?> advisoryModelClass = resolveAdvisoryModelType(advisoryStateClass);
 
             final String postPlayPrefix = (nextEpSeamlessClass != null
@@ -1670,16 +1666,14 @@ public final class NetflixQolEngine {
 
     private void installHidePlayerThumbsHooks(
             List<XposedInterface.HookHandle> pending,
+            NetflixRuntimeTargets targets,
             NetflixMappingProfile profile
     ) {
-        String thumbsName = profile.symbol(NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS);
-        Class<?> thumbsInputClass = loadOptionalClass(
-                NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS, thumbsName);
+        Class<?> thumbsInputClass = resolveTargetClass(
+                NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS, targets, profile);
         if (thumbsInputClass == null) {
-            if (thumbsName == null || thumbsName.isEmpty()) {
-                debugLog(Log.WARN, "hidePlayerThumbs skipped: profile omits "
-                        + NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS);
-            }
+            debugLog(Log.WARN, "hidePlayerThumbs skipped: unresolved "
+                    + NetflixMappingProfile.SYM_PLAYER_THUMBS_INPUT_CLASS);
             return;
         }
         String[] targetKeys = new String[]{
@@ -1688,8 +1682,7 @@ public final class NetflixQolEngine {
         };
         int totalHooked = 0;
         for (String key : targetKeys) {
-            String targetName = profile.symbol(key);
-            Class<?> targetClass = loadOptionalClass(key, targetName);
+            Class<?> targetClass = resolveTargetClass(key, targets, profile);
             if (targetClass == null) {
                 continue;
             }
@@ -1721,22 +1714,30 @@ public final class NetflixQolEngine {
             }
             if (hookedForTarget == 0) {
                 debugLog(Log.WARN, "hidePlayerThumbs found 0 constructors taking "
-                        + thumbsInputClass.getName() + " on " + key + "=" + targetName);
+                        + thumbsInputClass.getName() + " on " + key + "=" + targetClass.getName());
             }
         }
         if (totalHooked == 0) {
-            debugLog(Log.WARN, "hidePlayerThumbs installed 0 hooks for profile "
-                    + profile.versionName + " (" + profile.versionCode + ")");
+            debugLog(Log.WARN, "hidePlayerThumbs installed 0 hooks");
         }
     }
 
     private void installPlayerExtrasAdvisoryHooks(
             List<XposedInterface.HookHandle> pending,
+            NetflixRuntimeTargets targets,
             NetflixMappingProfile profile
     ) {
+        Class<?> advisoryStateClass = resolveTargetClass(
+                NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS, targets, profile);
+
         // 1. PlayerExtras.isAdvisoryDisabled = true (unobfuscated)
         try {
-            Class<?> playerExtrasClass = Class.forName(PLAYER_EXTRAS_CLASS, false, classLoader);
+            ClassLoader activeLoader = classLoader != null
+                    ? classLoader
+                    : (advisoryStateClass != null
+                            ? advisoryStateClass.getClassLoader()
+                            : getClass().getClassLoader());
+            Class<?> playerExtrasClass = Class.forName(PLAYER_EXTRAS_CLASS, false, activeLoader);
             final Field advisoryField = playerExtrasClass.getDeclaredField("isAdvisoryDisabled");
             advisoryField.setAccessible(true);
 
@@ -1763,9 +1764,6 @@ public final class NetflixQolEngine {
         }
 
         // 2. Compose ContentAdvisoryState(videoId, unifiedEntityId, advisories, isAdvisoryDisabled, advisoryToDisplay)
-        String advisoryStateName = profile.symbol(NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS);
-        Class<?> advisoryStateClass = loadOptionalClass(
-                NetflixMappingProfile.SYM_PLAYER_CONTENT_ADVISORY_STATE_CLASS, advisoryStateName);
         if (advisoryStateClass != null) {
             int hookedAdvisory = 0;
             for (Constructor<?> ctor : selectPrimaryConstructors(advisoryStateClass)) {
@@ -1795,19 +1793,20 @@ public final class NetflixQolEngine {
                 }));
             }
             if (hookedAdvisory == 0) {
-                debugLog(Log.WARN, "ContentAdvisoryState matched 0 constructors on " + advisoryStateName);
+                debugLog(Log.WARN, "ContentAdvisoryState matched 0 constructors on "
+                        + advisoryStateClass.getName());
             }
         }
     }
 
     private void installPlayerBrightnessHooks(
             List<XposedInterface.HookHandle> pending,
+            NetflixRuntimeTargets targets,
             NetflixMappingProfile profile
     ) {
         // 1. Capture manual slider changes immediately from PlayerBrightnessChangedEvent(float)
-        String changedEventName = profile.symbol(NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS);
-        Class<?> changedEventClass = loadOptionalClass(
-                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS, changedEventName);
+        Class<?> changedEventClass = resolveTargetClass(
+                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_CHANGED_EVENT_CLASS, targets, profile);
         if (changedEventClass != null) {
             int hookedChanged = 0;
             for (Constructor<?> ctor : selectPrimaryConstructors(changedEventClass)) {
@@ -1834,14 +1833,13 @@ public final class NetflixQolEngine {
             }
             if (hookedChanged == 0) {
                 debugLog(Log.WARN, "PlayerBrightnessChangedEvent matched 0 (float) constructors on "
-                        + changedEventName);
+                        + changedEventClass.getName());
             }
         }
 
         // 2. Inject remembered brightness into PlayerStarted(..., brightnessValue, playbackSpeed, ...)
-        String playerStartedName = profile.symbol(NetflixMappingProfile.SYM_PLAYER_STARTED_EVENT_CLASS);
-        Class<?> playerStartedClass = loadOptionalClass(
-                NetflixMappingProfile.SYM_PLAYER_STARTED_EVENT_CLASS, playerStartedName);
+        Class<?> playerStartedClass = resolveTargetClass(
+                NetflixMappingProfile.SYM_PLAYER_STARTED_EVENT_CLASS, targets, profile);
         if (playerStartedClass != null) {
             int hookedStarted = 0;
             for (Constructor<?> ctor : selectPrimaryConstructors(playerStartedClass)) {
@@ -1881,14 +1879,14 @@ public final class NetflixQolEngine {
                 }));
             }
             if (hookedStarted == 0) {
-                debugLog(Log.WARN, "PlayerStarted matched 0 float constructors on " + playerStartedName);
+                debugLog(Log.WARN, "PlayerStarted matched 0 float constructors on "
+                        + playerStartedClass.getName());
             }
         }
 
         // 3. Keep Compose PlayerBrightnessSliderState(value, visible, enabled) synced during restore window
-        String sliderStateName = profile.symbol(NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS);
-        Class<?> sliderStateClass = loadOptionalClass(
-                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS, sliderStateName);
+        Class<?> sliderStateClass = resolveTargetClass(
+                NetflixMappingProfile.SYM_PLAYER_BRIGHTNESS_SLIDER_STATE_CLASS, targets, profile);
         if (sliderStateClass != null) {
             int hookedSlider = 0;
             for (Constructor<?> ctor : selectPrimaryConstructors(sliderStateClass)) {
@@ -1919,7 +1917,7 @@ public final class NetflixQolEngine {
             }
             if (hookedSlider == 0) {
                 debugLog(Log.WARN, "PlayerBrightnessSliderState matched 0 constructors on "
-                        + sliderStateName);
+                        + sliderStateClass.getName());
             }
         }
     }
@@ -1934,8 +1932,22 @@ public final class NetflixQolEngine {
         }
     }
 
+    private Class<?> resolveTargetClass(
+            String symbolKey,
+            NetflixRuntimeTargets targets,
+            NetflixMappingProfile profile
+    ) {
+        if (targets != null) {
+            return targets.getClassTarget(symbolKey);
+        }
+        if (profile != null) {
+            return loadOptionalClass(symbolKey, profile.symbol(symbolKey));
+        }
+        return null;
+    }
+
     private Class<?> loadOptionalClass(String symbolKey, String className) {
-        if (className == null || className.isEmpty()) {
+        if (className == null || className.isEmpty() || classLoader == null) {
             return null;
         }
         try {
@@ -2057,18 +2069,18 @@ public final class NetflixQolEngine {
 
     private void installBrowsePreviewHooks(
             List<XposedInterface.HookHandle> pending,
+            NetflixRuntimeTargets targets,
             NetflixMappingProfile profile
     ) {
         for (String symKey : new String[]{
                 NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS,
                 NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS
         }) {
-            String className = profile.symbol(symKey);
-            if (className == null || className.isEmpty()) {
+            final Class<?> videoClass = resolveTargetClass(symKey, targets, profile);
+            if (videoClass == null) {
                 continue;
             }
             try {
-                final Class<?> videoClass = Class.forName(className, false, classLoader);
                 // CRITICAL: ONLY hook methods declared directly on videoClass (NEVER walk up
                 // to android.view.View.*, which would affect every View in Netflix!).
                 for (Method method : videoClass.getDeclaredMethods()) {
@@ -2505,8 +2517,13 @@ public final class NetflixQolEngine {
     private boolean isVideoPlayerActivity(Activity activity) {
         if (activity == null) return false;
         NetflixRuntimeTargets targets = runtimeTargets;
-        return targets != null && NetflixThemeEngine.isVideoPlayerClassName(
-                activity.getClass().getName(), targets);
+        if (targets != null) {
+            return NetflixThemeEngine.isVideoPlayerClassName(
+                    activity.getClass().getName(), targets);
+        }
+        NetflixMappingProfile profile = resolveActiveProfile();
+        return profile != null && NetflixThemeEngine.isVideoPlayerClassName(
+                activity.getClass().getName(), profile);
     }
     private boolean isVideoPlayerContext(Context context) {
         Activity activity = unwrapActivity(context);

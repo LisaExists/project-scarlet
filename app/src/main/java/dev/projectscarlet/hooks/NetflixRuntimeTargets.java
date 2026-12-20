@@ -78,6 +78,18 @@ public final class NetflixRuntimeTargets {
         return resourceColorRoles;
     }
 
+    public String getResourceColorRole(int resId) {
+        return resourceColorRoles.get(resId);
+    }
+
+    public int getPlayerRootViewId() {
+        return playerRootViewId;
+    }
+
+    public int totalTargetCount() {
+        return classes.size() + methods.size() + fields.size() + constructors.size();
+    }
+
     public boolean hasClass(String key) {
         return classes.containsKey(key);
     }

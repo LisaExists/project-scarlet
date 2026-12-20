@@ -53,19 +53,25 @@ final class AdPlaygraphProbe {
             runtimeRemoveBreaks = null;
             runtimeSkipToIndex = null;
             runtimeSkipBreak = null;
+            breakClass = null;
+            locationField = null;
+            typeField = null;
+            segmentsField = null;
+            hydratedField = null;
+            consumedField = null;
+            noAdField = null;
         } else {
-            runtimeBrokerClass = targets.getClassTarget(
-                    "adPlaygraphBrokerClass");
+            runtimeBrokerClass = targets.getClassTarget("adPlaygraphBrokerClass");
             runtimeAddBreaks = targets.getMethodTarget("adPlaygraphAddBreaksMethod");
             runtimeRemoveBreaks = targets.getMethodTarget("adPlaygraphRemoveBreaksMethod");
             runtimeSkipToIndex = targets.getMethodTarget("adPlaygraphSkipToIndexMethod");
             runtimeSkipBreak = targets.getMethodTarget("adPlaygraphSkipBreakMethod");
 
             breakClass = targets.getClassTarget("adPlaygraphBreakClass");
-            locationField = targets.getFieldTarget("adPlaygraphBreakLocationField");
-            typeField = targets.getFieldTarget("adPlaygraphBreakTypeField");
-            segmentsField = targets.getFieldTarget("adPlaygraphBreakSegmentsField");
-            hydratedField = targets.getFieldTarget("adPlaygraphBreakHydratedField");
+            locationField = makeAccessible(targets.getFieldTarget("adPlaygraphBreakLocationField"));
+            typeField = makeAccessible(targets.getFieldTarget("adPlaygraphBreakTypeField"));
+            segmentsField = makeAccessible(targets.getFieldTarget("adPlaygraphBreakSegmentsField"));
+            hydratedField = makeAccessible(targets.getFieldTarget("adPlaygraphBreakHydratedField"));
             consumedField = null;
             noAdField = null;
         }
@@ -74,6 +80,17 @@ final class AdPlaygraphProbe {
                 && runtimeSkipToIndex != null && runtimeSkipBreak != null) {
             install();
         }
+    }
+
+    private static Field makeAccessible(Field field) {
+        if (field != null) {
+            try {
+                field.setAccessible(true);
+            } catch (Throwable ignored) {
+                // Best-effort accessibility setup.
+            }
+        }
+        return field;
     }
 
     synchronized void enable() {
@@ -158,60 +175,6 @@ final class AdPlaygraphProbe {
 
 
 
-    private static Method findUniqueVoidMethod(
-            Class<?> owner,
-            Class<?>... expectedParams
-    ) throws NoSuchMethodException {
-        Method match = null;
-        for (Method candidate : owner.getDeclaredMethods()) {
-            if (candidate.isBridge() || candidate.isSynthetic()
-                    || candidate.getReturnType() != void.class) {
-                continue;
-            }
-            Class<?>[] params = candidate.getParameterTypes();
-            if (params.length != expectedParams.length) continue;
-            boolean paramsMatch = true;
-            for (int i = 0; i < params.length; i++) {
-                if (params[i] != expectedParams[i]) {
-                    paramsMatch = false;
-                    break;
-                }
-            }
-            if (!paramsMatch) continue;
-            if (match != null) {
-                throw new NoSuchMethodException(
-                        "Ambiguous playgraph method signature on " + owner.getName());
-            }
-            match = candidate;
-        }
-        if (match == null) {
-            throw new NoSuchMethodException(
-                    "Missing playgraph method signature on " + owner.getName());
-        }
-        return match;
-    }
-
-    private static Field findUniqueField(Class<?> owner, Class<?> expected) {
-        Field match = null;
-        for (Field candidate : owner.getDeclaredFields()) {
-            if (candidate.getType() != expected) continue;
-            if (match != null) return null;
-            match = candidate;
-        }
-        return match;
-    }
-
-    private static Field findUniqueNonPrimitiveField(Class<?> owner) {
-        Field match = null;
-        for (Field candidate : owner.getDeclaredFields()) {
-            Class<?> type = candidate.getType();
-            if (type.isPrimitive() || type.isArray() || type.getName().startsWith("java.")) continue;
-            if (match != null) return null;
-            match = candidate;
-        }
-        return match;
-    }
-
     private void observeList(String phase, Object list) {
         try {
             if (!(list instanceof List)) {
@@ -241,9 +204,10 @@ final class AdPlaygraphProbe {
             return "elem=" + (item == null ? "null" : item.getClass().getName());
         }
         try {
-            List<?> segments = (List<?>) segmentsField.get(item);
-            return "locMs=" + locationField.getLong(item)
-                    + " type=" + typeField.get(item)
+            Object rawSegments = segmentsField == null ? null : segmentsField.get(item);
+            List<?> segments = (rawSegments instanceof List<?>) ? (List<?>) rawSegments : null;
+            return "locMs=" + (locationField == null ? "?" : locationField.getLong(item))
+                    + " type=" + (typeField == null ? "?" : typeField.get(item))
                     + " segs=" + (segments == null ? -1 : segments.size())
                     + " hydrated=" + (hydratedField == null ? "?" : hydratedField.getBoolean(item))
                     + " consumed=" + (consumedField == null ? "?" : consumedField.getBoolean(item))

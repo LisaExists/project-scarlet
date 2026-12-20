@@ -1211,7 +1211,20 @@ public final class MainActivity extends AppCompatActivity
         String cache = runtimeDiscoveryCache;
         if (cache == null || cache.trim().isEmpty()) return 0;
         try {
-            return new JSONObject(cache).length();
+            JSONObject root = new JSONObject(cache);
+            JSONObject nestedSymbols = root.optJSONObject("symbols");
+            if (nestedSymbols != null) {
+                return nestedSymbols.length();
+            }
+            int count = 0;
+            java.util.Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                if (!key.startsWith("_") && root.opt(key) instanceof String) {
+                    count++;
+                }
+            }
+            return count;
         } catch (Throwable ignored) {
             return 0;
         }

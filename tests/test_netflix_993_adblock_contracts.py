@@ -1142,7 +1142,13 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
 
         self.assertNotIn("NetflixBuildRegistry", self.scarlet_module)
         self.assertIn("getMethodInstance(classLoader)", resolver)
-        self.assertIn("sha256File(apkPath)", resolver)
+        self.assertIn("computeDexFingerprint(apkPath)", resolver)
+        self.assertIn('"classes4.dex"', resolver)
+        self.assertIn("resolveModuleNativeLibDir()", self.scarlet_module)
+        # Remote preferences are read-only inside target processes in libxposed API 102.
+        self.assertNotIn("preferences.edit()", self.scarlet_module)
+        self.assertIn("writeLocalDiscoveryCache(", self.scarlet_module)
+        self.assertIn("readLocalDiscoveryCache(", self.scarlet_module)
 
         self.assertIn('implementation("org.luckypray:dexkit:2.3.1")', self.build_gradle)
         self.assertIn("NetflixRuntimeDiscovery.resolve(", self.scarlet_module)
@@ -1173,27 +1179,33 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
                 self.assertIn("module.hook(", install_body)
                 self.assertIn("DexKit", install_body)
 
-        # Theme engine consumes live runtime objects; UI/QoL are the remaining adapters.
+        # Theme, UI declutter, QoL, and callback probe all consume live NetflixRuntimeTargets.
         theme_install = _extract_method_body(self.theme_engine, r"private void install\(\)")
         self.assertIn("NetflixRuntimeTargets targets = runtimeTargets", theme_install)
         self.assertIn("targets.getMethodTarget(", theme_install)
         self.assertNotIn("NetflixMappingProfile profile = resolveActiveProfile();", theme_install)
         self.assertNotIn("currentProfileOrDefault()", self.theme_engine)
         self.assertNotIn("APP_COLOR_RES_PREFIX", self.theme_engine)
-        self.assertNotIn("playerRootViewId", self.theme_engine)
+        self.assertIn("targets.playerRootViewId", self.theme_engine)
+        self.assertIn("targets.getResourceColorRoles()", self.theme_engine)
         self.assertIn("isNetflixColorResource", self.theme_engine)
         self.assertIn("findPlayerContentRoot", self.theme_engine)
         self.assertIn("containsDiscoveredVideoSurface", self.theme_engine)
         self.assertNotIn('getStaticFieldValue(fontFamilyClass, "c")', self.theme_engine)
 
         ui_install = _extract_method_body(self.ui_declutter, r"private void install\(\)")
-        self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", ui_install)
-        self.assertRegex(ui_install, r"if \(profile == null\)\s*\{[^}]*return;")
+        self.assertIn("NetflixRuntimeTargets targets = runtimeTargets;", ui_install)
+        self.assertRegex(ui_install, r"if \(targets == null && profile == null\)\s*\{[^}]*return;")
 
         qol_src = (HOOKS_DIR / "NetflixQolEngine.java").read_text(encoding="utf-8")
         reconcile_body = _extract_method_body(qol_src, r"private synchronized void reconcileHooks\(\)")
-        self.assertIn("NetflixMappingProfile profile = resolveActiveProfile();", reconcile_body)
-        self.assertIn("if (profile == null ||", reconcile_body)
+        self.assertIn("NetflixRuntimeTargets targets = runtimeTargets;", reconcile_body)
+        self.assertIn("if ((targets == null && profile == null) ||", reconcile_body)
+
+        callback_src = (HOOKS_DIR / "AdBreakCallbackProbe.java").read_text(encoding="utf-8")
+        callback_install = _extract_method_body(callback_src, r"private void install\(\)")
+        self.assertIn("NetflixRuntimeTargets targets = runtimeTargets;", callback_install)
+        self.assertRegex(callback_install, r"if \(targets == null && profile == null\)\s*\{[^}]*return;")
 
     def test_runtime_discovery_cache_and_pr_build_artifact(self) -> None:
         self.assertIn('PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache"', self.scarlet_config)

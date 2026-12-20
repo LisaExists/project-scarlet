@@ -435,14 +435,15 @@ public final class NetflixThemeEngine {
     }
 
     /**
-     * Profile-aware pure-Java classifier identifying Netflix fullscreen video/media player
-     * activity classes using the supplied {@link NetflixMappingProfile}.
+     * Runtime-target-aware pure-Java classifier identifying Netflix fullscreen video/media player
+     * activity classes using the supplied {@link NetflixRuntimeTargets}.
      */
     public static boolean isVideoPlayerClassName(
             String className,
             NetflixRuntimeTargets targets
     ) {
-        if (className == null || className.isEmpty() || targets == null) return false;
+        if (className == null || className.isEmpty()) return false;
+        if (targets == null) return isVideoPlayerClassName(className);
         for (String key : new String[]{
                 NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS,
                 NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS,
@@ -457,21 +458,58 @@ public final class NetflixThemeEngine {
     }
 
     /**
+     * Profile-aware pure-Java classifier identifying Netflix fullscreen video/media player
+     * activity classes using the supplied {@link NetflixMappingProfile}.
+     */
+    public static boolean isVideoPlayerClassName(
+            String className,
+            NetflixMappingProfile profile
+    ) {
+        if (className == null || className.isEmpty()) return false;
+        if (profile == null) return isVideoPlayerClassName(className);
+        for (String key : new String[]{
+                NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS,
+                NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS,
+                NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS,
+                NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS,
+                NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS
+        }) {
+            String symbol = profile.symbol(key);
+            if (symbol != null && className.equals(symbol)) return true;
+        }
+        return false;
+    }
+
+    /**
      * Resolves the window background color for an activity class. Fullscreen video players
      * always return {@link #LETTERBOX_COLOR} ({@code #FF000000}) regardless of theme palette.
      */
     public static int resolveWindowBackgroundColor(String activityClassName, ScarletTheme theme) {
-        return resolveWindowBackgroundColor(
-                activityClassName, theme, null);
+        if (isVideoPlayerClassName(activityClassName) || theme == null) {
+            return LETTERBOX_COLOR;
+        }
+        return theme.colors.background;
     }
 
-    /** Profile-aware overload of {@link #resolveWindowBackgroundColor(String, ScarletTheme)}. */
+    /** Runtime-target-aware overload of {@link #resolveWindowBackgroundColor(String, ScarletTheme)}. */
     public static int resolveWindowBackgroundColor(
             String activityClassName,
             ScarletTheme theme,
             NetflixRuntimeTargets targets
     ) {
         if (isVideoPlayerClassName(activityClassName, targets) || theme == null) {
+            return LETTERBOX_COLOR;
+        }
+        return theme.colors.background;
+    }
+
+    /** Profile-aware overload of {@link #resolveWindowBackgroundColor(String, ScarletTheme)}. */
+    public static int resolveWindowBackgroundColor(
+            String activityClassName,
+            ScarletTheme theme,
+            NetflixMappingProfile profile
+    ) {
+        if (isVideoPlayerClassName(activityClassName, profile) || theme == null) {
             return LETTERBOX_COLOR;
         }
         return theme.colors.background;
@@ -486,7 +524,25 @@ public final class NetflixThemeEngine {
             String activityClassName,
             int requestedColor
     ) {
-        // Resource IDs are no longer treated as stable across Netflix package updates.
+        if (viewId == PLAYER_FRAGMENT_ROOT_ID && isVideoPlayerClassName(activityClassName)) {
+            return LETTERBOX_COLOR;
+        }
+        return requestedColor;
+    }
+
+    /** Runtime-target-aware overload of {@link #resolvePlayerRootBackgroundColor(int, String, int)}. */
+    public static int resolvePlayerRootBackgroundColor(
+            int viewId,
+            String activityClassName,
+            int requestedColor,
+            NetflixRuntimeTargets targets
+    ) {
+        int expectedRootId = targets != null ? targets.playerRootViewId : 0;
+        if (expectedRootId != 0
+                && viewId == expectedRootId
+                && isVideoPlayerClassName(activityClassName, targets)) {
+            return LETTERBOX_COLOR;
+        }
         return requestedColor;
     }
 
@@ -495,9 +551,14 @@ public final class NetflixThemeEngine {
             int viewId,
             String activityClassName,
             int requestedColor,
-            NetflixRuntimeTargets targets
+            NetflixMappingProfile profile
     ) {
-        // Resource IDs are no longer treated as stable across Netflix package updates.
+        int expectedRootId = profile != null ? profile.playerRootViewId : 0;
+        if (expectedRootId != 0
+                && viewId == expectedRootId
+                && isVideoPlayerClassName(activityClassName, profile)) {
+            return LETTERBOX_COLOR;
+        }
         return requestedColor;
     }
 
@@ -506,7 +567,7 @@ public final class NetflixThemeEngine {
      * without breaking multi-state XML selectors (must be single-state {@code 0x7f06xxxx}).
      */
     public static boolean shouldRemapColorStateList(int resId, boolean isStateful) {
-        return !isStateful && resId != 0;
+        return !isStateful && (resId & 0xFFFF0000) == 0x7F060000;
     }
 
     /**
@@ -760,9 +821,13 @@ public final class NetflixThemeEngine {
         }
         try {
             Class<?>[] params = buildMap.getParameterTypes();
-            if (buildMap.getReturnType() != java.util.Map.class || params.length != 3
-                    || params[params.length - 2] != composerClass
-                    || params[params.length - 1] != int.class) {
+            if (buildMap.getReturnType() == void.class
+                    || buildMap.getReturnType().isPrimitive()
+                    || !Modifier.isStatic(buildMap.getModifiers())
+                    || params.length != 3
+                    || params[0].isPrimitive()
+                    || params[1] != composerClass
+                    || params[2] != int.class) {
                 throw new NoSuchMethodException("Runtime color-map builder signature mismatch");
             }
             pending.add(module.hook(buildMap).intercept(chain -> {
@@ -844,9 +909,8 @@ public final class NetflixThemeEngine {
                     Resources resources = ta.getResources();
                     if (!isNetflixColorResource(resources, resId)) return result;
                     int originalArgb = (Integer) result;
-                    Integer mapped = theme.resolveResourceColor(
-                            resId, originalArgb, !isVideoPlayerResumed(),
-                            colorRoleMap(resources, resId));
+                    Integer mapped = resolveThemeResourceColor(
+                            theme, resources, resId, originalArgb, !isVideoPlayerResumed());
                     if (mapped == null || mapped == originalArgb) {
                         return result;
                     }
@@ -884,14 +948,12 @@ public final class NetflixThemeEngine {
                     TypedArray ta = (TypedArray) target;
                     int resId = ta.getResourceId((Integer) indexObj, 0);
                     Resources resources = ta.getResources();
-                    if (!isNetflixColorResource(resources, resId)
-                            || !shouldRemapColorStateList(resId, csl.isStateful())) {
+                    if (!isNetflixColorResource(resources, resId) || csl.isStateful()) {
                         return result;
                     }
                     int defaultColor = csl.getDefaultColor();
-                    Integer mapped = theme.resolveResourceColor(
-                            resId, defaultColor, !isVideoPlayerResumed(),
-                            colorRoleMap(resources, resId));
+                    Integer mapped = resolveThemeResourceColor(
+                            theme, resources, resId, defaultColor, !isVideoPlayerResumed());
                     if (mapped == null || mapped == defaultColor) {
                         return result;
                     }
@@ -937,9 +999,9 @@ public final class NetflixThemeEngine {
                     Activity activity = currentActivityRef.get();
                     Resources resources = activity == null ? null : activity.getResources();
                     if (outValue.resourceId != 0 && isNetflixColorResource(resources, outValue.resourceId)) {
-                        mapped = theme.resolveResourceColor(
-                                outValue.resourceId, originalArgb, !isVideoPlayerResumed(),
-                                colorRoleMap(resources, outValue.resourceId));
+                        mapped = resolveThemeResourceColor(
+                                theme, resources, outValue.resourceId, originalArgb,
+                                !isVideoPlayerResumed());
                     } else if (resources != null && attrIdObj instanceof Integer
                             && isNetflixAttributeResource(resources, (Integer) attrIdObj)
                             && ScarletTheme.isNetflixBrandRedRgb(originalArgb)) {
@@ -1587,8 +1649,8 @@ public final class NetflixThemeEngine {
             Class<?>[] params = getItemOffsets.getParameterTypes();
             if (getItemOffsets.getReturnType() != void.class || params.length != 4
                     || params[0] != Rect.class || params[1] != View.class
-                    || params[2] != androidx.recyclerview.widget.RecyclerView.class
-                    || params[3] != androidx.recyclerview.widget.RecyclerView.State.class) {
+                    || !"androidx.recyclerview.widget.RecyclerView".equals(params[2].getName())
+                    || !"androidx.recyclerview.widget.RecyclerView$State".equals(params[3].getName())) {
                 throw new NoSuchMethodException("Runtime Epoxy spacing target signature mismatch");
             }
             Class<?> rvClass = params[2];
@@ -2067,8 +2129,8 @@ public final class NetflixThemeEngine {
         int resId = (Integer) resIdArg;
         if (!isNetflixColorResource(resources, resId)) return result;
         int originalArgb = (Integer) result;
-        Integer mapped = theme.resolveResourceColor(
-                resId, originalArgb, !isVideoPlayerResumed(), colorRoleMap(resources, resId));
+        Integer mapped = resolveThemeResourceColor(
+                theme, resources, resId, originalArgb, !isVideoPlayerResumed());
         if (mapped == null || mapped == originalArgb) return result;
         logBounded("res_color name=" + safeResourceEntryName(resources, resId));
         return mapped;
@@ -2083,14 +2145,28 @@ public final class NetflixThemeEngine {
                 || !(result instanceof ColorStateList)) return result;
         int resId = (Integer) resIdArg;
         ColorStateList csl = (ColorStateList) result;
-        if (!isNetflixColorResource(resources, resId)
-                || !shouldRemapColorStateList(resId, csl.isStateful())) return result;
+        if (!isNetflixColorResource(resources, resId) || csl.isStateful()) return result;
         int original = csl.getDefaultColor();
-        Integer mapped = theme.resolveResourceColor(
-                resId, original, !isVideoPlayerResumed(), colorRoleMap(resources, resId));
+        Integer mapped = resolveThemeResourceColor(
+                theme, resources, resId, original, !isVideoPlayerResumed());
         if (mapped == null || mapped == original) return result;
         logBounded("res_csl name=" + safeResourceEntryName(resources, resId));
         return ColorStateList.valueOf(mapped);
+    }
+
+    private Integer resolveThemeResourceColor(
+            ScarletTheme theme,
+            Resources resources,
+            int resId,
+            int originalArgb,
+            boolean allowBlackSurface
+    ) {
+        NetflixRuntimeTargets targets = runtimeTargets;
+        if (targets != null && targets.getResourceColorRoles().containsKey(resId)) {
+            return theme.resolveResourceColor(resId, originalArgb, allowBlackSurface, targets);
+        }
+        return theme.resolveResourceColor(
+                resId, originalArgb, allowBlackSurface, colorRoleMap(resources, resId));
     }
 
     private static boolean isNetflixColorResource(Resources resources, int resId) {
@@ -2202,7 +2278,12 @@ public final class NetflixThemeEngine {
                 window.setNavigationBarColor(LETTERBOX_COLOR);
 
                 View content = activity.findViewById(android.R.id.content);
-                View playerRoot = findPlayerContentRoot(content);
+                NetflixRuntimeTargets targets = runtimeTargets;
+                int resolvedRootId = targets != null ? targets.playerRootViewId : 0;
+                View playerRoot = resolvedRootId != 0 ? activity.findViewById(resolvedRootId) : null;
+                if (playerRoot == null) {
+                    playerRoot = findPlayerContentRoot(content);
+                }
                 if (playerRoot != null) {
                     Drawable rootBg = playerRoot.getBackground();
                     if (!(rootBg instanceof ColorDrawable)
@@ -2352,24 +2433,39 @@ public final class NetflixThemeEngine {
                     NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD);
             Method setMethod = targets.getMethodTarget(
                     NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD);
-            if (createMethod == null || getMethod == null || setMethod == null
+            if (createMethod == null || getMethod == null
                     || !Modifier.isStatic(createMethod.getModifiers())
                     || createMethod.getParameterTypes().length != 1
                     || createMethod.getParameterTypes()[0] != Object.class
                     || getMethod.getParameterTypes().length != 0
-                    || getMethod.getReturnType() != Object.class
-                    || setMethod.getReturnType() != void.class
-                    || !java.util.Arrays.equals(setMethod.getParameterTypes(),
-                            new Class<?>[]{Object.class})) {
+                    || getMethod.getReturnType() != Object.class) {
                 throw new NoSuchMethodException("Runtime Compose snapshot methods are incomplete");
             }
+            createMethod.setAccessible(true);
+            getMethod.setAccessible(true);
             Object state = createMethod.invoke(null, Integer.valueOf(0));
-            if (state != null && getMethod.getDeclaringClass().isInstance(state)
-                    && setMethod.getDeclaringClass().isInstance(state)) {
-                composeRevisionState = state;
-                snapshotGetMethod = getMethod;
-                snapshotSetMethod = setMethod;
+            if (state == null || !getMethod.getDeclaringClass().isInstance(state)) {
+                throw new NoSuchMethodException("Runtime Compose snapshot state instance mismatch");
             }
+            if (setMethod == null) {
+                Class<?> stateClass = targets.getClassTarget(
+                        NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_CLASS);
+                if (stateClass == null) {
+                    stateClass = state.getClass();
+                }
+                setMethod = resolveSnapshotStateSetter(stateClass, null, getMethod.getName());
+            }
+            if (setMethod == null
+                    || setMethod.getReturnType() != void.class
+                    || !java.util.Arrays.equals(setMethod.getParameterTypes(),
+                            new Class<?>[]{Object.class})
+                    || !setMethod.getDeclaringClass().isInstance(state)) {
+                throw new NoSuchMethodException("Runtime Compose snapshot setter mismatch");
+            }
+            setMethod.setAccessible(true);
+            composeRevisionState = state;
+            snapshotGetMethod = getMethod;
+            snapshotSetMethod = setMethod;
         } catch (Throwable error) {
             logDebug(Log.WARN, "Compose snapshot state init skipped: "
                     + error.getClass().getSimpleName());
@@ -2381,10 +2477,111 @@ public final class NetflixThemeEngine {
      * <ol>
      *   <li>Explicit {@code setMethodName} from profile (when R8 splits getter/setter names).</li>
      *   <li>Legacy {@code getMethodName} (same-name builds where getter and setter share a name).</li>
-     *   <li>Safe structural fallback: unique declared {@code public void <m>(Object)} on
-     *       {@code stateClass}, excluding {@code equals}, bridge, synthetic, and static methods.</li>
+     *   <li>Safe structural fallback: unique {@code public void <m>(Object)} on {@code stateClass}
+     *       (falling back to superclasses/interfaces when inherited), excluding {@code equals},
+     *       bridge, synthetic, and static methods.</li>
      * </ol>
      */
+    static Method resolveSnapshotStateSetter(
+            Class<?> stateClass,
+            String setMethodName,
+            String getMethodName
+    ) throws NoSuchMethodException {
+        if (stateClass == null) {
+            throw new NoSuchMethodException("SnapshotState class is null");
+        }
+        String trimmedSet = setMethodName != null ? setMethodName.trim() : null;
+        if (trimmedSet != null && !trimmedSet.isEmpty()) {
+            Method explicit = findSnapshotSetterInHierarchy(stateClass, trimmedSet);
+            if (explicit != null) {
+                return explicit;
+            }
+        }
+        String trimmedGet = getMethodName != null ? getMethodName.trim() : null;
+        if (trimmedGet != null && !trimmedGet.isEmpty() && !trimmedGet.equals(trimmedSet)) {
+            Method legacy = findSnapshotSetterInHierarchy(stateClass, trimmedGet);
+            if (legacy != null) {
+                return legacy;
+            }
+        }
+        Method declared = findUniqueStructuralSnapshotSetter(stateClass.getDeclaredMethods(), stateClass);
+        if (declared != null) {
+            return declared;
+        }
+        Method inherited = findUniqueStructuralSnapshotSetter(stateClass.getMethods(), stateClass);
+        if (inherited != null) {
+            return inherited;
+        }
+        throw new NoSuchMethodException(
+                "No SnapshotState setter(Object) found on " + stateClass.getName()
+                        + " (tried set=" + trimmedSet + ", get=" + trimmedGet + ")");
+    }
+
+    private static Method findSnapshotSetterInHierarchy(Class<?> stateClass, String methodName) {
+        for (Class<?> cur = stateClass; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            Method found = findDeclaredSnapshotSetter(cur, methodName);
+            if (found != null) {
+                return found;
+            }
+        }
+        for (Class<?> iface : stateClass.getInterfaces()) {
+            Method found = findDeclaredSnapshotSetter(iface, methodName);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static Method findDeclaredSnapshotSetter(Class<?> owner, String methodName) {
+        try {
+            Method method = owner.getDeclaredMethod(methodName, Object.class);
+            if (!method.isBridge()
+                    && !method.isSynthetic()
+                    && !Modifier.isStatic(method.getModifiers())
+                    && method.getReturnType() == void.class) {
+                return method;
+            }
+        } catch (NoSuchMethodException ignored) {
+            // Fall through to next lookup strategy.
+        }
+        return null;
+    }
+
+    private static Method findUniqueStructuralSnapshotSetter(
+            Method[] methods,
+            Class<?> stateClass
+    ) throws NoSuchMethodException {
+        Method candidate = null;
+        for (Method method : methods) {
+            if (method.isBridge() || method.isSynthetic()) {
+                continue;
+            }
+            int mods = method.getModifiers();
+            if (!Modifier.isPublic(mods) || Modifier.isStatic(mods)) {
+                continue;
+            }
+            if ("equals".equals(method.getName()) || method.getDeclaringClass() == Object.class) {
+                continue;
+            }
+            if (method.getReturnType() != void.class) {
+                continue;
+            }
+            Class<?>[] params = method.getParameterTypes();
+            if (params.length != 1 || params[0] != Object.class) {
+                continue;
+            }
+            if (candidate != null && !candidate.getName().equals(method.getName())) {
+                throw new NoSuchMethodException(
+                        "Ambiguous SnapshotState setter on " + stateClass.getName()
+                                + ": " + candidate.getName() + " vs " + method.getName());
+            }
+            if (candidate == null) {
+                candidate = method;
+            }
+        }
+        return candidate;
+    }
 
 
 
@@ -3038,6 +3235,11 @@ public final class NetflixThemeEngine {
         if (view == null) return false;
         Activity activity = activityFromContext(view.getContext());
         if (!isVideoPlayerActivity(activity)) return false;
+        NetflixRuntimeTargets targets = runtimeTargets;
+        if (targets != null && targets.playerRootViewId != 0
+                && view.getId() == targets.playerRootViewId) {
+            return true;
+        }
         View content = activity.findViewById(android.R.id.content);
         if (!(content instanceof ViewGroup)) return false;
         ViewGroup contentRoot = (ViewGroup) content;

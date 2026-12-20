@@ -511,8 +511,10 @@ public final class NetflixUiDeclutter {
     private volatile boolean enabled;
     private volatile boolean debugLogging;
     private volatile Config config = Config.EMPTY;
+    private volatile NetflixRuntimeTargets runtimeTargets;
     private volatile NetflixMappingProfile mappingProfile;
     private volatile boolean profileExplicitlySet;
+    private NetflixRuntimeTargets installedTargets;
     private NetflixMappingProfile installedProfile;
     private boolean installed;
 
@@ -534,6 +536,10 @@ public final class NetflixUiDeclutter {
     // Funnel D cached reflection handles
     private volatile Class<?> genreItemClass;
     private volatile Method genreItemGetIdMethod;
+
+    NetflixUiDeclutter(XposedModule module) {
+        this(module, null, null, null, false);
+    }
 
     NetflixUiDeclutter(XposedModule module, ClassLoader classLoader, String apkPath) {
         this(module, classLoader, apkPath, null, false);
@@ -566,13 +572,27 @@ public final class NetflixUiDeclutter {
         this.debugLogging = debugLogging;
     }
 
+    synchronized void setRuntimeTargets(NetflixRuntimeTargets targets) {
+        this.runtimeTargets = targets;
+        if (installed && targets != installedTargets) {
+            unhookAll(true);
+        }
+        if (enabled && !installed && targets != null) {
+            install();
+            if (installed) {
+                notifyConfigChanged();
+            }
+        }
+    }
+
     synchronized void setMappingProfile(NetflixMappingProfile profile) {
         this.mappingProfile = profile;
         this.profileExplicitlySet = true;
-        if (installed && (profile == null || !profile.equals(installedProfile))) {
+        if (installed && runtimeTargets == null
+                && (profile == null || !profile.equals(installedProfile))) {
             unhookAll(true);
         }
-        if (enabled && !installed && profile != null) {
+        if (enabled && !installed && (runtimeTargets != null || profile != null)) {
             install();
             if (installed) {
                 notifyConfigChanged();
@@ -626,6 +646,7 @@ public final class NetflixUiDeclutter {
         }
         handles.clear();
         installed = false;
+        installedTargets = null;
         installedProfile = null;
         clearReflectionCaches();
         if (triggerRecompose && state != null && setter != null) {
@@ -662,47 +683,55 @@ public final class NetflixUiDeclutter {
     }
 
     private void install() {
+        NetflixRuntimeTargets targets = runtimeTargets;
         NetflixMappingProfile profile = resolveActiveProfile();
-        if (profile == null) {
+        if (targets == null && profile == null) {
             debugLog(Log.WARN,
-                    "UI declutter refused: Netflix build has no verified mapping profile.");
+                    "UI declutter refused: DexKit runtime targets are unavailable.");
             return;
         }
 
-        initComposeSnapshotState(profile);
+        if (targets != null) {
+            initComposeSnapshotState(targets);
+        } else {
+            initComposeSnapshotState(profile);
+        }
 
         List<XposedInterface.HookHandle> installedHandles = new ArrayList<>();
         int activeFunnels = 0;
 
-        if (installDeppFilterFunnel(installedHandles, profile)) {
+        if (installDeppFilterFunnel(installedHandles, targets, profile)) {
             activeFunnels++;
         }
-        if (installBillboardBackdropFunnel(installedHandles, profile)) {
+        if (installBillboardBackdropFunnel(installedHandles, targets, profile)) {
             activeFunnels++;
         }
-        if (installBottomTabsFunnel(installedHandles, profile)) {
+        if (installBottomTabsFunnel(installedHandles, targets, profile)) {
             activeFunnels++;
         }
-        if (installTopChipsFunnel(installedHandles, profile)) {
+        if (installTopChipsFunnel(installedHandles, targets, profile)) {
             activeFunnels++;
         }
-        if (installMomentsFunnel(installedHandles, profile)) {
+        if (installMomentsFunnel(installedHandles, targets, profile)) {
             activeFunnels++;
         }
 
         if (installedHandles.isEmpty()) {
-            debugLog(Log.WARN, "UI declutter installed 0 hooks for Netflix "
-                    + profile.versionName + " (hasDeclutterSymbols="
-                    + profile.hasDeclutterSymbols() + ").");
+            debugLog(Log.WARN, "UI declutter installed 0 hooks ("
+                    + (targets != null ? "DexKit runtime targets" : "profile " + profile.versionName)
+                    + ").");
             clearReflectionCaches();
             return;
         }
 
         handles.addAll(installedHandles);
+        installedTargets = targets;
         installedProfile = profile;
         installed = true;
         debugLog(Log.INFO, "UI declutter installed (" + handles.size() + " hooks across "
-                + activeFunnels + " funnels, Netflix " + profile.versionName + ").");
+                + activeFunnels + " funnels, "
+                + (targets != null ? "DexKit runtime targets" : "Netflix " + profile.versionName)
+                + ").");
     }
 
     // -------------------------------------------------------------------------
@@ -711,71 +740,114 @@ public final class NetflixUiDeclutter {
 
     private boolean installDeppFilterFunnel(
             List<XposedInterface.HookHandle> target,
+            NetflixRuntimeTargets targets,
             NetflixMappingProfile profile
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
-            Class<?> elemBase = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_ELEMENT_BASE_CLASS),
-                    false,
-                    classLoader
-            );
-            Method typeMethod = elemBase.getDeclaredMethod(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_ELEMENT_TYPE_METHOD));
-            if (typeMethod.getReturnType() != String.class) {
+            Class<?> elemBase;
+            Method typeMethod;
+            Method dataMethod;
+            Class<?> containerIface;
+            Method childrenMethod;
+            Class<?> sectionData;
+            Field loggingField;
+            Field featureField;
+            Method skipMethod;
+
+            if (targets != null) {
+                elemBase = requireTargetClass(
+                        targets, NetflixMappingProfile.SYM_DEPP_ELEMENT_BASE_CLASS);
+                typeMethod = requireTargetMethod(
+                        targets, NetflixMappingProfile.SYM_DEPP_ELEMENT_TYPE_METHOD);
+                dataMethod = requireTargetMethod(
+                        targets, NetflixMappingProfile.SYM_DEPP_ELEMENT_DATA_METHOD);
+                containerIface = requireTargetClass(
+                        targets, NetflixMappingProfile.SYM_DEPP_CONTAINER_INTERFACE);
+                childrenMethod = requireTargetMethod(
+                        targets, NetflixMappingProfile.SYM_DEPP_CONTAINER_CHILDREN_METHOD);
+                sectionData = requireTargetClass(
+                        targets, NetflixMappingProfile.SYM_PINOT_SECTION_DATA_CLASS);
+                loggingField = requireTargetField(
+                        targets, NetflixMappingProfile.SYM_PINOT_SECTION_LOGGING_FIELD);
+                featureField = requireTargetField(
+                        targets, NetflixMappingProfile.SYM_PINOT_LOGGING_FEATURE_FIELD);
+                skipMethod = requireTargetMethod(
+                        targets, NetflixMappingProfile.SYM_DEPP_FILTER_SKIP_METHOD);
+            } else {
+                elemBase = Class.forName(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_ELEMENT_BASE_CLASS),
+                        false,
+                        classLoader
+                );
+                typeMethod = elemBase.getDeclaredMethod(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_ELEMENT_TYPE_METHOD));
+                dataMethod = elemBase.getDeclaredMethod(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_ELEMENT_DATA_METHOD));
+                containerIface = Class.forName(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_CONTAINER_INTERFACE),
+                        false,
+                        classLoader
+                );
+                childrenMethod = containerIface.getDeclaredMethod(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_CONTAINER_CHILDREN_METHOD));
+                sectionData = Class.forName(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_PINOT_SECTION_DATA_CLASS),
+                        false,
+                        classLoader
+                );
+                loggingField = sectionData.getDeclaredField(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_PINOT_SECTION_LOGGING_FIELD));
+                featureField = loggingField.getType().getDeclaredField(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_PINOT_LOGGING_FEATURE_FIELD));
+                Class<?> registryClass = Class.forName(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_FILTER_REGISTRY_CLASS),
+                        false,
+                        classLoader
+                );
+                skipMethod = registryClass.getDeclaredMethod(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_FILTER_SKIP_METHOD),
+                        elemBase
+                );
+            }
+
+            if (typeMethod.getReturnType() != String.class
+                    || typeMethod.getParameterTypes().length != 0) {
                 throw new NoSuchMethodException("DEPP element type method does not return String");
             }
             typeMethod.setAccessible(true);
 
-            Method dataMethod = elemBase.getDeclaredMethod(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_ELEMENT_DATA_METHOD));
-            if (dataMethod.getReturnType() == void.class) {
+            if (dataMethod.getReturnType() == void.class
+                    || dataMethod.getParameterTypes().length != 0) {
                 throw new NoSuchMethodException("DEPP element data method returns void");
             }
             dataMethod.setAccessible(true);
 
-            Class<?> containerIface = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_CONTAINER_INTERFACE),
-                    false,
-                    classLoader
-            );
             if (!containerIface.isInterface()) {
                 throw new ClassCastException("DEPP container symbol is not an interface");
             }
-            Method childrenMethod = containerIface.getDeclaredMethod(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_CONTAINER_CHILDREN_METHOD));
-            if (!List.class.isAssignableFrom(childrenMethod.getReturnType())) {
+            if (!List.class.isAssignableFrom(childrenMethod.getReturnType())
+                    || childrenMethod.getParameterTypes().length != 0) {
                 throw new NoSuchMethodException("DEPP container children method does not return List");
             }
             childrenMethod.setAccessible(true);
 
-            Class<?> sectionData = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PINOT_SECTION_DATA_CLASS),
-                    false,
-                    classLoader
-            );
-            Field loggingField = sectionData.getDeclaredField(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PINOT_SECTION_LOGGING_FIELD));
+            if (loggingField.getDeclaringClass() != sectionData) {
+                throw new NoSuchFieldException("Pinot logging field owner mismatch");
+            }
             loggingField.setAccessible(true);
 
-            Field featureField = loggingField.getType().getDeclaredField(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PINOT_LOGGING_FEATURE_FIELD));
-            if (featureField.getType() != String.class) {
+            if (featureField.getType() != String.class
+                    || featureField.getDeclaringClass() != loggingField.getType()) {
                 throw new NoSuchFieldException("Pinot logging feature field is not String");
             }
             featureField.setAccessible(true);
 
-            Class<?> registryClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_FILTER_REGISTRY_CLASS),
-                    false,
-                    classLoader
-            );
-            Method skipMethod = registryClass.getDeclaredMethod(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_FILTER_SKIP_METHOD),
-                    elemBase
-            );
-            if (skipMethod.getReturnType() != boolean.class) {
-                throw new NoSuchMethodException("DEPP filter skip method does not return boolean");
+            Class<?>[] skipParams = skipMethod.getParameterTypes();
+            if (skipMethod.getReturnType() != boolean.class
+                    || skipParams.length != 1
+                    || skipParams[0] != elemBase) {
+                throw new NoSuchMethodException("DEPP filter skip method signature mismatch");
             }
 
             deppElementBaseClass = elemBase;
@@ -886,25 +958,38 @@ public final class NetflixUiDeclutter {
 
     private boolean installBillboardBackdropFunnel(
             List<XposedInterface.HookHandle> target,
+            NetflixRuntimeTargets targets,
             NetflixMappingProfile profile
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
-            Class<?> elemBase = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_ELEMENT_BASE_CLASS),
-                    false,
-                    classLoader
-            );
-            Class<?> controllerClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_BILLBOARD_BG_CONTROLLER_CLASS),
-                    false,
-                    classLoader
-            );
-            Class<?> uiBgClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_BILLBOARD_UI_BG_CLASS),
-                    false,
-                    classLoader
-            );
+            Class<?> elemBase;
+            Class<?> controllerClass;
+            Class<?> uiBgClass;
+            if (targets != null) {
+                elemBase = requireTargetClass(
+                        targets, NetflixMappingProfile.SYM_DEPP_ELEMENT_BASE_CLASS);
+                controllerClass = requireTargetClass(
+                        targets, NetflixMappingProfile.SYM_BILLBOARD_BG_CONTROLLER_CLASS);
+                uiBgClass = requireTargetClass(
+                        targets, NetflixMappingProfile.SYM_BILLBOARD_UI_BG_CLASS);
+            } else {
+                elemBase = Class.forName(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_DEPP_ELEMENT_BASE_CLASS),
+                        false,
+                        classLoader
+                );
+                controllerClass = Class.forName(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_BILLBOARD_BG_CONTROLLER_CLASS),
+                        false,
+                        classLoader
+                );
+                uiBgClass = Class.forName(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_BILLBOARD_UI_BG_CLASS),
+                        false,
+                        classLoader
+                );
+            }
 
             List<Method> controllerMethods = new ArrayList<>();
             for (Method method : controllerClass.getDeclaredMethods()) {
@@ -981,18 +1066,33 @@ public final class NetflixUiDeclutter {
 
     private boolean installBottomTabsFunnel(
             List<XposedInterface.HookHandle> target,
+            NetflixRuntimeTargets targets,
             NetflixMappingProfile profile
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
-            Class<?> bottomTabInterface = null;
-            try {
-                bottomTabInterface = Class.forName(BOTTOM_TAB_INTERFACE, false, classLoader);
-            } catch (ClassNotFoundException ignored) {
-                // R8 full-mode (Netflix 9.94.0+) may obfuscate BottomTab; verify via shared interface below.
+            Class<?> bottomTabInterface = targets != null
+                    ? targets.getClassTarget("bottomTabInterface")
+                    : null;
+            if (bottomTabInterface == null && classLoader != null) {
+                try {
+                    bottomTabInterface = Class.forName(BOTTOM_TAB_INTERFACE, false, classLoader);
+                } catch (ClassNotFoundException ignored) {
+                    // R8 full-mode (Netflix 9.94.0+) may obfuscate BottomTab; verify via shared interface below.
+                }
             }
-            String visibleMethodName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_BOTTOM_TAB_VISIBLE_METHOD);
+            String visibleMethodName;
+            if (targets != null) {
+                Method ifaceVisible = targets.getMethodTarget(
+                        NetflixMappingProfile.SYM_BOTTOM_TAB_VISIBLE_METHOD);
+                if (ifaceVisible == null) {
+                    throw new NoSuchMethodException("Missing runtime target bottomTabVisibleMethod");
+                }
+                visibleMethodName = ifaceVisible.getName();
+            } else {
+                visibleMethodName = requireSymbol(
+                        profile, NetflixMappingProfile.SYM_BOTTOM_TAB_VISIBLE_METHOD);
+            }
 
             // Some Netflix releases (e.g. 9.94.0+) removed the dedicated Games bottom tab.
             // Resolve each mapped tab class independently and hook whichever tabs exist in this build.
@@ -1004,15 +1104,23 @@ public final class NetflixUiDeclutter {
                     {NetflixMappingProfile.SYM_BOTTOM_TAB_UP_NEXT_CLASS, TabKind.NEW_AND_HOT.name()}
             };
             for (String[] spec : tabSpecs) {
-                String className = profile.symbol(spec[0]);
-                if (className == null || className.isEmpty()) {
+                Class<?> tabClass;
+                if (targets != null) {
+                    tabClass = targets.getClassTarget(spec[0]);
+                } else {
+                    String className = profile.symbol(spec[0]);
+                    tabClass = (className == null || className.isEmpty())
+                            ? null
+                            : Class.forName(className, false, classLoader);
+                }
+                if (tabClass == null) {
                     continue;
                 }
-                resolvedClasses.add(Class.forName(className, false, classLoader));
+                resolvedClasses.add(tabClass);
                 resolvedKinds.add(TabKind.valueOf(spec[1]));
             }
             if (resolvedClasses.isEmpty()) {
-                throw new NoSuchFieldException("No bottom tab classes present in profile");
+                throw new NoSuchFieldException("No bottom tab classes resolved");
             }
 
             if (bottomTabInterface == null && resolvedClasses.size() >= 2) {
@@ -1093,46 +1201,62 @@ public final class NetflixUiDeclutter {
 
     private boolean installTopChipsFunnel(
             List<XposedInterface.HookHandle> target,
+            NetflixRuntimeTargets targets,
             NetflixMappingProfile profile
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
-            Class<?> genreIface = Class.forName(GENRE_ITEM_INTERFACE, false, classLoader);
+            Method builderMethod = null;
+            Class<?> builderClass;
+            if (targets != null) {
+                builderMethod = targets.getMethodTarget(
+                        NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_METHOD);
+                builderClass = builderMethod != null
+                        ? builderMethod.getDeclaringClass()
+                        : requireTargetClass(
+                                targets, NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_CLASS);
+            } else {
+                builderClass = Class.forName(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_CLASS),
+                        false,
+                        classLoader
+                );
+                String builderMethodName = requireSymbol(
+                        profile, NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_METHOD);
+                for (Method method : builderClass.getDeclaredMethods()) {
+                    if (method.isSynthetic() || method.isBridge()) {
+                        continue;
+                    }
+                    if (!Modifier.isStatic(method.getModifiers())) {
+                        continue;
+                    }
+                    if (builderMethodName.equals(method.getName())
+                            && method.getParameterTypes().length == 2
+                            && method.getReturnType() != void.class) {
+                        if (builderMethod != null) {
+                            throw new NoSuchMethodException("Ambiguous content bar builder method");
+                        }
+                        builderMethod = method;
+                    }
+                }
+            }
+            if (builderMethod == null
+                    || !Modifier.isStatic(builderMethod.getModifiers())
+                    || builderMethod.getParameterTypes().length != 2
+                    || builderMethod.getReturnType() == void.class) {
+                throw new NoSuchMethodException("Missing 2-arg static content bar builder method on "
+                        + builderClass.getName());
+            }
+
+            ClassLoader activeLoader = classLoader != null
+                    ? classLoader
+                    : builderClass.getClassLoader();
+            Class<?> genreIface = Class.forName(GENRE_ITEM_INTERFACE, false, activeLoader);
             Method getIdMethod = genreIface.getMethod("getId");
             if (getIdMethod.getReturnType() != String.class) {
                 throw new NoSuchMethodException("GenreItem.getId does not return String");
             }
             getIdMethod.setAccessible(true);
-
-            Class<?> builderClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_CLASS),
-                    false,
-                    classLoader
-            );
-            String builderMethodName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_CONTENT_BAR_BUILDER_METHOD);
-
-            Method builderMethod = null;
-            for (Method method : builderClass.getDeclaredMethods()) {
-                if (method.isSynthetic() || method.isBridge()) {
-                    continue;
-                }
-                if (!Modifier.isStatic(method.getModifiers())) {
-                    continue;
-                }
-                if (builderMethodName.equals(method.getName())
-                        && method.getParameterTypes().length == 2
-                        && method.getReturnType() != void.class) {
-                    if (builderMethod != null) {
-                        throw new NoSuchMethodException("Ambiguous content bar builder method");
-                    }
-                    builderMethod = method;
-                }
-            }
-            if (builderMethod == null) {
-                throw new NoSuchMethodException("Missing 2-arg static method "
-                        + builderClass.getName() + "." + builderMethodName);
-            }
 
             genreItemClass = genreIface;
             genreItemGetIdMethod = getIdMethod;
@@ -1259,49 +1383,73 @@ public final class NetflixUiDeclutter {
 
     private boolean installMomentsFunnel(
             List<XposedInterface.HookHandle> target,
+            NetflixRuntimeTargets targets,
             NetflixMappingProfile profile
     ) {
         List<XposedInterface.HookHandle> funnelPending = new ArrayList<>();
         try {
-            Class<?> momentsClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_MOMENTS_FEATURES_CLASS),
-                    false,
-                    classLoader
-            );
-            Method momentsEnabledMethod = momentsClass.getDeclaredMethod(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_MOMENTS_FEATURES_ENABLED_METHOD));
-            if (momentsEnabledMethod.getReturnType() != boolean.class) {
-                throw new NoSuchMethodException("MomentsFeatures enabled method does not return boolean");
+            Method momentsEnabledMethod;
+            Class<?> flagsClass;
+            Field momentsField;
+            Field adsMomentsField;
+            Method flagsBuildMethod;
+
+            if (targets != null) {
+                momentsEnabledMethod = requireTargetMethod(
+                        targets, NetflixMappingProfile.SYM_MOMENTS_FEATURES_ENABLED_METHOD);
+                flagsClass = requireTargetClass(
+                        targets, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS);
+                momentsField = requireTargetField(
+                        targets, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD);
+                adsMomentsField = requireTargetField(
+                        targets, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD);
+                flagsBuildMethod = requireTargetMethod(
+                        targets, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD);
+            } else {
+                Class<?> momentsClass = Class.forName(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_MOMENTS_FEATURES_CLASS),
+                        false,
+                        classLoader
+                );
+                momentsEnabledMethod = momentsClass.getDeclaredMethod(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_MOMENTS_FEATURES_ENABLED_METHOD));
+                flagsClass = Class.forName(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS),
+                        false,
+                        classLoader
+                );
+                momentsField = flagsClass.getDeclaredField(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD));
+                adsMomentsField = flagsClass.getDeclaredField(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD));
+                Class<?> flagsBuilderClass = Class.forName(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS),
+                        false,
+                        classLoader
+                );
+                flagsBuildMethod = flagsBuilderClass.getDeclaredMethod(
+                        requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD));
             }
 
-            Class<?> flagsClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_CLASS),
-                    false,
-                    classLoader
-            );
-            Field momentsField = flagsClass.getDeclaredField(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_MOMENTS_FIELD));
-            if (momentsField.getType() != boolean.class) {
+            if (momentsEnabledMethod.getReturnType() != boolean.class
+                    || momentsEnabledMethod.getParameterTypes().length != 0) {
+                throw new NoSuchMethodException("MomentsFeatures enabled method does not return boolean");
+            }
+            if (momentsField.getType() != boolean.class
+                    || momentsField.getDeclaringClass() != flagsClass) {
                 throw new NoSuchFieldException("PlayerFeatureFlags momentsEnabled field is not boolean");
             }
             momentsField.setAccessible(true);
 
-            Field adsMomentsField = flagsClass.getDeclaredField(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_ADS_MOMENTS_FIELD));
-            if (adsMomentsField.getType() != boolean.class) {
+            if (adsMomentsField.getType() != boolean.class
+                    || adsMomentsField.getDeclaringClass() != flagsClass) {
                 throw new NoSuchFieldException(
                         "PlayerFeatureFlags isMomentsForAdsPlanEnabled field is not boolean");
             }
             adsMomentsField.setAccessible(true);
 
-            Class<?> flagsBuilderClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_CLASS),
-                    false,
-                    classLoader
-            );
-            Method flagsBuildMethod = flagsBuilderClass.getDeclaredMethod(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_FEATURE_FLAGS_BUILDER_METHOD));
-            if (flagsBuildMethod.getReturnType() != flagsClass) {
+            if (flagsBuildMethod.getReturnType() != flagsClass
+                    || flagsBuildMethod.getParameterTypes().length != 0) {
                 throw new NoSuchMethodException("PlayerFeatureFlags builder does not return "
                         + flagsClass.getName());
             }
@@ -1341,6 +1489,53 @@ public final class NetflixUiDeclutter {
     // -------------------------------------------------------------------------
     // Compose Snapshot MutableState for live recomposition
     // -------------------------------------------------------------------------
+
+    private void initComposeSnapshotState(NetflixRuntimeTargets targets) {
+        try {
+            Method createMethod = targets.getMethodTarget(
+                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD);
+            Method getMethod = targets.getMethodTarget(
+                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD);
+            Method setMethod = targets.getMethodTarget(
+                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD);
+            if (createMethod == null || getMethod == null
+                    || !Modifier.isStatic(createMethod.getModifiers())
+                    || createMethod.getParameterTypes().length != 1
+                    || createMethod.getParameterTypes()[0] != Object.class
+                    || getMethod.getParameterTypes().length != 0
+                    || getMethod.getReturnType() != Object.class) {
+                throw new NoSuchMethodException("Runtime Compose snapshot methods are incomplete");
+            }
+            createMethod.setAccessible(true);
+            getMethod.setAccessible(true);
+
+            Object state = createMethod.invoke(null, Integer.valueOf(0));
+            if (state == null || !getMethod.getDeclaringClass().isInstance(state)) {
+                throw new NoSuchMethodException("Runtime Compose snapshot state mismatch");
+            }
+            if (setMethod == null) {
+                Class<?> stateClass = targets.getClassTarget(
+                        NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_CLASS);
+                if (stateClass == null) {
+                    stateClass = state.getClass();
+                }
+                setMethod = resolveSnapshotStateSetter(stateClass, null, getMethod.getName());
+            }
+            if (setMethod == null
+                    || setMethod.getReturnType() != void.class
+                    || !Arrays.equals(setMethod.getParameterTypes(), new Class<?>[]{Object.class})
+                    || !setMethod.getDeclaringClass().isInstance(state)) {
+                throw new NoSuchMethodException("Runtime Compose snapshot setter mismatch");
+            }
+            setMethod.setAccessible(true);
+            composeRevisionState = state;
+            snapshotGetMethod = getMethod;
+            snapshotSetMethod = setMethod;
+        } catch (Throwable error) {
+            debugLog(Log.WARN, "Declutter Compose snapshot state init skipped: "
+                    + error.getClass().getSimpleName());
+        }
+    }
 
     private void initComposeSnapshotState(NetflixMappingProfile profile) {
         try {
@@ -1496,6 +1691,30 @@ public final class NetflixUiDeclutter {
     // -------------------------------------------------------------------------
     // Helpers & diagnostics
     // -------------------------------------------------------------------------
+
+    private static Class<?> requireTargetClass(NetflixRuntimeTargets targets, String key) {
+        Class<?> resolved = targets.getClassTarget(key);
+        if (resolved == null) {
+            throw new IllegalStateException("Missing required runtime target class '" + key + "'");
+        }
+        return resolved;
+    }
+
+    private static Method requireTargetMethod(NetflixRuntimeTargets targets, String key) {
+        Method resolved = targets.getMethodTarget(key);
+        if (resolved == null) {
+            throw new IllegalStateException("Missing required runtime target method '" + key + "'");
+        }
+        return resolved;
+    }
+
+    private static Field requireTargetField(NetflixRuntimeTargets targets, String key) {
+        Field resolved = targets.getFieldTarget(key);
+        if (resolved == null) {
+            throw new IllegalStateException("Missing required runtime target field '" + key + "'");
+        }
+        return resolved;
+    }
 
     private static String requireSymbol(NetflixMappingProfile profile, String key) {
         String value = profile.symbol(key);

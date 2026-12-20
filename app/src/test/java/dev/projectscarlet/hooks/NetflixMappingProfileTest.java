@@ -235,6 +235,26 @@ public final class NetflixMappingProfileTest {
         } catch (NoSuchMethodException expected) {
             assertTrue(expected.getMessage().contains("Ambiguous"));
         }
+
+        // 5. Inherited superclass setter resolves cleanly via structural fallback
+        Method inheritedSetter = NetflixThemeEngine.resolveSnapshotStateSetter(
+                SyntheticInheritedSnapshotState.class, null, "a");
+        assertEquals("e", inheritedSetter.getName());
+    }
+
+    private static class SyntheticSnapshotStateBase {
+        private Object value;
+
+        public final Object a() {
+            return value;
+        }
+
+        public final void e(Object next) {
+            this.value = next;
+        }
+    }
+
+    private static final class SyntheticInheritedSnapshotState extends SyntheticSnapshotStateBase {
     }
 
     @SuppressWarnings("unused")
@@ -594,6 +614,59 @@ public final class NetflixMappingProfileTest {
         assertNull(
                 "Player letterboxing must keep background_black untouched when allowBlackSurface=false",
                 theme.resolveResourceColor(syntheticBlackBgId, 0xFF000000, false, futureColorRoles)
+        );
+
+        // NetflixRuntimeTargets overload uses resolved resourceColorRoles and playerRootViewId directly.
+        Map<String, Class<?>> playerClasses = new LinkedHashMap<>();
+        playerClasses.put(NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS, SyntheticSplitSnapshotState.class);
+        NetflixRuntimeTargets runtimeTargets = new NetflixRuntimeTargets(
+                playerClasses,
+                Collections.emptyMap(),
+                Collections.emptyMap(),
+                Collections.emptyMap(),
+                futureColorRoles,
+                0x7f0b00a8
+        );
+        assertEquals(
+                Integer.valueOf(0xFF1E88E5),
+                theme.resolveResourceColor(syntheticAccentId, 0xFFAAAAAA, runtimeTargets)
+        );
+        assertEquals(
+                Integer.valueOf(0x801C2228),
+                theme.resolveResourceColor(syntheticSurfaceId, 0xFF222222, true, runtimeTargets)
+        );
+        assertNull(theme.resolveResourceColor(syntheticBlackBgId, 0xFF000000, false, runtimeTargets));
+        assertEquals(
+                Integer.valueOf(0xFF101418),
+                theme.resolveResourceColor(syntheticBlackBgId, 0xFF000000, true, runtimeTargets)
+        );
+
+        String playerClassName = SyntheticSplitSnapshotState.class.getName();
+        assertTrue(NetflixThemeEngine.isVideoPlayerClassName(playerClassName, runtimeTargets));
+        assertFalse(NetflixThemeEngine.isVideoPlayerClassName("com.netflix.HomeActivity", runtimeTargets));
+        assertEquals(
+                0xFF000000,
+                NetflixThemeEngine.resolveWindowBackgroundColor(playerClassName, theme, runtimeTargets)
+        );
+        assertEquals(
+                theme.colors.background,
+                NetflixThemeEngine.resolveWindowBackgroundColor(
+                        "com.netflix.HomeActivity", theme, runtimeTargets)
+        );
+        assertEquals(
+                0xFF000000,
+                NetflixThemeEngine.resolvePlayerRootBackgroundColor(
+                        0x7f0b00a8, playerClassName, theme.colors.background, runtimeTargets)
+        );
+        assertEquals(
+                theme.colors.background,
+                NetflixThemeEngine.resolvePlayerRootBackgroundColor(
+                        0x7f0b0001, playerClassName, theme.colors.background, runtimeTargets)
+        );
+        assertEquals(
+                theme.colors.background,
+                NetflixThemeEngine.resolvePlayerRootBackgroundColor(
+                        0x7f0b00a8, "com.netflix.HomeActivity", theme.colors.background, runtimeTargets)
         );
     }
 

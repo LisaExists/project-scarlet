@@ -340,21 +340,50 @@ public final class AdBlockerBehaviorTest {
     }
 
     @Test
-    public void blockerContractConstantsMatchNetflix993Symbols() {
-        assertEquals("o.jHW", VodAdBreakBlocker.REPOSITORY_CLASS);
-        assertEquals("o.jCh", VodAdBreakBlocker.ADVERTS_CLASS);
-        assertEquals("o.jCc", VodAdBreakBlocker.AD_BREAK_CLASS);
-        assertEquals("o.jOV", VodAdBreakBlocker.STEERING_CLASS);
-        assertEquals("o.jIt", VodAdBreakBlocker.VOD_PROVIDER_CLASS);
-        assertEquals("a", VodAdBreakBlocker.INGEST_METHOD);
+    public void runtimeTargetsExposeExpectedAdblockAndProbeKeys() throws Exception {
+        Map<String, Class<?>> classes = new HashMap<>();
+        classes.put("vodAdvertsClass", FakeAdverts.class);
+        classes.put("adPlaygraphBreakClass", FakeAdBreak.class);
+        classes.put("pauseAdEventClass", FakePauseAdsPlayerData.class);
+        classes.put(NetflixMappingProfile.SYM_AD_BREAK_CALLBACK_CLASS, Runnable.class);
 
-        assertEquals("o.nkh", PauseAdBlocker.PLAYER_EVENT_BASE_CLASS);
-        assertEquals("o.nkh$V", PauseAdBlocker.PLAYER_PAUSED_EVENT_CLASS);
-        assertEquals(
-                "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
-                PauseAdBlocker.PAUSE_ADS_DATA_CLASS
+        Map<String, Field> fields = new HashMap<>();
+        fields.put("vodAdBreaksField", FakeAdverts.class.getDeclaredField("adBreaks"));
+        fields.put("vodAdBreakLocationField", FakeAdBreak.class.getDeclaredField("locationMs"));
+        fields.put("vodAdBreakPrerollField", FakeAdBreak.class.getDeclaredField("isPreroll"));
+        fields.put("vodAdBreakAdsField", FakeAdBreak.class.getDeclaredField("ads"));
+        fields.put("adPlaygraphBreakLocationField", FakeAdBreak.class.getDeclaredField("locationMs"));
+        fields.put("adPlaygraphBreakSegmentsField", FakeAdBreak.class.getDeclaredField("ads"));
+        fields.put("pauseAdPayloadField", FakePauseAdsPlayerData.class.getDeclaredField("videoId"));
+
+        Map<String, java.lang.reflect.Method> methods = new HashMap<>();
+        methods.put("adBreakCallbackRunMethod", Runnable.class.getDeclaredMethod("run"));
+
+        NetflixRuntimeTargets targets = new NetflixRuntimeTargets(
+                classes,
+                methods,
+                fields,
+                Collections.emptyMap(),
+                Collections.emptyMap(),
+                0x7f0b00a8
         );
-        assertEquals("e", PauseAdBlocker.PAUSE_ADS_DATA_FIELD);
+
+        assertSame(FakeAdverts.class, targets.getClassTarget("vodAdvertsClass"));
+        assertSame(FakeAdBreak.class, targets.getClassTarget("adPlaygraphBreakClass"));
+        assertSame(FakePauseAdsPlayerData.class, targets.getClassTarget("pauseAdEventClass"));
+        assertEquals(
+                FakePauseAdsPlayerData.class.getDeclaredField("videoId"),
+                targets.getFieldTarget("pauseAdPayloadField")
+        );
+        assertEquals(
+                FakeAdBreak.class.getDeclaredField("locationMs"),
+                targets.getFieldTarget("adPlaygraphBreakLocationField")
+        );
+        assertEquals(
+                Runnable.class.getDeclaredMethod("run"),
+                targets.getMethodTarget("adBreakCallbackRunMethod")
+        );
+        assertEquals(0x7f0b00a8, targets.playerRootViewId);
     }
 
     // -------------------------------------------------------------------------

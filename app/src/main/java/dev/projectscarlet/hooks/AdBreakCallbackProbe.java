@@ -14,8 +14,9 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Passive diagnostic observer for Netflix ad-break callback dispatch.
  *
- * <p>Gated strictly on the runtime-discovered capabilities present in
- * {@link NetflixMappingProfile}. Never modifies arguments, return values, or control flow.
+ * <p>Consumes {@link NetflixRuntimeTargets} discovered by DexKit (with backward-compatible
+ * {@link NetflixMappingProfile} fallback). Never modifies arguments, return values, or control
+ * flow.
  */
 final class AdBreakCallbackProbe {
     private static final String TAG = "ProjectScarlet";
@@ -33,11 +34,16 @@ final class AdBreakCallbackProbe {
     private final List<XposedInterface.HookHandle> handles = new ArrayList<>();
 
     private volatile boolean enabled;
+    private volatile NetflixRuntimeTargets runtimeTargets;
     private volatile NetflixMappingProfile mappingProfile;
     private volatile boolean profileExplicitlySet;
     private boolean installed;
     private Field callbackField;
     private Class<?> callbackBase;
+
+    AdBreakCallbackProbe(XposedModule module) {
+        this(module, null, null, null, false);
+    }
 
     AdBreakCallbackProbe(XposedModule module, ClassLoader classLoader, String apkPath) {
         this(module, classLoader, apkPath, null, false);
@@ -64,6 +70,13 @@ final class AdBreakCallbackProbe {
         this.apkPath = apkPath;
         this.mappingProfile = profile;
         this.profileExplicitlySet = profileExplicitlySet;
+    }
+
+    synchronized void setRuntimeTargets(NetflixRuntimeTargets targets) {
+        this.runtimeTargets = targets;
+        if (enabled && !installed && targets != null) {
+            install();
+        }
     }
 
     synchronized void setMappingProfile(NetflixMappingProfile profile) {
@@ -107,33 +120,54 @@ final class AdBreakCallbackProbe {
     }
 
     private void install() {
+        NetflixRuntimeTargets targets = runtimeTargets;
         NetflixMappingProfile profile = resolveActiveProfile();
-        if (profile == null) {
+        if (targets == null && profile == null) {
             safeLog(Log.WARN,
-                    "Observer refused: Netflix build has no verified mapping profile.");
+                    "Observer refused: DexKit did not resolve ad-break callback targets.");
             return;
         }
 
         List<XposedInterface.HookHandle> pending = new ArrayList<>();
         try {
-            // Observe the profile-mapped adBreakCallbackClass Runnable dispatch when present.
-            String callbackRunnableName = profile.symbol(
-                    NetflixMappingProfile.SYM_AD_BREAK_CALLBACK_CLASS);
-            if (callbackRunnableName != null && !callbackRunnableName.isEmpty()) {
-                Class<?> callbackRunnable = Class.forName(
-                        callbackRunnableName, false, classLoader);
-                Method runMethod = callbackRunnable.getDeclaredMethod("run");
+            Method runMethod = null;
+            if (targets != null) {
+                runMethod = targets.getMethodTarget("adBreakCallbackRunMethod");
+                if (runMethod == null) {
+                    Class<?> callbackRunnable = targets.getClassTarget(
+                            NetflixMappingProfile.SYM_AD_BREAK_CALLBACK_CLASS);
+                    if (callbackRunnable != null) {
+                        runMethod = callbackRunnable.getDeclaredMethod("run");
+                    }
+                }
+            } else if (profile != null && classLoader != null) {
+                String callbackRunnableName = profile.symbol(
+                        NetflixMappingProfile.SYM_AD_BREAK_CALLBACK_CLASS);
+                if (callbackRunnableName != null && !callbackRunnableName.isEmpty()) {
+                    Class<?> callbackRunnable = Class.forName(
+                            callbackRunnableName, false, classLoader);
+                    runMethod = callbackRunnable.getDeclaredMethod("run");
+                }
+            }
+            if (runMethod != null) {
+                if (runMethod.isBridge() || runMethod.isSynthetic()
+                        || runMethod.getParameterTypes().length != 0
+                        || runMethod.getReturnType() != void.class) {
+                    throw new NoSuchMethodException("Invalid ad-break callback run() signature");
+                }
                 pending.add(module.hook(runMethod).intercept(chain -> {
                     logCallbackEvent("dispatch_run", chain.getThisObject());
                     return chain.proceed();
                 }));
             }
 
-            // Optional response bridge hooks are installed only when runtime discovery
-            // provides a semantically identified bridge class.
-            String bridgeClassName = profile.symbol("adBreakBridgeClass");
-            if (bridgeClassName != null) {
-                installBridgeAndCallbackHooks(pending, profile, bridgeClassName);
+            // Optional response bridge hooks are installed only when a profile explicitly
+            // supplies bridge symbols.
+            if (profile != null && classLoader != null) {
+                String bridgeClassName = profile.symbol("adBreakBridgeClass");
+                if (bridgeClassName != null) {
+                    installBridgeAndCallbackHooks(pending, profile, bridgeClassName);
+                }
             }
 
             if (pending.isEmpty()) {
@@ -142,9 +176,12 @@ final class AdBreakCallbackProbe {
 
             handles.addAll(pending);
             installed = true;
+            String sourceLabel = runMethod != null
+                    ? runMethod.getDeclaringClass().getName()
+                    : (profile != null ? "Netflix " + profile.versionName : "DexKit runtime target");
             safeLog(Log.INFO,
                     "Passive ad-break observer installed (" + pending.size()
-                            + " hooks, Netflix " + profile.versionName
+                            + " hooks, " + sourceLabel
                             + "); all originals proceed unchanged.");
         } catch (Throwable error) {
             for (XposedInterface.HookHandle handle : pending) {

@@ -66,7 +66,10 @@ final class VodAdBreakBlocker {
                     "vodAdBlockerMethod");
             advertsClass = targets.getClassTarget("vodAdvertsClass");
             adBreaksField = targets.getFieldTarget("vodAdBreaksField");
-            adBreakClass = targets.getClassTarget("adPlaygraphBreakClass");
+            Class<?> resolvedBreakClass = targets.getClassTarget("vodAdBreakClass");
+            adBreakClass = resolvedBreakClass != null
+                    ? resolvedBreakClass
+                    : targets.getClassTarget("adPlaygraphBreakClass");
             locationMsField = targets.getFieldTarget("vodAdBreakLocationField");
             isPrerollField = targets.getFieldTarget("vodAdBreakPrerollField");
             adsField = targets.getFieldTarget("vodAdBreakAdsField");
