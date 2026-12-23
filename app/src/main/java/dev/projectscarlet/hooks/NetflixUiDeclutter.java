@@ -79,6 +79,14 @@ public final class NetflixUiDeclutter {
     private static final String[] GAMES_TYPE_TOKENS = {
             "AppIconEntityTreatment",
             "AppIconBillboardEntityTreatment",
+            "AppIconSpotlight",
+            "MobileAppIcon",
+            "Playground",
+            "PlayGameBillboard",
+            "GamesEducation",
+            "KidsGame",
+            "MobileGamePromo",
+            "MobileGamesPromo",
             "GameUpdate",
             "ContinueGameplay",
             "TrailerWithAppIcon",
@@ -113,7 +121,10 @@ public final class NetflixUiDeclutter {
             "PinotTudum",
             "PinotUnentitled",
             "PinotCompactReminder",
-            "EducationEntityTreatment"
+            "EducationEntityTreatment",
+            "EducationBillboardEntityTreatment",
+            "EmphasizedDestinationEntityTreatment",
+            "PlaygroundAppSectionTreatment"
     };
 
     private static final Set<String> PROMO_FEATURES = Collections.unmodifiableSet(new HashSet<>(
@@ -1039,36 +1050,66 @@ public final class NetflixUiDeclutter {
         }));
     }
 
-    private TabKind classifyBottomTab(Object tabInstance, Class<?> bottomTabInterface) {
+    /**
+     * Pure-Java classifier identifying hideable {@code BottomTab} instances from zero-arg
+     * {@code Enum} ({@code AppView}, {@code CommandValue}) and {@code BottomTab$Name} accessors
+     * declared on {@code bottomTabInterface}. Always returns {@code null} for protected system
+     * tabs (Home, My Netflix, Search).
+     */
+    public static TabKind classifyBottomTab(Object tabInstance, Class<?> bottomTabInterface) {
         if (tabInstance == null || bottomTabInterface == null) return null;
+        if (isProtectedBottomTabObject(tabInstance)) return null;
         TabKind match = null;
         for (Method method : bottomTabInterface.getMethods()) {
-            if (method.getParameterTypes().length != 0
-                    || !method.getReturnType().isEnum()) {
+            if (method.isSynthetic()
+                    || method.isBridge()
+                    || Modifier.isStatic(method.getModifiers())
+                    || method.getParameterTypes().length != 0) {
+                continue;
+            }
+            Class<?> returnType = method.getReturnType();
+            if (!returnType.isEnum() && !isBottomTabNameType(returnType)) {
                 continue;
             }
             try {
+                method.setAccessible(true);
                 Object value = method.invoke(tabInstance);
                 TabKind candidate = tabKindFromSignal(value);
                 if (candidate == null) continue;
                 if (match != null && match != candidate) return null;
                 match = candidate;
             } catch (Throwable ignored) {
-                // Optional enum-valued identity accessors are evaluated independently.
+                // Optional identity accessors are evaluated independently.
             }
         }
         return match;
     }
 
-    private static TabKind tabKindFromSignal(Object value) {
+    public static TabKind tabKindFromSignal(Object value) {
         if (value == null) return null;
-        String signal = value instanceof Enum
-                ? ((Enum<?>) value).name()
-                : String.valueOf(value);
+        if (value instanceof Enum<?>) {
+            return tabKindFromSignalString(((Enum<?>) value).name());
+        }
+        if (value instanceof String) {
+            return tabKindFromSignalString((String) value);
+        }
+        TabKind bySimpleName = tabKindFromSignalString(value.getClass().getSimpleName());
+        if (bySimpleName != null) {
+            return bySimpleName;
+        }
+        return tabKindFromSignalString(String.valueOf(value));
+    }
+
+    private static TabKind tabKindFromSignalString(String signal) {
+        if (signal == null || signal.isEmpty()) return null;
         String normalized = signal.toLowerCase(java.util.Locale.US)
                 .replace("_", "").replace("-", "").replace(" ", "");
         if (normalized.contains("game")) return TabKind.GAMES;
-        if (normalized.contains("clip")) return TabKind.CLIPS;
+        if (normalized.contains("clip")
+                || normalized.contains("verticalvideofeed")
+                || normalized.contains("fastlaughs")) {
+            return TabKind.CLIPS;
+        }
         if (normalized.contains("newandhot") || normalized.contains("upnext")) {
             return TabKind.NEW_AND_HOT;
         }

@@ -9,6 +9,7 @@ import static org.junit.Assert.assertTrue;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -75,6 +76,57 @@ public final class NetflixRuntimeDiscoveryTest {
     }
 
     @Test
+    public void listContainerResolverFallsBackWhenR8StripsGenericSignatures() {
+        // Fallback (a): raw-List container interface also declares a method returning elementBase
+        // (matching 9.96.1 o.lEw vs o.lGk where dalvik.annotation.Signature is stripped).
+        assertEquals(RawSyntheticChildrenWithElementMethod.class,
+                NetflixRuntimeDiscovery.findUniqueListContainerInterface(
+                        RawSyntheticServerElementWithElementMethod.class,
+                        SyntheticElement.class,
+                        null));
+
+        // Fallback (b): raw-List container interface without an elementBase-returning method
+        // is uniquely shared with compositeElement (matching 9.96.1 o.lGn implementing o.lEw, not o.lGk).
+        assertEquals(RawSyntheticSharedChildren.class,
+                NetflixRuntimeDiscovery.findUniqueListContainerInterface(
+                        RawSyntheticServerElementSharedOnly.class,
+                        SyntheticElement.class,
+                        RawSyntheticCompositeElement.class));
+
+        // Without either (a) or (b), ambiguous raw-List interfaces still fail closed.
+        assertNull(NetflixRuntimeDiscovery.findUniqueListContainerInterface(
+                RawSyntheticServerElementSharedOnly.class,
+                SyntheticElement.class,
+                null));
+
+        // When compositeElement is the same class as concreteElement, (b) does not trivially accept all raw Lists.
+        assertNull(NetflixRuntimeDiscovery.findUniqueListContainerInterface(
+                RawSyntheticServerElementSharedOnly.class,
+                SyntheticElement.class,
+                RawSyntheticServerElementSharedOnly.class));
+    }
+
+    @Test
+    public void sectionLoggingFieldDisambiguatesAmongMultipleLoggingDataTypes() {
+        // Simulates 9.96.1 where 26 classes have LoggingData(__typename=...), while PinotSectionData
+        // holds a single non-static field pointing to its own nested LoggingData type (o.iyP$c).
+        Set<Class<?>> allLoggingDataClasses = new HashSet<>();
+        allLoggingDataClasses.add(SyntheticSectionData.LoggingData.class);
+        allLoggingDataClasses.add(UnrelatedLoggingDataA.class);
+        allLoggingDataClasses.add(UnrelatedLoggingDataB.class);
+
+        Field resolved = NetflixRuntimeDiscovery.resolveSectionLoggingField(
+                SyntheticSectionData.class, allLoggingDataClasses::contains);
+        assertNotNull(resolved);
+        assertEquals("a", resolved.getName());
+        assertEquals(SyntheticSectionData.LoggingData.class, resolved.getType());
+
+        // Ambiguous section data with two LoggingData fields fails closed.
+        assertNull(NetflixRuntimeDiscovery.resolveSectionLoggingField(
+                AmbiguousSectionData.class, allLoggingDataClasses::contains));
+    }
+
+    @Test
     public void deppRegistryPredicateRequiresElementSetAndFilterResolver() throws Exception {
         Method registryPredicate = SyntheticRegistry.class.getDeclaredMethod(
                 "skip", SyntheticElement.class);
@@ -92,7 +144,7 @@ public final class NetflixRuntimeDiscoveryTest {
     }
 
     @Test
-    public void schema10CacheJsonRoundTripsSymbolsColorsAndPlayerRootViewId() {
+    public void schema11CacheJsonRoundTripsSymbolsColorsAndPlayerRootViewId() {
         Map<String, String> symbols = new LinkedHashMap<>();
         symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS, "o.VodOwner");
         symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD, "ingest");
@@ -106,6 +158,7 @@ public final class NetflixRuntimeDiscoveryTest {
         String json = NetflixRuntimeDiscovery.toCacheJson(symbols, 0x7f0b00a8, colors);
 
         assertTrue(NetflixRuntimeDiscovery.isCurrentCacheSchema(json));
+        assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":10,\"a\":\"b\"}"));
         assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":9,\"a\":\"b\"}"));
 
         Map<String, String> parsedSymbols = NetflixRuntimeDiscovery.parseCache(json);
@@ -170,6 +223,29 @@ public final class NetflixRuntimeDiscoveryTest {
     public void resolveRootViewIdFromBinaryAxmlExtractsAndroidId() {
         byte[] axml = buildMinimalAxmlWithRootId(0x7f0b00a8);
         assertEquals(0x7f0b00a8, NetflixRuntimeDiscovery.resolveRootViewIdFromAxml(axml));
+    }
+
+    @Test
+    public void paletteRoleMapIncludesDetailsNeutralTokensAndExcludesPosterScrims() {
+        assertEquals("surface_high", NetflixRuntimeDiscovery.resolvePaletteRole(0x38ABABAB));
+        assertEquals("surface_high", NetflixRuntimeDiscovery.resolvePaletteRole(0x85ABABAB));
+        assertEquals("background_black", NetflixRuntimeDiscovery.resolvePaletteRole(0xE7000000));
+        assertEquals("border", NetflixRuntimeDiscovery.resolvePaletteRole(0x1AFFFFFF));
+        assertEquals("border", NetflixRuntimeDiscovery.resolvePaletteRole(0x26FFFFFF));
+        assertEquals("border", NetflixRuntimeDiscovery.resolvePaletteRole(0x2FFFFFFF));
+        assertEquals("border", NetflixRuntimeDiscovery.resolvePaletteRole(0x33FFFFFF));
+        assertEquals("border", NetflixRuntimeDiscovery.resolvePaletteRole(0x4DFFFFFF));
+        assertEquals("text_primary", NetflixRuntimeDiscovery.resolvePaletteRole(0xE6FFFFFF));
+        assertEquals("text_primary", NetflixRuntimeDiscovery.resolvePaletteRole(0xD9FFFFFF));
+        assertEquals("text_primary", NetflixRuntimeDiscovery.resolvePaletteRole(0xCCFFFFFF));
+        assertEquals("text_secondary", NetflixRuntimeDiscovery.resolvePaletteRole(0x99FFFFFF));
+        assertEquals("text_secondary", NetflixRuntimeDiscovery.resolvePaletteRole(0x7FFFFFFF));
+        assertEquals("text_secondary", NetflixRuntimeDiscovery.resolvePaletteRole(0x4DB3B3B3));
+
+        // Low/mid-alpha poster scrims must remain intentionally unmapped.
+        assertNull(NetflixRuntimeDiscovery.resolvePaletteRole(0x80000000));
+        assertNull(NetflixRuntimeDiscovery.resolvePaletteRole(0x99000000));
+        assertNull(NetflixRuntimeDiscovery.resolvePaletteRole(0xB3000000));
     }
 
     @Test
@@ -403,4 +479,53 @@ public final class NetflixRuntimeDiscoveryTest {
 
     private abstract static class AmbiguousSyntheticServerElement
             implements FirstSyntheticChildren, SecondSyntheticChildren { }
+
+    @SuppressWarnings("rawtypes")
+    private interface RawSyntheticChildrenWithElementMethod {
+        List d();
+
+        SyntheticElement c(Object data, Object context);
+    }
+
+    private interface RawSyntheticContainerWithElementMethod
+            extends RawSyntheticChildrenWithElementMethod { }
+
+    @SuppressWarnings("rawtypes")
+    private interface RawSyntheticEvents {
+        List n();
+    }
+
+    private abstract static class RawSyntheticServerElementWithElementMethod
+            implements RawSyntheticContainerWithElementMethod, RawSyntheticEvents { }
+
+    @SuppressWarnings("rawtypes")
+    private interface RawSyntheticSharedChildren {
+        List d();
+    }
+
+    private abstract static class RawSyntheticServerElementSharedOnly
+            implements RawSyntheticSharedChildren, RawSyntheticEvents { }
+
+    private abstract static class RawSyntheticCompositeElement
+            implements RawSyntheticSharedChildren { }
+
+    @SuppressWarnings("unused")
+    private static final class SyntheticSectionData {
+        static final class LoggingData {
+            final String b = "verticalClipSingleModule";
+        }
+
+        final String id = "sec-1";
+        final LoggingData a = new LoggingData();
+    }
+
+    private static final class UnrelatedLoggingDataA { }
+
+    private static final class UnrelatedLoggingDataB { }
+
+    @SuppressWarnings("unused")
+    private static final class AmbiguousSectionData {
+        final UnrelatedLoggingDataA a = new UnrelatedLoggingDataA();
+        final UnrelatedLoggingDataB b = new UnrelatedLoggingDataB();
+    }
 }

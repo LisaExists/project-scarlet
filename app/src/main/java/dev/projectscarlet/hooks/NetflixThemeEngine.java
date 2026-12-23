@@ -72,7 +72,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *       anti-double-modulation guard, {@code o.fRG.a/e}) and Android View color loading
  *       ({@code Resources.getColor}, {@code Resources.getColorStateList},
  *       {@code TypedArray.getColor}, {@code TypedArray.getColorStateList},
- *       {@code Resources.Theme.resolveAttribute}).</li>
+ *       {@code TypedArray.getDrawableForDensity}, {@code Resources.Theme.resolveAttribute}).</li>
  *   <li>Real Compose &amp; View shape/border/spacing primitives: {@code o.Wr.e} / {@code o.Wx},
  *       {@code o.Gl.<init>} / {@code o.Ge} / {@code o.Gj}, {@code o.NA$i.<init>},
  *       {@code o.OT.<init>}, {@code o.Pa.<init>}, {@code o.dSM.getOutline},
@@ -801,9 +801,8 @@ public final class NetflixThemeEngine {
                     Resources resources = ta.getResources();
                     if (!isNetflixColorResource(resources, resId)) return result;
                     int originalArgb = (Integer) result;
-                    Integer mapped = theme.resolveResourceColor(
-                            resId, originalArgb, !isVideoPlayerResumed(),
-                            colorRoleMap(resources, resId));
+                    Integer mapped = resolveThemeResourceColor(
+                            theme, resources, resId, originalArgb, !isVideoPlayerResumed());
                     if (mapped == null || mapped == originalArgb) {
                         return result;
                     }
@@ -846,9 +845,8 @@ public final class NetflixThemeEngine {
                         return result;
                     }
                     int defaultColor = csl.getDefaultColor();
-                    Integer mapped = theme.resolveResourceColor(
-                            resId, defaultColor, !isVideoPlayerResumed(),
-                            colorRoleMap(resources, resId));
+                    Integer mapped = resolveThemeResourceColor(
+                            theme, resources, resId, defaultColor, !isVideoPlayerResumed());
                     if (mapped == null || mapped == defaultColor) {
                         return result;
                     }
@@ -862,6 +860,58 @@ public final class NetflixThemeEngine {
             }));
         } catch (Throwable error) {
             logDebug(Log.WARN, "Optional TypedArray color hooks skipped: "
+                    + error.getClass().getSimpleName());
+        }
+
+        try {
+            Method taGetDrawable;
+            try {
+                taGetDrawable = TypedArray.class.getDeclaredMethod(
+                        "getDrawableForDensity", int.class, int.class);
+            } catch (NoSuchMethodException ignored) {
+                taGetDrawable = TypedArray.class.getDeclaredMethod("getDrawable", int.class);
+            }
+            pending.add(module.hook(taGetDrawable).intercept(chain -> {
+                Object result = chain.proceed();
+                if ((!enabled && !previewActive)
+                        || isInsideScarletHud()
+                        || COLOR_RESOLVE_DEPTH.get() > 0) {
+                    return result;
+                }
+                ScarletTheme theme = effectiveTheme();
+                Object target = chain.getThisObject();
+                Object indexObj = chain.getArgs().get(0);
+                if (theme == null
+                        || !(target instanceof TypedArray)
+                        || !(indexObj instanceof Integer)
+                        || !(result instanceof ColorDrawable)) {
+                    return result;
+                }
+                int depth = COLOR_RESOLVE_DEPTH.get();
+                COLOR_RESOLVE_DEPTH.set(depth + 1);
+                try {
+                    TypedArray ta = (TypedArray) target;
+                    int resId = ta.getResourceId((Integer) indexObj, 0);
+                    Resources resources = ta.getResources();
+                    if (!isNetflixColorResource(resources, resId)) {
+                        return result;
+                    }
+                    int originalArgb = ((ColorDrawable) result).getColor();
+                    Integer mapped = resolveThemeResourceColor(
+                            theme, resources, resId, originalArgb, !isVideoPlayerResumed());
+                    if (mapped == null || mapped == originalArgb) {
+                        return result;
+                    }
+                    logBounded("ta_color_drawable id=0x" + Integer.toHexString(resId));
+                    return new ColorDrawable(mapped);
+                } catch (Throwable ignored) {
+                    return result;
+                } finally {
+                    COLOR_RESOLVE_DEPTH.set(depth);
+                }
+            }));
+        } catch (Throwable error) {
+            logDebug(Log.WARN, "Optional TypedArray drawable color hook skipped: "
                     + error.getClass().getSimpleName());
         }
 
@@ -891,12 +941,19 @@ public final class NetflixThemeEngine {
                 try {
                     int originalArgb = outValue.data;
                     Integer mapped = null;
-                    Activity activity = currentActivityRef.get();
-                    Resources resources = activity == null ? null : activity.getResources();
+                    Resources resources = null;
+                    Object themeTarget = chain.getThisObject();
+                    if (themeTarget instanceof Resources.Theme) {
+                        resources = ((Resources.Theme) themeTarget).getResources();
+                    }
+                    if (resources == null) {
+                        Activity activity = currentActivityRef.get();
+                        resources = activity == null ? null : activity.getResources();
+                    }
                     if (outValue.resourceId != 0 && isNetflixColorResource(resources, outValue.resourceId)) {
-                        mapped = theme.resolveResourceColor(
-                                outValue.resourceId, originalArgb, !isVideoPlayerResumed(),
-                                colorRoleMap(resources, outValue.resourceId));
+                        mapped = resolveThemeResourceColor(
+                                theme, resources, outValue.resourceId, originalArgb,
+                                !isVideoPlayerResumed());
                     } else if (resources != null && attrIdObj instanceof Integer
                             && isNetflixAttributeResource(resources, (Integer) attrIdObj)
                             && ScarletTheme.isNetflixBrandRedRgb(originalArgb)) {
@@ -2050,6 +2107,31 @@ public final class NetflixThemeEngine {
         return ColorStateList.valueOf(mapped);
     }
 
+    /**
+     * Pure-Java resource color resolver shared by {@code Resources}, {@code TypedArray},
+     * and {@code Resources.Theme.resolveAttribute} hooks. Prefers runtime-discovered
+     * {@code ApkResourceIndex} roles over entry-name heuristics so builds with obfuscated
+     * numeric resource names (e.g. {@code "2131099648"}) still resolve accurately.
+     */
+    public static Integer resolveThemeResourceColor(
+            ScarletTheme theme,
+            Map<Integer, String> discoveredColorRoles,
+            int resId,
+            String entryName,
+            int originalArgb,
+            boolean allowBlackSurface
+    ) {
+        if (theme == null) {
+            return null;
+        }
+        if (discoveredColorRoles != null && discoveredColorRoles.containsKey(resId)) {
+            return theme.resolveResourceColor(
+                    resId, originalArgb, allowBlackSurface, discoveredColorRoles);
+        }
+        return theme.resolveResourceColor(
+                resId, originalArgb, allowBlackSurface, colorRoleMapForName(resId, entryName));
+    }
+
     private Integer resolveThemeResourceColor(
             ScarletTheme theme,
             Resources resources,
@@ -2059,11 +2141,13 @@ public final class NetflixThemeEngine {
     ) {
         NetflixRuntimeTargets targets = runtimeTargets;
         if (targets != null && targets.getResourceColorRoles().containsKey(resId)) {
-            return theme.resolveResourceColor(
-                    resId, originalArgb, allowBlackSurface, targets.getResourceColorRoles());
+            return resolveThemeResourceColor(
+                    theme, targets.getResourceColorRoles(), resId, null,
+                    originalArgb, allowBlackSurface);
         }
-        return theme.resolveResourceColor(
-                resId, originalArgb, allowBlackSurface, colorRoleMap(resources, resId));
+        return resolveThemeResourceColor(
+                theme, null, resId, safeResourceEntryName(resources, resId),
+                originalArgb, allowBlackSurface);
     }
 
     private static boolean isNetflixColorResource(Resources resources, int resId) {
@@ -2096,7 +2180,11 @@ public final class NetflixThemeEngine {
     }
 
     private static Map<Integer, String> colorRoleMap(Resources resources, int resId) {
-        String name = safeResourceEntryName(resources, resId).toLowerCase(Locale.ROOT);
+        return colorRoleMapForName(resId, safeResourceEntryName(resources, resId));
+    }
+
+    private static Map<Integer, String> colorRoleMapForName(int resId, String entryName) {
+        String name = entryName == null ? "unknown" : entryName.toLowerCase(Locale.ROOT);
         String role = null;
         if (name.contains("background_black") || name.contains("player_background")
                 || name.contains("letterbox")) {

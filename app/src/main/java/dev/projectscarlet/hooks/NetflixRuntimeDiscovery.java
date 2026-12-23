@@ -71,7 +71,7 @@ public final class NetflixRuntimeDiscovery {
     private static final String PINOT_COMPOSITE_ELEMENT_ANCHOR =
             "PinotCompositeSectionData(type=";
     private static final String CONTENT_MENU_BUILDER_ANCHOR = "contentMenu";
-    private static final int RUNTIME_CACHE_SCHEMA = 10;
+    private static final int RUNTIME_CACHE_SCHEMA = 11;
     private static final String BOTTOM_TAB_INTERFACE =
             "com.netflix.android.widgetry.widget.tabs.BottomTab";
     private static final String PLAYER_ACTIVITY_NAME =
@@ -408,7 +408,7 @@ public final class NetflixRuntimeDiscovery {
                         NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_BASE_CLASS, elementBase);
             }
             Class<?> containerInterface = findUniqueListContainerInterface(
-                    deppElementClass, elementBase);
+                    deppElementClass, elementBase, compositeElementClass);
             if (containerInterface != null) {
                 putClass(symbols, resolvedClasses,
                         NetflixRuntimeSymbols.SYM_DEPP_CONTAINER_INTERFACE, containerInterface);
@@ -1421,6 +1421,7 @@ public final class NetflixRuntimeDiscovery {
         Class<?> serverElement = classes.get(NetflixRuntimeSymbols.SYM_PINOT_SERVER_ELEMENT_CLASS);
         Class<?> sectionData = classes.get(NetflixRuntimeSymbols.SYM_PINOT_SECTION_DATA_CLASS);
         Class<?> loggingData = classes.get(NetflixRuntimeSymbols.SYM_PINOT_LOGGING_DATA_CLASS);
+        Field loggingField = null;
 
         if (bridge != null) {
             if (sectionData == null) {
@@ -1428,17 +1429,28 @@ public final class NetflixRuntimeDiscovery {
                 putClass(symbols, classes, NetflixRuntimeSymbols.SYM_PINOT_SECTION_DATA_CLASS,
                         sectionData);
             }
-            if (loggingData == null) {
-                loggingData = uniqueClass(bridge, classLoader, "LoggingData(__typename=");
-                putClass(symbols, classes, NetflixRuntimeSymbols.SYM_PINOT_LOGGING_DATA_CLASS,
-                        loggingData);
+            if (sectionData != null) {
+                if (loggingData == null) {
+                    loggingField = resolveSectionLoggingField(
+                            sectionData, type -> hasPinotLoggingDataMethod(bridge, type));
+                    if (loggingField != null) {
+                        loggingData = loggingField.getType();
+                        putClass(symbols, classes,
+                                NetflixRuntimeSymbols.SYM_PINOT_LOGGING_DATA_CLASS, loggingData);
+                    }
+                } else {
+                    final Class<?> resolvedLoggingType = loggingData;
+                    loggingField = findUniqueField(sectionData, field ->
+                            !field.isSynthetic()
+                                    && !Modifier.isStatic(field.getModifiers())
+                                    && field.getType() == resolvedLoggingType);
+                }
             }
         }
 
         // The data accessor is the unique zero-argument base method whose declared return
         // contract accepts the semantically discovered PinotSectionData implementation.
         final Class<?> resolvedSectionData = sectionData;
-        final Class<?> resolvedLoggingData = loggingData;
         Method dataMethod = bridge == null
                 ? findNamedDeclaredMethod(elementBase,
                         symbols.get(NetflixRuntimeSymbols.SYM_DEPP_ELEMENT_DATA_METHOD))
@@ -1461,12 +1473,10 @@ public final class NetflixRuntimeDiscovery {
                 typeMethod);
 
         if (sectionData != null && loggingData != null) {
-            Field loggingField = bridge == null
-                    ? findNamedField(sectionData,
-                            symbols.get(NetflixRuntimeSymbols.SYM_PINOT_SECTION_LOGGING_FIELD))
-                    : findUniqueField(resolvedSectionData, field ->
-                            !Modifier.isStatic(field.getModifiers())
-                                    && field.getType() == resolvedLoggingData);
+            if (bridge == null) {
+                loggingField = findNamedField(sectionData,
+                        symbols.get(NetflixRuntimeSymbols.SYM_PINOT_SECTION_LOGGING_FIELD));
+            }
             putField(symbols, fields, NetflixRuntimeSymbols.SYM_PINOT_SECTION_LOGGING_FIELD,
                     loggingField);
 
@@ -1554,6 +1564,32 @@ public final class NetflixRuntimeDiscovery {
         }
     }
 
+    static Field resolveSectionLoggingField(
+            Class<?> sectionData, Predicate<Class<?>> isLoggingDataType
+    ) {
+        if (sectionData == null || isLoggingDataType == null) return null;
+        return findUniqueField(sectionData, field -> {
+            if (field.isSynthetic() || Modifier.isStatic(field.getModifiers())) return false;
+            Class<?> fieldType = field.getType();
+            if (fieldType == null || fieldType.isPrimitive() || fieldType == String.class) {
+                return false;
+            }
+            return isLoggingDataType.test(fieldType);
+        });
+    }
+
+    private static boolean hasPinotLoggingDataMethod(DexKitBridge bridge, Class<?> candidate) {
+        if (bridge == null || candidate == null) return false;
+        try {
+            var matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().declaredClass(candidate.getName())
+                            .usingStrings("LoggingData(__typename=", ", trackId=", ", feature=")));
+            return matches != null && matches.size() == 1;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static Field resolveLoggingFeatureField(DexKitBridge bridge, Class<?> loggingData) {
         if (loggingData == null) return null;
         try {
@@ -1569,11 +1605,13 @@ public final class NetflixRuntimeDiscovery {
             // after __typename and trackId. Select that field by semantic rendering order.
             for (UsingFieldData used : usedFields) {
                 FieldData field = used.getField();
-                if (field != null && "java.lang.String".equals(field.getTypeName())) {
+                if (field != null
+                        && loggingData.getName().equals(field.getClassName())
+                        && "java.lang.String".equals(field.getTypeName())) {
                     feature = field;
                 }
             }
-            if (feature == null || !loggingData.getName().equals(feature.getClassName())) return null;
+            if (feature == null) return null;
             return findNamedField(loggingData, feature.getName());
         } catch (Throwable ignored) {
             return null;
@@ -1875,20 +1913,90 @@ public final class NetflixRuntimeDiscovery {
     static Class<?> findUniqueListContainerInterface(
             Class<?> concreteElement, Class<?> elementBase
     ) {
+        return findUniqueListContainerInterface(concreteElement, elementBase, null);
+    }
+
+    static Class<?> findUniqueListContainerInterface(
+            Class<?> concreteElement, Class<?> elementBase, Class<?> compositeElement
+    ) {
         if (concreteElement == null || elementBase == null) return null;
         java.util.Set<Class<?>> interfaces = new java.util.LinkedHashSet<>();
         collectInterfaces(concreteElement, interfaces);
-        Class<?> match = null;
+
+        // Pass 1: Prefer generic List<? extends ElementBase> when generic Signature metadata is intact.
+        Class<?> genericMatch = null;
+        int genericMatchCount = 0;
         for (Class<?> candidate : interfaces) {
             Method children = findUniqueDeclaredMethod(candidate, method ->
-                    method.getParameterTypes().length == 0
+                    !Modifier.isStatic(method.getModifiers())
+                            && method.getParameterTypes().length == 0
                             && List.class.isAssignableFrom(method.getReturnType())
                             && isListOfElementBase(method.getGenericReturnType(), elementBase));
             if (children == null) continue;
-            if (match != null) return null;
-            match = candidate;
+            genericMatchCount++;
+            genericMatch = candidate;
         }
-        return match;
+        if (genericMatchCount == 1) return genericMatch;
+        if (genericMatchCount > 1) return null;
+
+        // Pass 2: When R8 strips dalvik.annotation.Signature (leaving raw java.util.List),
+        // disambiguate raw-List interfaces by (a) also declaring a method returning elementBase,
+        // or (b) being shared with compositeElement.
+        List<Class<?>> rawListCandidates = new ArrayList<>();
+        for (Class<?> candidate : interfaces) {
+            Method children = findUniqueDeclaredMethod(candidate, method ->
+                    !Modifier.isStatic(method.getModifiers())
+                            && method.getParameterTypes().length == 0
+                            && List.class.isAssignableFrom(method.getReturnType())
+                            && !(method.getGenericReturnType() instanceof ParameterizedType));
+            if (children != null) {
+                rawListCandidates.add(candidate);
+            }
+        }
+        if (rawListCandidates.isEmpty()) return null;
+
+        Class<?> elementReturningMatch = null;
+        int elementReturningCount = 0;
+        for (Class<?> candidate : rawListCandidates) {
+            if (declaresMethodReturning(candidate, elementBase)) {
+                elementReturningCount++;
+                elementReturningMatch = candidate;
+            }
+        }
+        if (elementReturningCount == 1) return elementReturningMatch;
+        if (elementReturningCount > 1) return null;
+
+        if (compositeElement != null && compositeElement != concreteElement) {
+            Class<?> sharedMatch = null;
+            int sharedCount = 0;
+            for (Class<?> candidate : rawListCandidates) {
+                if (candidate.isAssignableFrom(compositeElement)) {
+                    sharedCount++;
+                    sharedMatch = candidate;
+                }
+            }
+            if (sharedCount == 1) return sharedMatch;
+        }
+        return null;
+    }
+
+    private static boolean declaresMethodReturning(Class<?> owner, Class<?> targetReturnType) {
+        if (owner == null || targetReturnType == null) return false;
+        for (Method method : safeDeclaredMethods(owner)) {
+            if (method.isBridge() || method.isSynthetic()
+                    || Modifier.isStatic(method.getModifiers())) {
+                continue;
+            }
+            try {
+                Class<?> returnType = method.getReturnType();
+                if (returnType != null && targetReturnType.isAssignableFrom(returnType)) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+                continue;
+            }
+        }
+        return false;
     }
 
     private static void collectInterfaces(Class<?> type, java.util.Set<Class<?>> result) {
@@ -3761,6 +3869,7 @@ public final class NetflixRuntimeDiscovery {
         m.put(0xFFB20710, "accent_pressed");
         m.put(0xFFC11119, "accent_pressed");
         m.put(0xFF000000, "background_black");
+        m.put(0xE7000000, "background_black");
         m.put(0xFF121212, "nav_bar");
         m.put(0xFF0F0F0F, "surface_low");
         m.put(0xFF161616, "surface_low");
@@ -3781,13 +3890,26 @@ public final class NetflixRuntimeDiscovery {
         m.put(0xFF444444, "surface_high");
         m.put(0xFF4D4D4D, "surface_high");
         m.put(0xFF4F4F4F, "surface_high");
+        m.put(0x38ABABAB, "surface_high");
+        m.put(0x85ABABAB, "surface_high");
+        m.put(0x1AFFFFFF, "border");
+        m.put(0x26FFFFFF, "border");
+        m.put(0x2FFFFFFF, "border");
+        m.put(0x33FFFFFF, "border");
+        m.put(0x4DFFFFFF, "border");
         m.put(0xFFFFFFFF, "text_primary");
         m.put(0xFFF5F5F1, "text_primary");
         m.put(0xFFEAEAEA, "text_primary");
         m.put(0xFFE6E6E6, "text_primary");
         m.put(0xFFE5E5E5, "text_primary");
+        m.put(0xE6FFFFFF, "text_primary");
+        m.put(0xD9FFFFFF, "text_primary");
+        m.put(0xCCFFFFFF, "text_primary");
         m.put(0xB2FFFFFF, "text_secondary");
         m.put(0xB3FFFFFF, "text_secondary");
+        m.put(0x99FFFFFF, "text_secondary");
+        m.put(0x7FFFFFFF, "text_secondary");
+        m.put(0x4DB3B3B3, "text_secondary");
         m.put(0xFFCCCCCC, "text_secondary");
         m.put(0xFFC3C3C3, "text_secondary");
         m.put(0xFFB3B3B3, "text_secondary");
@@ -3798,6 +3920,10 @@ public final class NetflixRuntimeDiscovery {
         m.put(0xFF737373, "text_secondary");
         m.put(0xFF666666, "text_secondary");
         return Collections.unmodifiableMap(m);
+    }
+
+    static String resolvePaletteRole(int argb) {
+        return PALETTE_ARGB_TO_ROLE.get(argb);
     }
 
     static Map<Integer, String> resolveColorRolesFromApk(String apkPath) {

@@ -565,6 +565,8 @@ public final class ScarletTheme {
             case "surface-highlight-dim":
             case "surface-highlight-subtle":
             case "card--surface-utility":
+            case "action-list-item--surface-pressed":
+            case "tab-item--surface-ripple":
             case "gray-600":
             case "gray-500":
                 return applySurfaceOpacity(originalArgb, colors.surfaceHigh, shapes.surfaceOpacity);
@@ -622,6 +624,7 @@ public final class ScarletTheme {
             case "button--border-supplemental-pressed":
             case "divider--border-low":
             case "divider--border-high":
+            case "divider--foreground":
                 return preserveAlpha(originalArgb, colors.border);
 
             // Primary foreground text & icons (raw white maps to textPrimary so light themes stay readable!)
@@ -719,6 +722,9 @@ public final class ScarletTheme {
             default:
                 if (tokenName.startsWith("red-t")) {
                     return preserveAlpha(originalArgb, colors.accent);
+                }
+                if (tokenName.startsWith("foreground-highlight")) {
+                    return preserveAlpha(originalArgb, colors.textPrimary);
                 }
                 if (isGenericNeutralBorderToken(tokenName)) {
                     return preserveAlpha(originalArgb, colors.border);
