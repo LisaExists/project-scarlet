@@ -3,7 +3,6 @@ package dev.projectscarlet;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import dev.projectscarlet.hooks.NetflixMappingProfile;
 import dev.projectscarlet.hooks.NetflixQolEngine;
 import dev.projectscarlet.theme.CustomThemeStore;
 import dev.projectscarlet.theme.ScarletThemeCss;
@@ -18,7 +17,7 @@ import java.util.Map;
 /**
  * Pure-Java serializer and strict validator for portable {@code .scarlet.json} configuration
  * backups (Schema v1), covering all feature toggles, Phase 1–3 QoL settings, active theme CSS,
- * saved custom themes, and optional custom mapping JSON.
+ * saved custom themes. Legacy custom mapping fields are accepted but ignored on import.
  *
  * <p>Uses a lightweight zero-dependency JSON parser so it runs cleanly in both Android runtime
  * and pure-JVM JUnit 4 unit tests.
@@ -233,7 +232,7 @@ public final class ScarletBackup {
                 remotePrefs.getBoolean(ScarletConfig.PREF_DISABLE_AUTOPLAY_PREVIEWS, false),
                 remotePrefs.getString(
                         ScarletConfig.PREF_DEFAULT_LAUNCH_TAB, ScarletConfig.LAUNCH_TAB_DEFAULT),
-                remotePrefs.getString(ScarletConfig.PREF_CUSTOM_MAPPING_JSON, ""),
+                "",
                 savedThemes
         );
     }
@@ -285,9 +284,6 @@ public final class ScarletBackup {
                             snapshot.disableAutoplayPreviews)
                     .putString(
                             ScarletConfig.PREF_DEFAULT_LAUNCH_TAB, snapshot.defaultLaunchTab);
-            if (!snapshot.customMappingJson.isEmpty()) {
-                editor.putString(ScarletConfig.PREF_CUSTOM_MAPPING_JSON, snapshot.customMappingJson);
-            }
             editor.apply();
         }
         if (context != null && !snapshot.savedThemes.isEmpty()) {
@@ -353,8 +349,7 @@ public final class ScarletBackup {
             }
             sb.append("  ");
         }
-        sb.append("],\n");
-        sb.append("  \"customMappingJson\": ").append(quote(s.customMappingJson)).append('\n');
+        sb.append("]\n");
         sb.append("}\n");
         return sb.toString();
     }
@@ -394,18 +389,9 @@ public final class ScarletBackup {
             }
         }
 
-        String customMappingJson = asString(root.get("customMappingJson"), "");
-        if (!customMappingJson.trim().isEmpty()) {
-            NetflixMappingProfile.ParseResult mappingCheck =
-                    NetflixMappingProfile.parseJson(customMappingJson);
-            if (!mappingCheck.isValid()) {
-                return ParseResult.error("Backup customMappingJson is invalid: "
-                        + mappingCheck.error);
-            }
-            customMappingJson = mappingCheck.profile.toJson();
-        } else {
-            customMappingJson = "";
-        }
+        // Older backups may contain customMappingJson. It is intentionally ignored:
+        // runtime targets are discovered from the installed Netflix APK and are never imported.
+        String customMappingJson = "";
 
         List<CustomThemeStore.SavedTheme> themes = new ArrayList<>();
         Object rawThemes = root.get("savedThemes");
@@ -553,7 +539,7 @@ public final class ScarletBackup {
         return fallback;
     }
 
-    /** Minimal RFC 8259 JSON parser shared across backup & mapping update utilities. */
+    /** Minimal RFC 8259 JSON parser used by backup import. */
     static final class SimpleJsonParser {
         private final String input;
         private int pos;

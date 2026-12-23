@@ -68,8 +68,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import dev.projectscarlet.hooks.NetflixBuildRegistry;
-import dev.projectscarlet.hooks.NetflixMappingProfile;
+import org.json.JSONObject;
+
 import dev.projectscarlet.hooks.NetflixQolEngine;
 import dev.projectscarlet.theme.CustomThemeStore;
 import dev.projectscarlet.theme.ScarletTheme;
@@ -86,7 +86,7 @@ public final class MainActivity extends AppCompatActivity
     private static final int DEBUG_UNLOCK_TAPS_REQUIRED = 7;
     private static final int DEBUG_HINT_START_TAP = 4;
     private static final long DEBUG_TAP_TIMEOUT_MS = 3000L;
-    private static final int MAX_MAPPING_FILE_BYTES = 512 * 1024;
+    private static final int MAX_BACKUP_FILE_BYTES = 512 * 1024;
 
     private enum HeroTone {
         HEALTHY,
@@ -140,50 +140,32 @@ public final class MainActivity extends AppCompatActivity
         final long versionCode;
         final String sourceDir;
         final long lastUpdateTime;
-        final String classes4Sha256;
-        final boolean hashingInProgress;
-
         InstalledNetflixInfo(
                 boolean installed,
                 String versionName,
                 long versionCode,
                 String sourceDir,
-                long lastUpdateTime,
-                String classes4Sha256,
-                boolean hashingInProgress
+                long lastUpdateTime
         ) {
             this.installed = installed;
             this.versionName = versionName;
             this.versionCode = versionCode;
             this.sourceDir = sourceDir;
             this.lastUpdateTime = lastUpdateTime;
-            this.classes4Sha256 = classes4Sha256;
-            this.hashingInProgress = hashingInProgress;
         }
 
         static InstalledNetflixInfo notInstalled() {
-            return new InstalledNetflixInfo(false, null, 0L, null, 0L, null, false);
-        }
-
-        static InstalledNetflixInfo checking(
-                String versionName,
-                long versionCode,
-                String sourceDir,
-                long lastUpdateTime
-        ) {
-            return new InstalledNetflixInfo(
-                    true, versionName, versionCode, sourceDir, lastUpdateTime, null, true);
+            return new InstalledNetflixInfo(false, null, 0L, null, 0L);
         }
 
         static InstalledNetflixInfo resolved(
                 String versionName,
                 long versionCode,
                 String sourceDir,
-                long lastUpdateTime,
-                String classes4Sha256
+                long lastUpdateTime
         ) {
             return new InstalledNetflixInfo(
-                    true, versionName, versionCode, sourceDir, lastUpdateTime, classes4Sha256, false);
+                    true, versionName, versionCode, sourceDir, lastUpdateTime);
         }
 
         String displayVersionName() {
@@ -193,12 +175,6 @@ public final class MainActivity extends AppCompatActivity
 
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final AtomicInteger buildCheckGeneration = new AtomicInteger(0);
-
-    private final ActivityResultLauncher<String[]> openMappingDocumentLauncher =
-            registerForActivityResult(
-                    new ActivityResultContracts.OpenDocument(),
-                    this::handlePickedMappingDocument
-            );
 
     private final ActivityResultLauncher<String> createBackupDocumentLauncher =
             registerForActivityResult(
@@ -287,7 +263,6 @@ public final class MainActivity extends AppCompatActivity
     private TextView subtitleOffsetLabel;
     private Slider subtitleOffsetSlider;
     private TextView defaultLaunchTabValue;
-    private MaterialButton checkMappingUpdatesButton;
     private String activePostPlayMode = ScarletConfig.POST_PLAY_DEFAULT;
     private String activeDefaultLaunchTab = ScarletConfig.LAUNCH_TAB_DEFAULT;
 
@@ -310,7 +285,6 @@ public final class MainActivity extends AppCompatActivity
     private TextView mappingInstalledHash;
     private TextView mappingActiveProfile;
     private TextView mappingErrorDetail;
-    private MaterialButton resetMappingButton;
 
     private View debugSectionContainer;
     private CustomThemeStore customThemeStore;
@@ -321,14 +295,13 @@ public final class MainActivity extends AppCompatActivity
     private int versionTapCount;
     private long lastVersionTapMs;
     private String lastSavedThemeCss = "";
-    private String lastCustomMappingJson = "";
 
     private String cachedApkKey;
-    private String cachedClasses4Sha256;
+    private String runtimeDiscoveryFingerprint = "";
+    private String runtimeDiscoveryCache = "";
 
     private ServiceSnapshot latestServiceSnapshot = ServiceSnapshot.disconnected();
     private InstalledNetflixInfo installedNetflixInfo = InstalledNetflixInfo.notInstalled();
-    private NetflixBuildRegistry.Resolution latestResolution;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -487,14 +460,8 @@ public final class MainActivity extends AppCompatActivity
         mappingActiveProfile = findViewById(R.id.mapping_active_profile);
         mappingErrorDetail = findViewById(R.id.mapping_error_detail);
 
-        MaterialButton importMappingButton = findViewById(R.id.btn_import_mapping);
-        importMappingButton.setOnClickListener(view -> showImportMappingChooser());
         MaterialButton copyBuildInfoButton = findViewById(R.id.btn_copy_build_info);
         copyBuildInfoButton.setOnClickListener(view -> copyNetflixBuildInfo());
-        checkMappingUpdatesButton = findViewById(R.id.btn_check_mapping_updates);
-        checkMappingUpdatesButton.setOnClickListener(view -> checkRemoteMappingUpdates());
-        resetMappingButton = findViewById(R.id.btn_reset_mapping);
-        resetMappingButton.setOnClickListener(view -> resetCustomMapping());
 
         debugSectionContainer = findViewById(R.id.section_debug_container);
         MaterialButton hideDebugButton = findViewById(R.id.btn_hide_debug);
@@ -931,7 +898,8 @@ public final class MainActivity extends AppCompatActivity
             if (current == null) {
                 latestServiceSnapshot = ServiceSnapshot.disconnected();
                 canToggleFeatures = false;
-                lastCustomMappingJson = "";
+                runtimeDiscoveryCache = "";
+                runtimeDiscoveryFingerprint = "";
                 mainPreviewActiveBanner.setVisibility(View.GONE);
                 setAllSwitches(
                         false,
@@ -969,6 +937,10 @@ public final class MainActivity extends AppCompatActivity
 
                 SharedPreferences prefs = current.getRemotePreferences(
                         ScarletConfig.REMOTE_PREFS_GROUP);
+                runtimeDiscoveryCache = prefs.getString(
+                        ScarletConfig.PREF_RUNTIME_DISCOVERY_CACHE, "");
+                runtimeDiscoveryFingerprint = prefs.getString(
+                        ScarletConfig.PREF_RUNTIME_DISCOVERY_FINGERPRINT, "");
                 boolean canToggle = hasNetflix && apiSupported;
                 canToggleFeatures = canToggle;
                 boolean customThemeEnabled = prefs.getBoolean(
@@ -1019,14 +991,12 @@ public final class MainActivity extends AppCompatActivity
                 updateThemePreviewStrip(savedCss, canToggle, canToggle && customThemeEnabled);
                 updateDeclutterHeaderSummary(canToggle);
 
-                String customMapping = prefs.getString(
-                        ScarletConfig.PREF_CUSTOM_MAPPING_JSON, "");
-                lastCustomMappingJson = customMapping != null ? customMapping : "";
             }
         } catch (Throwable error) {
             latestServiceSnapshot = ServiceSnapshot.error(error.getClass().getSimpleName());
             canToggleFeatures = false;
-            lastCustomMappingJson = "";
+            runtimeDiscoveryCache = "";
+            runtimeDiscoveryFingerprint = "";
             mainPreviewActiveBanner.setVisibility(View.GONE);
             setAllSwitches(
                     false,
@@ -1056,55 +1026,25 @@ public final class MainActivity extends AppCompatActivity
     private void refreshInstalledNetflixBuild() {
         PackageInfo netflixInfo = queryPackageInfo(ScarletConfig.TARGET_PACKAGE);
         if (netflixInfo == null || netflixInfo.applicationInfo == null) {
-            buildCheckGeneration.incrementAndGet();
             cachedApkKey = null;
-            cachedClasses4Sha256 = null;
             installedNetflixInfo = InstalledNetflixInfo.notInstalled();
-            latestResolution = null;
             renderStatusHero();
             renderNetflixMappingCard();
             return;
         }
 
-        final String versionName = netflixInfo.versionName != null ? netflixInfo.versionName : "";
-        final long versionCode = PackageInfoCompat.getLongVersionCode(netflixInfo);
-        final String sourceDir = netflixInfo.applicationInfo.sourceDir;
-        final long lastUpdateTime = netflixInfo.lastUpdateTime;
-        final String apkKey = (sourceDir != null ? sourceDir : "") + ":" + lastUpdateTime;
+        String versionName = netflixInfo.versionName != null ? netflixInfo.versionName : "";
+        long versionCode = PackageInfoCompat.getLongVersionCode(netflixInfo);
+        String sourceDir = netflixInfo.applicationInfo.sourceDir;
+        long lastUpdateTime = netflixInfo.lastUpdateTime;
+        cachedApkKey = (sourceDir != null ? sourceDir : "") + ":" + lastUpdateTime;
 
-        if (apkKey.equals(cachedApkKey)) {
-            installedNetflixInfo = InstalledNetflixInfo.resolved(
-                    versionName, versionCode, sourceDir, lastUpdateTime, cachedClasses4Sha256);
-            latestResolution = NetflixBuildRegistry.resolveForHash(
-                    cachedClasses4Sha256, lastCustomMappingJson);
-            renderStatusHero();
-            renderNetflixMappingCard();
-            return;
-        }
-
-        installedNetflixInfo = InstalledNetflixInfo.checking(
+        // Version metadata is informational only. Hook compatibility is resolved inside the
+        // Netflix process by DexKit, not by hashing classes4.dex or matching a profile registry.
+        installedNetflixInfo = InstalledNetflixInfo.resolved(
                 versionName, versionCode, sourceDir, lastUpdateTime);
-        latestResolution = null;
         renderStatusHero();
         renderNetflixMappingCard();
-
-        final int generation = buildCheckGeneration.incrementAndGet();
-        backgroundExecutor.execute(() -> {
-            String computedHash = NetflixBuildRegistry.computeClasses4Sha256(sourceDir);
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || generation != buildCheckGeneration.get()) {
-                    return;
-                }
-                cachedApkKey = apkKey;
-                cachedClasses4Sha256 = computedHash;
-                installedNetflixInfo = InstalledNetflixInfo.resolved(
-                        versionName, versionCode, sourceDir, lastUpdateTime, computedHash);
-                latestResolution = NetflixBuildRegistry.resolveForHash(
-                        computedHash, lastCustomMappingJson);
-                renderStatusHero();
-                renderNetflixMappingCard();
-            });
-        });
     }
 
     private void renderStatusHero() {
@@ -1128,7 +1068,6 @@ public final class MainActivity extends AppCompatActivity
                 service.frameworkName,
                 service.apiVersion
         );
-
         if (!service.apiSupported) {
             applyStatusHero(
                     HeroTone.ERROR,
@@ -1139,7 +1078,6 @@ public final class MainActivity extends AppCompatActivity
             );
             return;
         }
-
         if (!service.hasNetflixScope) {
             applyStatusHero(
                     HeroTone.ERROR,
@@ -1150,7 +1088,6 @@ public final class MainActivity extends AppCompatActivity
             );
             return;
         }
-
         if (service.hasExtraScope) {
             applyStatusHero(
                     HeroTone.ATTENTION,
@@ -1161,8 +1098,6 @@ public final class MainActivity extends AppCompatActivity
             );
             return;
         }
-
-        // Xposed API >= 102 and strict Netflix scope verified; now integrate live Netflix build status.
         if (!installedNetflixInfo.installed) {
             applyStatusHero(
                     HeroTone.ATTENTION,
@@ -1174,63 +1109,42 @@ public final class MainActivity extends AppCompatActivity
             return;
         }
 
-        if (installedNetflixInfo.hashingInProgress || latestResolution == null) {
-            applyStatusHero(
-                    HeroTone.ATTENTION,
-                    R.drawable.ic_info,
-                    getString(R.string.status_checking_title),
-                    frameworkLine,
-                    getString(R.string.status_checking_detail)
-            );
-            return;
-        }
-
-        if (latestResolution.isMatched()) {
-            NetflixMappingProfile matched = latestResolution.profile;
-            int detailRes = (latestResolution.status == NetflixBuildRegistry.Status.MATCHED_CUSTOM)
-                    ? R.string.status_verified_custom_detail
-                    : R.string.status_verified_builtin_detail;
+        int cachedTargets = runtimeDiscoveredSymbolCount();
+        if (cachedTargets > 0) {
             applyStatusHero(
                     HeroTone.HEALTHY,
                     R.drawable.ic_check_circle,
-                    getString(R.string.status_active_title),
+                    getString(R.string.status_runtime_discovery_cached_title),
                     frameworkLine,
-                    getString(detailRes, installedNetflixInfo.displayVersionName(), matched.symbolCount())
+                    getString(
+                            R.string.status_runtime_discovery_cached_detail,
+                            cachedTargets,
+                            installedNetflixInfo.displayVersionName())
             );
-            return;
+        } else {
+            applyStatusHero(
+                    HeroTone.HEALTHY,
+                    R.drawable.ic_check_circle,
+                    getString(R.string.status_runtime_discovery_active_title),
+                    frameworkLine,
+                    getString(
+                            R.string.status_runtime_discovery_active_detail,
+                            installedNetflixInfo.displayVersionName())
+            );
         }
-
-        String detail = (installedNetflixInfo.classes4Sha256 == null)
-                ? getString(
-                        R.string.status_mapping_unreadable_detail,
-                        installedNetflixInfo.displayVersionName())
-                : getString(
-                        R.string.status_mapping_needed_detail,
-                        installedNetflixInfo.displayVersionName());
-        applyStatusHero(
-                HeroTone.ATTENTION,
-                R.drawable.ic_warning,
-                getString(R.string.status_mapping_needed_title),
-                frameworkLine,
-                detail
-        );
     }
 
     private void renderNetflixMappingCard() {
-        boolean hasCustomStored = hasStoredCustomMapping();
-        resetMappingButton.setVisibility(
-                (latestServiceSnapshot.connected && hasCustomStored) ? View.VISIBLE : View.GONE);
-
         if (!installedNetflixInfo.installed) {
             applyPillColors(
                     mappingCompatBadge,
                     com.google.android.material.R.attr.colorErrorContainer,
                     com.google.android.material.R.attr.colorOnErrorContainer
             );
-            mappingCompatBadge.setText(R.string.mapping_badge_not_installed);
+            mappingCompatBadge.setText(R.string.runtime_discovery_badge_not_installed);
             mappingInstalledVersion.setText(R.string.mapping_installed_not_found);
             mappingInstalledHash.setVisibility(View.GONE);
-            mappingActiveProfile.setText(R.string.mapping_active_none);
+            mappingActiveProfile.setText(R.string.runtime_discovery_pending_detail);
             mappingErrorDetail.setVisibility(View.GONE);
             return;
         }
@@ -1242,307 +1156,117 @@ public final class MainActivity extends AppCompatActivity
         ));
         mappingInstalledHash.setVisibility(View.VISIBLE);
 
-        if (installedNetflixInfo.hashingInProgress || latestResolution == null) {
+        String fingerprint = runtimeDiscoveryFingerprint == null
+                ? "" : runtimeDiscoveryFingerprint.trim();
+        boolean moduleReady = latestServiceSnapshot.connected
+                && latestServiceSnapshot.apiSupported
+                && latestServiceSnapshot.isStrictNetflixScope();
+        if (fingerprint.length() >= 12) {
+            mappingInstalledHash.setText(getString(
+                    R.string.runtime_discovery_fingerprint_format,
+                    fingerprint.substring(0, 12)
+            ));
+        } else if (moduleReady) {
+            mappingInstalledHash.setText(R.string.runtime_discovery_fingerprint_active);
+        } else {
+            mappingInstalledHash.setText(R.string.runtime_discovery_fingerprint_pending);
+        }
+
+        int cachedTargets = runtimeDiscoveredSymbolCount();
+        if (cachedTargets > 0) {
+            applyPillColors(
+                    mappingCompatBadge,
+                    com.google.android.material.R.attr.colorPrimaryContainer,
+                    com.google.android.material.R.attr.colorOnPrimaryContainer
+            );
+            mappingCompatBadge.setText(R.string.runtime_discovery_badge_cached);
+            mappingActiveProfile.setText(getString(
+                    R.string.runtime_discovery_cached_format, cachedTargets));
+        } else if (moduleReady) {
+            applyPillColors(
+                    mappingCompatBadge,
+                    com.google.android.material.R.attr.colorPrimaryContainer,
+                    com.google.android.material.R.attr.colorOnPrimaryContainer
+            );
+            mappingCompatBadge.setText(R.string.runtime_discovery_badge_active);
+            mappingActiveProfile.setText(R.string.runtime_discovery_active_detail);
+        } else {
             applyPillColors(
                     mappingCompatBadge,
                     com.google.android.material.R.attr.colorSecondaryContainer,
                     com.google.android.material.R.attr.colorOnSecondaryContainer
             );
-            mappingCompatBadge.setText(R.string.mapping_badge_checking);
-            mappingInstalledHash.setText(R.string.mapping_hash_checking);
-            mappingActiveProfile.setText(R.string.mapping_active_checking);
-            mappingErrorDetail.setVisibility(View.GONE);
-            return;
+            mappingCompatBadge.setText(R.string.runtime_discovery_badge_pending);
+            mappingActiveProfile.setText(R.string.runtime_discovery_pending_detail);
         }
-
-        String shortHash = latestResolution.shortDetectedSha256();
-        if (!shortHash.isEmpty()) {
-            mappingInstalledHash.setText(getString(R.string.mapping_hash_format, shortHash));
-        } else {
-            mappingInstalledHash.setText(R.string.mapping_hash_unavailable);
-        }
-
-        if (latestResolution.status == NetflixBuildRegistry.Status.MATCHED_CUSTOM
-                && latestResolution.profile != null) {
-            NetflixMappingProfile profile = latestResolution.profile;
-            applyPillColors(
-                    mappingCompatBadge,
-                    com.google.android.material.R.attr.colorPrimaryContainer,
-                    com.google.android.material.R.attr.colorOnPrimaryContainer
-            );
-            mappingCompatBadge.setText(R.string.mapping_badge_custom);
-            mappingActiveProfile.setText(getString(
-                    R.string.mapping_active_custom_format,
-                    profile.versionName,
-                    profile.versionCode,
-                    profile.symbolCount()
-            ));
-            mappingErrorDetail.setVisibility(View.GONE);
-        } else if (latestResolution.status == NetflixBuildRegistry.Status.MATCHED_BUILTIN
-                && latestResolution.profile != null) {
-            NetflixMappingProfile profile = latestResolution.profile;
-            applyPillColors(
-                    mappingCompatBadge,
-                    com.google.android.material.R.attr.colorPrimaryContainer,
-                    com.google.android.material.R.attr.colorOnPrimaryContainer
-            );
-            mappingCompatBadge.setText(R.string.mapping_badge_builtin);
-            mappingActiveProfile.setText(getString(
-                    R.string.mapping_active_builtin_format,
-                    profile.versionName,
-                    profile.versionCode,
-                    profile.symbolCount()
-            ));
-            mappingErrorDetail.setVisibility(View.GONE);
-        } else {
-            applyPillColors(
-                    mappingCompatBadge,
-                    com.google.android.material.R.attr.colorTertiaryContainer,
-                    com.google.android.material.R.attr.colorOnTertiaryContainer
-            );
-            mappingCompatBadge.setText(R.string.mapping_badge_update_needed);
-            mappingActiveProfile.setText(R.string.mapping_active_none);
-            if (latestResolution.customMappingError != null
-                    && !latestResolution.customMappingError.isEmpty()) {
-                mappingErrorDetail.setText(latestResolution.customMappingError);
-                mappingErrorDetail.setVisibility(View.VISIBLE);
-            } else {
-                mappingErrorDetail.setVisibility(View.GONE);
-            }
-        }
+        mappingErrorDetail.setVisibility(View.GONE);
     }
 
-    private boolean hasStoredCustomMapping() {
-        return lastCustomMappingJson != null && !lastCustomMappingJson.trim().isEmpty();
-    }
-
-    private void showImportMappingChooser() {
-        if (ScarletApplication.getService() == null) {
-            showSnackbar(getString(R.string.mapping_import_requires_lsposed));
-            return;
-        }
-        CharSequence[] options = new CharSequence[]{
-                getString(R.string.mapping_import_option_file),
-                getString(R.string.mapping_import_option_paste)
-        };
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.mapping_import_dialog_title)
-                .setItems(options, (dialog, which) -> {
-                    if (which == 0) {
-                        openMappingDocumentLauncher.launch(
-                                new String[]{"application/json", "text/plain", "*/*"});
-                    } else if (which == 1) {
-                        showPasteMappingDialog();
-                    }
-                })
-                .setNegativeButton(R.string.color_picker_cancel, null)
-                .show();
-    }
-
-    private void showPasteMappingDialog() {
-        int horizontalMargin = dpToPx(24);
-        int topMargin = dpToPx(8);
-
-        FrameLayout container = new FrameLayout(this);
-        TextInputLayout inputLayout = new TextInputLayout(this);
-        inputLayout.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
-        inputLayout.setHint(getString(R.string.mapping_paste_hint));
-        FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT
-        );
-        layoutParams.setMargins(horizontalMargin, topMargin, horizontalMargin, 0);
-        inputLayout.setLayoutParams(layoutParams);
-
-        TextInputEditText editText = new TextInputEditText(inputLayout.getContext());
-        editText.setInputType(
-                InputType.TYPE_CLASS_TEXT
-                        | InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        );
-        editText.setMinLines(6);
-        editText.setMaxLines(12);
-        editText.setGravity(Gravity.TOP | Gravity.START);
-        editText.setTypeface(Typeface.MONOSPACE);
-        editText.setTextSize(12f);
-        inputLayout.addView(editText);
-        container.addView(inputLayout);
-
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.mapping_paste_dialog_title)
-                .setView(container)
-                .setPositiveButton(R.string.mapping_paste_apply, null)
-                .setNegativeButton(R.string.color_picker_cancel, null)
-                .create();
-
-        dialog.setOnShowListener(shown -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener(view -> {
-                    CharSequence raw = editText.getText();
-                    String json = raw != null ? raw.toString() : "";
-                    NetflixMappingProfile.ParseResult result =
-                            NetflixBuildRegistry.validateCustomMappingJson(json);
-                    if (!result.isValid()) {
-                        inputLayout.setError(result.error);
-                        return;
-                    }
-                    inputLayout.setError(null);
-                    if (saveValidatedMappingProfile(result.profile)) {
-                        dialog.dismiss();
-                    }
-                }));
-        dialog.show();
-    }
-
-    private void handlePickedMappingDocument(Uri uri) {
-        if (uri == null) {
-            return;
-        }
-        backgroundExecutor.execute(() -> {
-            String json = null;
-            String readError = null;
-            try {
-                json = readUtf8WithLimit(uri, MAX_MAPPING_FILE_BYTES);
-            } catch (MappingTooLargeException tooLarge) {
-                readError = getString(R.string.mapping_file_too_large);
-            } catch (Throwable error) {
-                readError = getString(
-                        R.string.mapping_file_read_error,
-                        error.getClass().getSimpleName()
-                );
-            }
-
-            final String finalJson = json;
-            final String finalError = readError;
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) {
-                    return;
-                }
-                if (finalError != null) {
-                    showInvalidMappingDialog(finalError);
-                    return;
-                }
-                NetflixMappingProfile.ParseResult result =
-                        NetflixBuildRegistry.validateCustomMappingJson(finalJson);
-                if (!result.isValid()) {
-                    showInvalidMappingDialog(result.error);
-                    return;
-                }
-                saveValidatedMappingProfile(result.profile);
-            });
-        });
-    }
-
-    private String readUtf8WithLimit(Uri uri, int maxBytes)
-            throws IOException, MappingTooLargeException {
-        try (InputStream input = getContentResolver().openInputStream(uri)) {
-            if (input == null) {
-                throw new IOException("Null stream");
-            }
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int total = 0;
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                total += read;
-                if (total > maxBytes) {
-                    throw new MappingTooLargeException();
-                }
-                output.write(buffer, 0, read);
-            }
-            return new String(output.toByteArray(), StandardCharsets.UTF_8);
-        }
-    }
-
-    private static final class MappingTooLargeException extends Exception {
-        private static final long serialVersionUID = 1L;
-    }
-
-    private boolean saveValidatedMappingProfile(NetflixMappingProfile profile) {
-        XposedService current = ScarletApplication.getService();
-        if (current == null) {
-            showSnackbar(getString(R.string.mapping_import_requires_lsposed));
-            return false;
-        }
+    private int runtimeDiscoveredSymbolCount() {
+        String cache = runtimeDiscoveryCache;
+        if (cache == null || cache.trim().isEmpty()) return 0;
         try {
-            SharedPreferences prefs = current.getRemotePreferences(
-                    ScarletConfig.REMOTE_PREFS_GROUP);
-            String canonicalJson = profile.toJson();
-            prefs.edit().putString(ScarletConfig.PREF_CUSTOM_MAPPING_JSON, canonicalJson).apply();
-            lastCustomMappingJson = canonicalJson;
-            refreshUi(current);
-
-            boolean matchesInstalled = installedNetflixInfo.installed
-                    && installedNetflixInfo.classes4Sha256 != null
-                    && profile.classes4Sha256.equals(installedNetflixInfo.classes4Sha256);
-            int msgRes = matchesInstalled
-                    ? R.string.mapping_imported_matched_snackbar
-                    : R.string.mapping_imported_mismatch_snackbar;
-            showSnackbar(getString(msgRes, profile.versionName, profile.symbolCount()));
-            return true;
-        } catch (Throwable error) {
-            showSnackbar(getString(
-                    R.string.snackbar_pref_error,
-                    error.getClass().getSimpleName()
-            ));
-            return false;
+            JSONObject root = new JSONObject(cache);
+            JSONObject nestedSymbols = root.optJSONObject("symbols");
+            if (nestedSymbols != null) {
+                return nestedSymbols.length();
+            }
+            int count = 0;
+            java.util.Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                if (!key.startsWith("_") && root.opt(key) instanceof String) {
+                    count++;
+                }
+            }
+            return count;
+        } catch (Throwable ignored) {
+            return 0;
         }
     }
 
-    private void resetCustomMapping() {
-        XposedService current = ScarletApplication.getService();
-        if (current == null) {
-            showSnackbar(getString(R.string.snackbar_service_unavailable));
-            return;
-        }
-        try {
-            SharedPreferences prefs = current.getRemotePreferences(
-                    ScarletConfig.REMOTE_PREFS_GROUP);
-            prefs.edit().putString(ScarletConfig.PREF_CUSTOM_MAPPING_JSON, "").apply();
-            lastCustomMappingJson = "";
-            refreshUi(current);
-            showSnackbar(getString(R.string.mapping_reset_snackbar));
-        } catch (Throwable error) {
-            showSnackbar(getString(
-                    R.string.snackbar_pref_error,
-                    error.getClass().getSimpleName()
-            ));
-        }
-    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     private void copyNetflixBuildInfo() {
         if (!installedNetflixInfo.installed) {
             showSnackbar(getString(R.string.theme_preview_netflix_missing_snackbar));
             return;
         }
-        if (installedNetflixInfo.hashingInProgress) {
-            showSnackbar(getString(R.string.mapping_copy_checking_snackbar));
-            return;
+        String fingerprint = runtimeDiscoveryFingerprint == null
+                ? "" : runtimeDiscoveryFingerprint;
+        if (fingerprint.isEmpty()) {
+            fingerprint = getString(R.string.runtime_discovery_fingerprint_pending);
         }
-        String hashDisplay = (installedNetflixInfo.classes4Sha256 != null
-                && !installedNetflixInfo.classes4Sha256.isEmpty())
-                ? installedNetflixInfo.classes4Sha256
-                : getString(R.string.mapping_copy_hash_unavailable);
         String payload = getString(
-                R.string.mapping_copy_payload_format,
+                R.string.runtime_discovery_copy_payload_format,
                 installedNetflixInfo.displayVersionName(),
                 installedNetflixInfo.versionCode,
-                hashDisplay
+                runtimeDiscoveredSymbolCount(),
+                fingerprint
         );
         ClipboardManager clipboard =
                 (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard != null) {
-            clipboard.setPrimaryClip(ClipData.newPlainText("Scarlet Netflix Build Info", payload));
-            showSnackbar(getString(R.string.mapping_copy_success_snackbar));
+            clipboard.setPrimaryClip(ClipData.newPlainText("Scarlet Runtime Discovery", payload));
+            showSnackbar(getString(R.string.runtime_discovery_copy_success));
         }
     }
 
-    private void showInvalidMappingDialog(String errorDetail) {
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.mapping_invalid_dialog_title)
-                .setMessage(errorDetail)
-                .setPositiveButton(R.string.mapping_dialog_ok, null)
-                .show();
-    }
+
 
     private void updateThemePreviewStrip(String savedCss, boolean canApply, boolean themeActive) {
         lastSavedThemeCss = savedCss != null ? savedCss : "";
@@ -1858,7 +1582,7 @@ public final class MainActivity extends AppCompatActivity
     }
 
     // -------------------------------------------------------------------------
-    // Phase 1-3 QoL Controls, .scarlet.json Backup/Restore & Mapping Updates
+    // Phase 1-3 QoL Controls and .scarlet.json Backup/Restore
     // -------------------------------------------------------------------------
 
     private void setQolControls(
@@ -2101,7 +1825,7 @@ public final class MainActivity extends AppCompatActivity
             return;
         }
         try {
-            String raw = readUtf8UriBounded(uri, MAX_MAPPING_FILE_BYTES);
+            String raw = readUtf8UriBounded(uri, MAX_BACKUP_FILE_BYTES);
             ScarletBackup.ParseResult parsed = ScarletBackup.parseJson(raw);
             if (!parsed.isValid()) {
                 showSnackbar(getString(R.string.backup_error_snackbar, parsed.error));
@@ -2143,56 +1867,7 @@ public final class MainActivity extends AppCompatActivity
         }
     }
 
-    private void checkRemoteMappingUpdates() {
-        checkMappingUpdatesButton.setEnabled(false);
-        showSnackbar(getString(R.string.mapping_checking_updates_snackbar));
-        final String installedSha = installedNetflixInfo.classes4Sha256;
-        final String customJson = lastCustomMappingJson;
-        backgroundExecutor.execute(() -> {
-            MappingUpdateChecker.CheckResult result =
-                    MappingUpdateChecker.checkNow(installedSha, customJson);
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) {
-                    return;
-                }
-                checkMappingUpdatesButton.setEnabled(true);
-                switch (result.status) {
-                    case UPDATE_AVAILABLE:
-                        NetflixMappingProfile profile = result.downloadedProfile;
-                        new MaterialAlertDialogBuilder(this)
-                                .setTitle(R.string.mapping_update_dialog_title)
-                                .setMessage(getString(
-                                        R.string.mapping_update_dialog_message,
-                                        profile.versionName,
-                                        profile.versionCode,
-                                        profile.symbolCount(),
-                                        profile.colorCount()
-                                ))
-                                .setPositiveButton(R.string.mapping_update_install_action, (d, w) ->
-                                        saveValidatedMappingProfile(profile))
-                                .setNegativeButton(R.string.color_picker_cancel, null)
-                                .show();
-                        break;
-                    case ALREADY_UP_TO_DATE:
-                        showSnackbar(getString(
-                                R.string.mapping_update_up_to_date_snackbar,
-                                result.latestRemoteVersion));
-                        break;
-                    case NO_MATCH_FOR_INSTALLED_BUILD:
-                        showSnackbar(getString(
-                                R.string.mapping_update_no_match_snackbar,
-                                result.latestRemoteVersion));
-                        break;
-                    case ERROR:
-                    default:
-                        showSnackbar(getString(
-                                R.string.mapping_update_error_snackbar,
-                                result.error != null ? result.error : "Unknown error"));
-                        break;
-                }
-            });
-        });
-    }
+
 
     // -------------------------------------------------------------------------
     // WaEnhancer-style Tabbed Navigation, Quick Presets, Reset All & Search
@@ -2482,10 +2157,7 @@ public final class MainActivity extends AppCompatActivity
                 getString(R.string.themes_quick_presets_title), themes,
                 "presets catppuccin mocha latte nord dracula amoled", R.id.nav_themes, R.id.themes_quick_presets_group));
 
-        // Home: Mapping & Backup
-        entries.add(new SearchEntry(
-                getString(R.string.mapping_action_check_updates), home,
-                "mapping update check github compatibility", R.id.nav_home, R.id.btn_check_mapping_updates));
+        // Home: Runtime Discovery & Backup
         entries.add(new SearchEntry(
                 getString(R.string.backup_section_title), home,
                 "backup export import restore json reset", R.id.nav_home, R.id.btn_export_backup));

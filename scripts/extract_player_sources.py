@@ -5,6 +5,9 @@ import argparse, csv, hashlib
 from pathlib import Path
 
 FOCUS_FILES = {
+    # Current Play Store APK (9.96.1) ad/ingest graph classes from DEX evidence.
+    "C0105kPg.java", "C0112kPo.java", "C0114kPq.java", "kIR.java", "kII.java",
+    "kPE.java", "kPJ.java", "kVs.java", "C0169kUk.java", "EnumC0167kUh.java", "kWN.java",
     "C0262jIl.java", "C0267jIq.java", "C0310jMp.java",
     "C0331jNr.java", "C0365jPp.java", "C0388jQr.java",
     "C5603nhk.java", "ngW.java",
@@ -22,13 +25,22 @@ FOCUS_FILES = {
     "C0121jCh.java", "C0273jIw.java", "jMJ.java", "C0312jMr.java",
     "C0265jIo.java", "C0266jIp.java", "C0271jIu.java",
     "C21584jCz.java", "jCA.java", "AbstractC21637jEy.java", "InterfaceC21631jEs.java",
+    # Home/DEPP model hierarchy, bottom-tab implementations, and current genre pipeline.
+    "lEN.java", "lGG.java", "C0423lGl.java", "C0426lGo.java", "C0427lGr.java",
+    "C0418lGg.java", "C0515lTm.java", "C4086nht.java", "C4138njT.java",
+    "C5845oiS.java", "C1946mSt.java", "C5857oik.java", "plZ.java",
+    "C4078nhj.java", "C4705nxl.java", "C4066nhX.java", "C3855ndK.java",
+    "GenreItem.java", "DefaultGenreItem.java", "BottomTab.java",
+    "C4024ngh.java", "C5204oPe.java", "C5201oPb.java", "C5220oPx.java",
     # Process services and Binder/service-connection classes observed in the cold-start log.
     "dQb.java", "dQc.java", "dQh.java", "dQe.java", "dQi.java", "dQj.java",
 }
-FOCUS_TERMS = ("AdBreakRequestResultCallbackWithSink", "AD_BREAK_START", "AD_BREAK_END", "InterfaceC0354jPb", "AdBreakHydrationRequest", "PLAY_ADBREAK_HYDRATION", "/playapi/android/adbreakhydration", "HYDRATION_COMPLETE", "ManifestRequestFlavor.AD", "C0119jCf", "C0144jDg", "C0267jIq", "C0268jIr", "C0345jOq", "AdBreakHydrationException", "AdBreakPresentationType", "AD_BREAK_UNAVAILABLE", "HydrationRequestObservation", "adBreaks", "PLAY_PREFETCH_LIVE_ADS",
+FOCUS_TERMS = (
+    "HydrationRequestObservation(locationMs=", "AD_BREAK_UNAVAILABLE", "AdsPlaygraphBroker", "PlayerPaused(pauseAdsPlayerData=", "bookmarkMs", "AdBreakRequestResult(status=", "Could not find base color values", "Could not find dark color values for base theme", "Could not find base dimension values", " typography values", "Typography token must have a value for the base theme", "TextStyle(color=", "Font weight can be in range [1, 1000]. Current value: ", "FontWeight(weight=", "FontFamily.SansSerif", "FontFamily.Serif", "FontFamily.Monospace", "FontFamily.Cursive", "Cannot perform operation for Unspecified type.", "MutableState(value=", "CornerSize(size = ", "BorderModifierNodeElement(width=", "BorderStroke(width=", "Arrangement#spacedAligned(", "Padding must be non-negative", "PaddingValues(start=", "NetflixButtonAttributes(strokeColor=", "radius should be non negative", "PlaylistVideoView", "SimpleVideoView", "setSubtitleTrackById", "PinotSectionData(__typename=", "ComposeLolomoBackgroundControllerImpl", "billboard dominantBackgroundColor was invalid", "LolomoUiBackground", "server dominantBackgroundColor was invalid", "contentMenu", "PlayerFeatureFlags(brightnessControlsSupported=", "PlayerUiState(topBarState=", "PlayerTopBarState(isVisible=", "ThumbsButtonsInput(topLevelVideoId=", "ContentAdvisoryState(videoId=", "PlayerBrightnessSliderState(value=", "PlayerBrightnessChangedEvent(newBrightnessValue=", "PlayerStarted(playbackItem=", "Svod(skipCreditsType=", "Interrupter(isPlayFromBeginningButtonVisible=", "NextEpisodeSeamless(backgroundImageUrl=", "OnSkipCreditsButtonClick(skipCreditsType=", "OnContinueWatchingClick", "OnNextEpisodeButtonClick", "OnWatchCreditsButtonClick", "DEPP", "DeppElement", "deppElement", "BottomTab.Name.Games", "BottomTab.Name.Clips", "MomentsFeatures", "momentsEnabled", "isMomentsForAdsPlanEnabled","AdBreakRequestResultCallbackWithSink", "AD_BREAK_START", "AD_BREAK_END", "InterfaceC0354jPb", "AdBreakHydrationRequest", "PLAY_ADBREAK_HYDRATION", "/playapi/android/adbreakhydration", "HYDRATION_COMPLETE", "ManifestRequestFlavor.AD", "C0119jCf", "C0144jDg", "C0267jIq", "C0268jIr", "C0345jOq", "AdBreakHydrationException", "AdBreakPresentationType", "AD_BREAK_UNAVAILABLE", "HydrationRequestObservation", "adBreaks", "PLAY_PREFETCH_LIVE_ADS",
     "PLAY_ADBREAK_HYDRATION", "/msl/playapi/android/prefetchLiveAds",
     "/playapi/android/adbreakhydration", "dQb", "dQc", "dQh")
 CONTEXT_TERMS = (
+    "HydrationRequestObservation(locationMs=", "AD_BREAK_UNAVAILABLE", "AdsPlaygraphBroker", "PlayerPaused(pauseAdsPlayerData=", "bookmarkMs", "AdBreakRequestResult(status=", "Could not find base color values", "Could not find dark color values for base theme", "Could not find base dimension values", " typography values", "Typography token must have a value for the base theme", "TextStyle(color=", "Font weight can be in range [1, 1000]. Current value: ", "FontWeight(weight=", "FontFamily.SansSerif", "FontFamily.Serif", "FontFamily.Monospace", "FontFamily.Cursive", "Cannot perform operation for Unspecified type.", "MutableState(value=", "CornerSize(size = ", "BorderModifierNodeElement(width=", "BorderStroke(width=", "Arrangement#spacedAligned(", "Padding must be non-negative", "PaddingValues(start=", "NetflixButtonAttributes(strokeColor=", "radius should be non negative", "PlaylistVideoView", "SimpleVideoView", "setSubtitleTrackById", "PinotSectionData(__typename=", "ComposeLolomoBackgroundControllerImpl", "billboard dominantBackgroundColor was invalid", "LolomoUiBackground", "server dominantBackgroundColor was invalid", "contentMenu", "PlayerFeatureFlags(brightnessControlsSupported=", "PlayerUiState(topBarState=", "PlayerTopBarState(isVisible=", "ThumbsButtonsInput(topLevelVideoId=", "ContentAdvisoryState(videoId=", "PlayerBrightnessSliderState(value=", "PlayerBrightnessChangedEvent(newBrightnessValue=", "PlayerStarted(playbackItem=", "Svod(skipCreditsType=", "Interrupter(isPlayFromBeginningButtonVisible=", "NextEpisodeSeamless(backgroundImageUrl=", "OnSkipCreditsButtonClick(skipCreditsType=", "OnContinueWatchingClick", "OnNextEpisodeButtonClick", "OnWatchCreditsButtonClick", "DEPP", "DeppElement", "deppElement", "BottomTab.Name.Games", "BottomTab.Name.Clips", "MomentsFeatures", "momentsEnabled", "isMomentsForAdsPlanEnabled",
     "AdBreakRequestResultCallbackWithSink", "AD_BREAK_START", "AD_BREAK_END",
     "jCA", "C21584jCz", "AbstractC21637jEy",
     "IAdControl", "IPlaylistControl", "AdBreakMissReason", "LiveAdBreakPrepJson",

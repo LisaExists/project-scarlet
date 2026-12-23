@@ -1,7 +1,5 @@
 package dev.projectscarlet.theme;
 
-import dev.projectscarlet.hooks.NetflixBuildRegistry;
-import dev.projectscarlet.hooks.NetflixMappingProfile;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -567,6 +565,8 @@ public final class ScarletTheme {
             case "surface-highlight-dim":
             case "surface-highlight-subtle":
             case "card--surface-utility":
+            case "action-list-item--surface-pressed":
+            case "tab-item--surface-ripple":
             case "gray-600":
             case "gray-500":
                 return applySurfaceOpacity(originalArgb, colors.surfaceHigh, shapes.surfaceOpacity);
@@ -624,6 +624,7 @@ public final class ScarletTheme {
             case "button--border-supplemental-pressed":
             case "divider--border-low":
             case "divider--border-high":
+            case "divider--foreground":
                 return preserveAlpha(originalArgb, colors.border);
 
             // Primary foreground text & icons (raw white maps to textPrimary so light themes stay readable!)
@@ -721,6 +722,9 @@ public final class ScarletTheme {
             default:
                 if (tokenName.startsWith("red-t")) {
                     return preserveAlpha(originalArgb, colors.accent);
+                }
+                if (tokenName.startsWith("foreground-highlight")) {
+                    return preserveAlpha(originalArgb, colors.textPrimary);
                 }
                 if (isGenericNeutralBorderToken(tokenName)) {
                     return preserveAlpha(originalArgb, colors.border);
@@ -850,42 +854,8 @@ public final class ScarletTheme {
     }
 
     /**
-     * Maps a verified Netflix Android color resource ID to this theme's target color
-     * using the default built-in Netflix 9.93.0 color-role mapping.
-     *
-     * <p>Elevated surface and navigation bar resources also apply {@link Shapes#surfaceOpacity};
-     * root canvas/background resources are never alpha-modulated. Applies a Netflix-brand-red
-     * RGB fallback strictly for app-package {@code 0x7f06xxxx} color resource IDs.
-     */
-    public Integer resolveResourceColor(int resId, int originalArgb) {
-        return resolveResourceColor(
-                resId,
-                originalArgb,
-                true,
-                NetflixBuildRegistry.getDefaultBuiltInProfile().colorRoles
-        );
-    }
-
-    /**
-     * Maps a verified Netflix Android color resource ID to this theme's target color
-     * using the default built-in Netflix 9.93.0 color-role mapping.
-     *
-     * @param allowBlackSurface when {@code false} (e.g. while a fullscreen video player activity
-     *                          is resumed), {@code #FF000000} canvas/letterboxing resources return
-     *                          {@code null} so video letterboxing stays pure black.
-     */
-    public Integer resolveResourceColor(int resId, int originalArgb, boolean allowBlackSurface) {
-        return resolveResourceColor(
-                resId,
-                originalArgb,
-                allowBlackSurface,
-                NetflixBuildRegistry.getDefaultBuiltInProfile().colorRoles
-        );
-    }
-
-    /**
      * Maps a Netflix Android color resource ID to this theme's target color using the supplied
-     * build-specific {@code colorRoles} table (from {@link NetflixMappingProfile#colorRoles}).
+     * runtime-discovered semantic {@code colorRoles} table.
      *
      * <p>Falls back to the Netflix-brand-red RGB heuristic strictly for app-package
      * {@code 0x7f06xxxx} resource IDs when not explicitly listed in {@code colorRoles}.
@@ -903,40 +873,38 @@ public final class ScarletTheme {
         String role = colorRoles != null ? colorRoles.get(resId) : null;
         if (role != null) {
             switch (role) {
-                case NetflixMappingProfile.ROLE_BACKGROUND_BLACK:
+                case "background_black":
                     return allowBlackSurface
                             ? preserveAlpha(originalArgb, colors.background)
                             : null;
-                case NetflixMappingProfile.ROLE_BACKGROUND:
+                case "background":
                     return preserveAlpha(originalArgb, colors.background);
-                case NetflixMappingProfile.ROLE_SURFACE_LOW:
+                case "surface_low":
                     return applySurfaceOpacity(originalArgb, colors.surfaceLow, shapes.surfaceOpacity);
-                case NetflixMappingProfile.ROLE_SURFACE:
+                case "surface":
                     return applySurfaceOpacity(originalArgb, colors.surface, shapes.surfaceOpacity);
-                case NetflixMappingProfile.ROLE_SURFACE_HIGH:
+                case "surface_high":
                     return applySurfaceOpacity(originalArgb, colors.surfaceHigh, shapes.surfaceOpacity);
-                case NetflixMappingProfile.ROLE_NAV_BAR:
+                case "nav_bar":
                     return applySurfaceOpacity(originalArgb, colors.navBar, shapes.surfaceOpacity);
-                case NetflixMappingProfile.ROLE_ACCENT:
+                case "accent":
                     return preserveAlpha(originalArgb, colors.accent);
-                case NetflixMappingProfile.ROLE_ACCENT_PRESSED:
+                case "accent_pressed":
                     return preserveAlpha(originalArgb, colors.accentPressed);
-                case NetflixMappingProfile.ROLE_TEXT_PRIMARY:
+                case "text_primary":
                     return preserveAlpha(originalArgb, colors.textPrimary);
-                case NetflixMappingProfile.ROLE_TEXT_SECONDARY:
-                case NetflixMappingProfile.ROLE_TEXT_MUTED:
+                case "text_secondary":
+                case "text_muted":
                     return preserveAlpha(originalArgb, colors.textSecondary);
-                case NetflixMappingProfile.ROLE_BORDER:
+                case "border":
                     return preserveAlpha(originalArgb, colors.border);
                 default:
                     break;
             }
         }
 
-        if ((resId & APP_COLOR_RES_MASK) == APP_COLOR_RES_PREFIX
-                && isNetflixBrandRedRgb(originalArgb)) {
-            return preserveAlpha(originalArgb, colors.accent);
-        }
+        // Resource colors are remapped only when DexKit/runtime resource discovery
+        // assigned a semantic role. Never infer a role from a historical ID or RGB value.
         return null;
     }
 

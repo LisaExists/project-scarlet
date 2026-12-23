@@ -19,6 +19,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.RoundRectShape;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.AttributeSet;
@@ -63,7 +64,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Runtime custom theme engine for Netflix 9.93.0 across Jetpack Compose (Hawkins &amp; Pinot)
+ * Runtime custom theme engine for Netflix across Jetpack Compose (Hawkins &amp; Pinot)
  * and Android Views/Epoxy/Resources.
  *
  * <p>Covers:
@@ -72,7 +73,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *       anti-double-modulation guard, {@code o.fRG.a/e}) and Android View color loading
  *       ({@code Resources.getColor}, {@code Resources.getColorStateList},
  *       {@code TypedArray.getColor}, {@code TypedArray.getColorStateList},
- *       {@code Resources.Theme.resolveAttribute}).</li>
+ *       {@code TypedArray.getDrawableForDensity}, {@code Resources.Theme.resolveAttribute}).</li>
  *   <li>Real Compose &amp; View shape/border/spacing primitives: {@code o.Wr.e} / {@code o.Wx},
  *       {@code o.Gl.<init>} / {@code o.Ge} / {@code o.Gj}, {@code o.NA$i.<init>},
  *       {@code o.OT.<init>}, {@code o.Pa.<init>}, {@code o.dSM.getOutline},
@@ -90,7 +91,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * </ul>
  *
  * <p>Never touches DRM, Widevine, playback pipelines, or anti-tamper code. Fails closed
- * on unknown Netflix builds or core reflection signature mismatches.
+ * when runtime targets are missing or core reflection signatures do not match.
  */
 public final class NetflixThemeEngine {
     private static final String TAG = "ProjectScarlet";
@@ -105,77 +106,10 @@ public final class NetflixThemeEngine {
     private static final int TEXT_STYLE_MASK_FONT_FAMILY = 32;
     private static final int TEXT_STYLE_MASK_LETTER_SPACING = 128;
     private static final int TEXT_STYLE_MASK_LINE_HEIGHT = 131072;
-    private static final int APP_COLOR_RES_MASK = 0xFFFF0000;
-    private static final int APP_COLOR_RES_PREFIX = 0x7F060000;
-    private static final int APP_ATTR_RES_PREFIX = 0x7F040000;
     private static final float GRADIENT_PILL_GUARD_PX = 999.0f;
     private static final float COMPOSE_CIRCLE_GUARD_DP = 9999.0f;
 
-    // Core Hawkins classes (classes2.dex)
-    static final String TOKEN_CLASS = "com.netflix.hawkins.consumer.tokens.Token";
-    static final String TOKEN_COLOR_CLASS = "com.netflix.hawkins.consumer.tokens.Token$a";
-    static final String TOKEN_DIMEN_CLASS = "com.netflix.hawkins.consumer.tokens.Token$c";
-    static final String TOKEN_TYPOGRAPHY_CLASS = "com.netflix.hawkins.consumer.tokens.Token$d";
-    static final String APPEARANCE_CLASS = "com.netflix.hawkins.consumer.tokens.Appearance";
-    static final String COMPOSE_RESOLVER_CLASS = "o.fDg";
-    static final String COMPOSE_COLOR_MAP_BUILDER_CLASS = "o.fDf";
-    static final String COMPOSE_FUNCTION3_CLASS = "o.pcc";
-    static final String COMPOSE_COMPOSER_CLASS = "o.avO";
-    static final String VIEW_RESOLVER_CLASS = "o.fRG";
-    static final String TOKEN_NAME_METHOD = "d";
-    static final String COMPOSE_RESOLVE_METHOD = "e";
-    static final String VIEW_RESOLVE_DARK_METHOD = "a";
-    static final String VIEW_RESOLVE_APPEARANCE_METHOD = "e";
-
-    // Letterboxing protection targets (classes3.dex / classes4.dex / classes6.dex)
-    static final String PLAYER_ACTIVITY_CLASS = "com.netflix.mediaclient.ui.player.PlayerActivity";
-    static final String NON_MEMBER_PLAYER_ACTIVITY_CLASS = "o.ngu";
-    static final String LIGHTBOX_ACTIVITY_CLASS = "o.mao";
-    static final String NETFLIX_ACTIVITY_CLASS =
-            "com.netflix.mediaclient.android.activity.NetflixActivity";
-    static final String PLAYLIST_VIDEO_VIEW_CLASS = "o.jfT";
-    static final String SIMPLE_VIDEO_VIEW_CLASS = "o.jfX";
-    static final int PLAYER_FRAGMENT_ROOT_ID = 0x7f0b00a8;
-    static final int PLAYLIST_VIDEO_VIEW_ID = 0x7f0b05f3;
     static final int LETTERBOX_COLOR = 0xFF000000;
-
-    // Verified Compose primitive & Hawkins targets (classes.dex / classes2.dex / classes5.dex)
-    static final String COMPOSE_DIMEN_RESOLVER_CLASS = "o.fDl";
-    static final String COMPOSE_DP_CORNER_SIZE_CLASS = "o.Wr";
-    static final String COMPOSE_DENSITY_CLASS = "o.bbi";
-    static final String COMPOSE_ROUNDED_SHAPE_FACTORY_CLASS = "o.Wx";
-    static final String COMPOSE_BORDER_ELEMENT_CLASS = "o.Gl";
-    static final String COMPOSE_BORDER_FACTORY_CLASS = "o.Ge";
-    static final String COMPOSE_BORDER_STROKE_FACTORY_CLASS = "o.Gj";
-    static final String COMPOSE_MODIFIER_CLASS = "o.aDv";
-    static final String COMPOSE_BRUSH_CLASS = "o.aGX";
-    static final String COMPOSE_SHAPE_CLASS = "o.aHO";
-    static final String COMPOSE_ARRANGEMENT_SPACED_CLASS = "o.NA$i";
-    static final String COMPOSE_ARRANGEMENT_ALIGN_CLASS = "o.NA$f";
-    static final String COMPOSE_PADDING_ELEMENT_CLASS = "o.OT";
-    static final String COMPOSE_FUNCTION1_CLASS = "o.pbN";
-    static final String COMPOSE_PADDING_VALUES_CLASS = "o.Pa";
-
-    // Verified Android View & Epoxy targets (classes.dex / classes2.dex / classes3.dex)
-    static final String VIEW_OUTLINE_PROVIDER_DSM_CLASS = "o.dSM";
-    static final String VIEW_OUTLINE_PROVIDER_GTY_CLASS = "o.gTY";
-    static final String VIEW_OUTLINE_PROVIDER_GUO_CLASS = "o.gUO";
-    static final String VIEW_IMAGE_BORDER_DRAWABLE_CLASS = "o.gUi";
-    static final String BUTTON_DRAWABLE_CLASS = "o.gTJ";
-    static final String BUTTON_ATTRIBUTES_CLASS = "o.gTG";
-    static final String BUTTON_VIEW_CLASS = "o.gTZ";
-    static final String EPOXY_SPACING_DECORATOR_CLASS = "o.bXm";
-    static final String RECYCLER_VIEW_CLASS = "androidx.recyclerview.widget.RecyclerView";
-    static final String NETFLIX_TEXT_VIEW_CLASS = "o.gTW";
-
-    // Typography & Snapshot targets
-    static final String COMPOSE_TYPOGRAPHY_RESOLVER_CLASS = "o.fDL";
-    static final String COMPOSE_TEXT_STYLE_CLASS = "o.aXn";
-    static final String COMPOSE_FONT_WEIGHT_CLASS = "o.aYK";
-    static final String COMPOSE_FONT_FAMILY_CLASS = "o.aYy";
-    static final String VIEW_TYPOGRAPHY_RESOLVER_CLASS = "o.fRJ";
-    static final String SNAPSHOT_STATE_FACTORY_CLASS = "o.ayz";
-    static final String SNAPSHOT_STATE_CLASS = "o.ayw";
 
     private static final int MAX_LOG_EVENTS = 200;
 
@@ -186,14 +120,14 @@ public final class NetflixThemeEngine {
             ThreadLocal.withInitial(() -> 0);
     private static final ThreadLocal<Integer> COLOR_RESOLVE_DEPTH =
             ThreadLocal.withInitial(() -> 0);
+    private static final ThreadLocal<Integer> DRAWABLE_RESOLVE_DEPTH =
+            ThreadLocal.withInitial(() -> 0);
     private static final ThreadLocal<Integer> GRADIENT_INFLATE_DEPTH =
             ThreadLocal.withInitial(() -> 0);
     private static final ThreadLocal<boolean[]> GRADIENT_INFLATE_FLAGS =
             new ThreadLocal<>();
 
     private final XposedModule module;
-    private final ClassLoader classLoader;
-    private final String apkPath;
     private final AtomicLong eventCounter = new AtomicLong();
     private final AtomicInteger snapshotVersion = new AtomicInteger();
     private final List<XposedInterface.HookHandle> handles = new ArrayList<>();
@@ -211,8 +145,7 @@ public final class NetflixThemeEngine {
 
     private volatile boolean enabled;
     private volatile boolean debugLogging;
-    private volatile NetflixMappingProfile mappingProfile;
-    private volatile boolean profileExplicitlySet;
+    private volatile NetflixRuntimeTargets runtimeTargets;
     private volatile ScarletTheme savedTheme = ScarletTheme.defaultTheme();
     private volatile boolean previewActive;
     private volatile ScarletTheme previewTheme;
@@ -288,64 +221,32 @@ public final class NetflixThemeEngine {
     private Object composeFontMonospace;
     private Object composeFontCursive;
 
-    NetflixThemeEngine(XposedModule module, ClassLoader classLoader, String apkPath) {
-        this(module, classLoader, apkPath, null, false);
-    }
-
-    NetflixThemeEngine(
-            XposedModule module,
-            ClassLoader classLoader,
-            String apkPath,
-            NetflixMappingProfile profile
-    ) {
-        this(module, classLoader, apkPath, profile, true);
-    }
-
-    private NetflixThemeEngine(
-            XposedModule module,
-            ClassLoader classLoader,
-            String apkPath,
-            NetflixMappingProfile profile,
-            boolean profileExplicitlySet
-    ) {
+    NetflixThemeEngine(XposedModule module) {
         this.module = module;
-        this.classLoader = classLoader;
-        this.apkPath = apkPath;
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = profileExplicitlySet;
     }
+
+
 
     void setDebugLogging(boolean debugLogging) {
         this.debugLogging = debugLogging;
     }
 
-    synchronized void setMappingProfile(NetflixMappingProfile profile) {
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = true;
-        if (enabled && !installed && profile != null) {
+    synchronized void setRuntimeTargets(NetflixRuntimeTargets targets) {
+        this.runtimeTargets = targets;
+        if (enabled && !installed && targets != null) {
             install();
-            if (installed) {
-                notifyThemeChanged(true);
-            }
-        } else if (installed && profile != null) {
+            if (installed) notifyThemeChanged(true);
+        } else if (installed && targets != null) {
             notifyThemeChanged(false);
         }
     }
 
-    private NetflixMappingProfile resolveActiveProfile() {
-        NetflixMappingProfile current = mappingProfile;
-        if (current != null) {
-            return current;
-        }
-        if (profileExplicitlySet) {
-            return null;
-        }
-        return NetflixBuildRegistry.resolveForApk(apkPath, null).profile;
+    private NetflixRuntimeTargets currentRuntimeTargets() {
+        return runtimeTargets;
     }
 
-    private NetflixMappingProfile currentProfileOrDefault() {
-        NetflixMappingProfile current = mappingProfile;
-        return current != null ? current : NetflixBuildRegistry.getDefaultBuiltInProfile();
+    private NetflixRuntimeTargets currentRuntimeTargetsOrNull() {
+        return runtimeTargets;
     }
 
     void setThemeCss(String css) {
@@ -466,54 +367,64 @@ public final class NetflixThemeEngine {
      * whose window and letterboxing bars must remain locked to pure black ({@code #FF000000}).
      */
     public static boolean isVideoPlayerClassName(String className) {
-        return isVideoPlayerClassName(className, NetflixBuildRegistry.getDefaultBuiltInProfile());
-    }
-
-    /**
-     * Profile-aware pure-Java classifier identifying Netflix fullscreen video/media player
-     * activity classes using the supplied {@link NetflixMappingProfile}.
-     */
-    public static boolean isVideoPlayerClassName(
-            String className,
-            NetflixMappingProfile profile
-    ) {
-        if (className == null || className.isEmpty()) {
-            return false;
-        }
-        NetflixMappingProfile effective = profile != null
-                ? profile
-                : NetflixBuildRegistry.getDefaultBuiltInProfile();
-        String playerAct = effective.symbolOrDefault(
-                NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS, PLAYER_ACTIVITY_CLASS);
-        String overlayHost = effective.symbolOrDefault(
-                NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS,
-                NON_MEMBER_PLAYER_ACTIVITY_CLASS);
-        String auxHost = effective.symbolOrDefault(
-                NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS, LIGHTBOX_ACTIVITY_CLASS);
-        return playerAct.equals(className)
-                || overlayHost.equals(className)
-                || auxHost.equals(className)
-                || className.endsWith(".PlayerActivity")
+        if (className == null) return false;
+        return className.endsWith(".PlayerActivity")
                 || className.endsWith(".NonMemberPlayerActivity")
                 || className.endsWith(".LightBoxActivity");
     }
 
     /**
+     * Profile-aware pure-Java classifier identifying Netflix fullscreen video/media player
+     * activity classes using the supplied runtime-discovered targets.
+     */
+    public static boolean isVideoPlayerClassName(
+            String className,
+            NetflixRuntimeTargets targets
+    ) {
+        if (className == null || className.isEmpty() || targets == null) return false;
+        for (String key : new String[]{
+                NetflixRuntimeSymbols.SYM_PLAYER_ACTIVITY_CLASS,
+                NetflixRuntimeSymbols.SYM_PLAYER_OVERLAY_HOST_CLASS,
+                NetflixRuntimeSymbols.SYM_PLAYER_AUX_HOST_CLASS,
+                NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS,
+                NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS
+        }) {
+            Class<?> type = targets.getClassTarget(key);
+            if (type != null && className.equals(type.getName())) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Pure-Java classifier identifying Netflix splash/launch activity classes whose window and
+     * root canvas must stay locked to pure black ({@code #FF000000}) so the opaque black boot
+     * animation blends seamlessly with the system splash screen.
+     */
+    public static boolean isSplashOrLaunchClassName(String className) {
+        if (className == null || className.isEmpty()) return false;
+        return className.startsWith("com.netflix.mediaclient.ui.launch.");
+    }
+
+    /**
      * Resolves the window background color for an activity class. Fullscreen video players
-     * always return {@link #LETTERBOX_COLOR} ({@code #FF000000}) regardless of theme palette.
+     * and splash/launch activities always return {@link #LETTERBOX_COLOR} ({@code #FF000000})
+     * regardless of theme palette.
      */
     public static int resolveWindowBackgroundColor(String activityClassName, ScarletTheme theme) {
         return resolveWindowBackgroundColor(
-                activityClassName, theme, NetflixBuildRegistry.getDefaultBuiltInProfile());
+                activityClassName, theme, null);
     }
 
     /** Profile-aware overload of {@link #resolveWindowBackgroundColor(String, ScarletTheme)}. */
     public static int resolveWindowBackgroundColor(
             String activityClassName,
             ScarletTheme theme,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets targets
     ) {
-        if (isVideoPlayerClassName(activityClassName, profile) || theme == null) {
+        boolean playerActivity = targets != null
+                ? isVideoPlayerClassName(activityClassName, targets)
+                : isVideoPlayerClassName(activityClassName);
+        if (playerActivity || isSplashOrLaunchClassName(activityClassName) || theme == null) {
             return LETTERBOX_COLOR;
         }
         return theme.colors.background;
@@ -528,26 +439,21 @@ public final class NetflixThemeEngine {
             String activityClassName,
             int requestedColor
     ) {
-        return resolvePlayerRootBackgroundColor(
-                viewId,
-                activityClassName,
-                requestedColor,
-                NetflixBuildRegistry.getDefaultBuiltInProfile()
-        );
+        // Resource IDs are no longer treated as stable across Netflix package updates.
+        return requestedColor;
     }
 
-    /** Profile-aware overload of {@link #resolvePlayerRootBackgroundColor(int, String, int)}. */
+    /** Runtime-target-aware overload of {@link #resolvePlayerRootBackgroundColor(int, String, int)}. */
     public static int resolvePlayerRootBackgroundColor(
             int viewId,
             String activityClassName,
             int requestedColor,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets targets
     ) {
-        NetflixMappingProfile effective = profile != null
-                ? profile
-                : NetflixBuildRegistry.getDefaultBuiltInProfile();
-        if (viewId == effective.playerRootViewId
-                && isVideoPlayerClassName(activityClassName, effective)) {
+        if (targets != null
+                && targets.playerRootViewId != 0
+                && viewId == targets.playerRootViewId
+                && isVideoPlayerClassName(activityClassName, targets)) {
             return LETTERBOX_COLOR;
         }
         return requestedColor;
@@ -558,7 +464,8 @@ public final class NetflixThemeEngine {
      * without breaking multi-state XML selectors (must be single-state {@code 0x7f06xxxx}).
      */
     public static boolean shouldRemapColorStateList(int resId, boolean isStateful) {
-        return !isStateful && (resId & APP_COLOR_RES_MASK) == APP_COLOR_RES_PREFIX;
+        return !isStateful
+                && (resId & 0xFFFF0000) == 0x7F060000;
     }
 
     /**
@@ -616,65 +523,60 @@ public final class NetflixThemeEngine {
     }
 
     private void install() {
-        NetflixMappingProfile profile = resolveActiveProfile();
-        if (profile == null) {
-            logDebug(Log.WARN,
-                    "Theme engine refused: Netflix build has no verified mapping profile.");
+        NetflixRuntimeTargets targets = runtimeTargets;
+        if (targets == null) {
+            logDebug(Log.WARN, "Theme engine refused: DexKit runtime targets are unavailable.");
             return;
         }
 
         List<XposedInterface.HookHandle> pending = new ArrayList<>();
         try {
-            // Core Hawkins color verification (fail closed if any mapped symbol mismatches).
-            // Types (Token$Color, Appearance, Composer) are derived dynamically from the
-            // profile's mapped resolver signatures so R8 full-mode obfuscation (Netflix 9.94.0+)
-            // works identically to unobfuscated builds (Netflix 9.93.0).
-            String composeResolverName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_HAWKINS_COLOR_CLASS);
-            String composeResolveMethodName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_HAWKINS_COLOR_METHOD);
-            String viewResolverName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_CLASS);
-            String viewResolveSingleName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE);
-            String viewResolveMultiName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI);
+            Method composeResolve = targets.getMethodTarget(
+                    NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_METHOD);
+            Method viewResolveDark = targets.getMethodTarget(
+                    NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_METHOD_SINGLE);
+            Method viewResolveAppearance = targets.getMethodTarget(
+                    NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_COLOR_METHOD_MULTI);
+            if (composeResolve == null || viewResolveAppearance == null) {
+                throw new IllegalStateException("DexKit did not resolve the core Hawkins color methods");
+            }
+            Class<?>[] composeParams = composeResolve.getParameterTypes();
+            Class<?>[] viewAppearanceParams = viewResolveAppearance.getParameterTypes();
+            if (composeResolve.getReturnType() != long.class || composeParams.length != 2
+                    || viewResolveAppearance.getReturnType() != int.class
+                    || viewAppearanceParams.length != 3
+                    || composeParams[0] != viewAppearanceParams[0]
+                    || viewAppearanceParams[2] != int.class) {
+                throw new IllegalStateException("Hawkins color executable targets failed signature validation");
+            }
+            if (viewResolveDark != null) {
+                Class<?>[] viewDarkParams = viewResolveDark.getParameterTypes();
+                if (viewResolveDark.getReturnType() != int.class || viewDarkParams.length != 1
+                        || viewDarkParams[0] != viewAppearanceParams[0]) {
+                    throw new IllegalStateException("Hawkins single-arg view color target failed signature validation");
+                }
+            }
 
-            Class<?> composeResolverClass = Class.forName(composeResolverName, false, classLoader);
-            Class<?> viewResolverClass = Class.forName(viewResolverName, false, classLoader);
-
-            Method viewResolveDark = findViewColorDarkResolver(
-                    viewResolverClass, viewResolveSingleName);
-            Class<?> tokenColorClass = viewResolveDark.getParameterTypes()[0];
-
-            Method viewResolveAppearance = findViewColorAppearanceResolver(
-                    viewResolverClass, viewResolveMultiName, tokenColorClass);
-            Class<?> appearanceClass = viewResolveAppearance.getParameterTypes()[1];
+            Class<?> tokenColorClass = viewAppearanceParams[0];
+            Class<?> appearanceClass = viewAppearanceParams[1];
+            Class<?> composerClass = composeParams[1];
+            if (appearanceClass.isPrimitive() || composerClass.isPrimitive()) {
+                throw new IllegalStateException("Hawkins runtime target parameter type is primitive");
+            }
 
             TokenNameAccessor colorAccessor = resolveTokenNameAccessor(tokenColorClass);
             if (colorAccessor == null) {
-                throw new NoSuchMethodException(
-                        "Missing token name accessor on " + tokenColorClass.getName());
+                throw new NoSuchMethodException("Missing token name accessor on " + tokenColorClass.getName());
             }
             tokenColorNameAccessor = colorAccessor;
             lightAppearance = resolveLightAppearance(appearanceClass);
 
-            Method composeResolve = findComposeColorResolver(
-                    composeResolverClass, composeResolveMethodName, tokenColorClass);
-            if (composeResolve.getReturnType() != long.class) {
-                throw new NoSuchMethodException(
-                        "Unexpected return type for " + composeResolverName + "."
-                                + composeResolveMethodName);
-            }
-            Class<?> composerClass = composeResolve.getParameterTypes()[1];
+            initPlayerActivityReflection(targets);
+            initComposeSnapshotState(targets);
 
-            initPlayerActivityReflection(profile);
-            initComposeSnapshotState(profile);
+            // Optional map-builder guard: install only when a unique executable target exists.
+            installHawkinsColorMapGuard(pending, targets, composerClass);
 
-            // 0. Guard Hawkins color map builder so cached maps receive raw colors (prevents alpha squaring)
-            installHawkinsColorMapGuard(pending, profile, composerClass);
-
-            // 1. Hawkins Compose central color resolver: o.fDg.e(Token$a, o.avO) : long
             pending.add(module.hook(composeResolve).intercept(chain -> {
                 if (HAWKINS_COLOR_MAP_BUILD_DEPTH.get() > 0 || isInsideScarletHud()) {
                     return chain.proceed();
@@ -684,27 +586,17 @@ public final class NetflixThemeEngine {
                 COLOR_RESOLVE_DEPTH.set(depth + 1);
                 try {
                     Object result = chain.proceed();
-                    if (depth > 0) {
-                        return result;
-                    }
+                    if (depth > 0) return result;
                     ScarletTheme theme = effectiveTheme();
-                    if (theme == null || !(result instanceof Long)) {
-                        return result;
-                    }
+                    if (theme == null || !(result instanceof Long)) return result;
                     long colorLong = (Long) result;
-                    if ((colorLong & 63L) != 0L) {
-                        return result;
-                    }
+                    if ((colorLong & 63L) != 0L) return result;
                     String tokenName = readTokenName(chain.getArgs().get(0));
-                    if (tokenName == null) {
-                        return result;
-                    }
+                    if (tokenName == null) return result;
                     int originalArgb = (int) (colorLong >>> 32);
                     Integer mapped = theme.resolveHawkinsToken(
-                            tokenName, originalArgb, !isVideoPlayerResumed());
-                    if (mapped == null || mapped == originalArgb) {
-                        return result;
-                    }
+                            tokenName, originalArgb, !isBlackCanvasActivityActive());
+                    if (mapped == null || mapped == originalArgb) return result;
                     logBounded("compose token=" + tokenName);
                     return ((long) mapped) << 32;
                 } finally {
@@ -712,40 +604,28 @@ public final class NetflixThemeEngine {
                 }
             }));
 
-            // 2a. Hawkins View/ColorInt dark resolver: o.fRG.a(Token$a) : int
-            pending.add(module.hook(viewResolveDark).intercept(chain -> {
-                Object result = chain.proceed();
-                if (isInsideScarletHud()) {
-                    return result;
-                }
-                ScarletTheme theme = effectiveTheme();
-                if (theme == null || !(result instanceof Integer)) {
-                    return result;
-                }
-                String tokenName = readTokenName(chain.getArgs().get(0));
-                if (tokenName == null) {
-                    return result;
-                }
-                int originalArgb = (Integer) result;
-                Integer mapped = theme.resolveHawkinsToken(
-                        tokenName, originalArgb, !isVideoPlayerResumed());
-                if (mapped == null || mapped == originalArgb) {
-                    return result;
-                }
-                logBounded("view_dark token=" + tokenName);
-                return mapped;
-            }));
+            if (viewResolveDark != null) {
+                pending.add(module.hook(viewResolveDark).intercept(chain -> {
+                    Object result = chain.proceed();
+                    if (isInsideScarletHud()) return result;
+                    ScarletTheme theme = effectiveTheme();
+                    if (theme == null || !(result instanceof Integer)) return result;
+                    String tokenName = readTokenName(chain.getArgs().get(0));
+                    if (tokenName == null) return result;
+                    int originalArgb = (Integer) result;
+                    Integer mapped = theme.resolveHawkinsToken(
+                            tokenName, originalArgb, !isBlackCanvasActivityActive());
+                    if (mapped == null || mapped == originalArgb) return result;
+                    logBounded("view_dark token=" + tokenName);
+                    return mapped;
+                }));
+            }
 
-            // 2b. Hawkins View/ColorInt appearance resolver: o.fRG.e(Token$a, Appearance, int) : int
             pending.add(module.hook(viewResolveAppearance).intercept(chain -> {
                 Object result = chain.proceed();
-                if (isInsideScarletHud()) {
-                    return result;
-                }
+                if (isInsideScarletHud()) return result;
                 ScarletTheme theme = effectiveTheme();
-                if (theme == null || !(result instanceof Integer)) {
-                    return result;
-                }
+                if (theme == null || !(result instanceof Integer)) return result;
                 Object appearance = chain.getArgs().get(1);
                 Object flagsObj = chain.getArgs().get(2);
                 int flags = (flagsObj instanceof Integer) ? (Integer) flagsObj : 0;
@@ -753,23 +633,33 @@ public final class NetflixThemeEngine {
                     return result;
                 }
                 String tokenName = readTokenName(chain.getArgs().get(0));
-                if (tokenName == null) {
-                    return result;
-                }
+                if (tokenName == null) return result;
                 int originalArgb = (Integer) result;
                 Integer mapped = theme.resolveHawkinsToken(
-                        tokenName, originalArgb, !isVideoPlayerResumed());
-                if (mapped == null || mapped == originalArgb) {
-                    return result;
-                }
+                        tokenName, originalArgb, !isBlackCanvasActivityActive());
+                if (mapped == null || mapped == originalArgb) return result;
                 logBounded("view_appearance token=" + tokenName);
                 return mapped;
             }));
 
-            // 3. Android View/Resources/TypedArray/Theme attribute color hooks
             installAndroidViewColorHooks(pending);
 
-            // 4. Activity window background, player letterbox lock, and Floating Preview Panel
+            Method activityOnCreate = Activity.class.getDeclaredMethod("onCreate", Bundle.class);
+            pending.add(module.hook(activityOnCreate).intercept(chain -> {
+                Object target = chain.getThisObject();
+                if (target instanceof Activity) {
+                    currentActivityRef = new WeakReference<>((Activity) target);
+                }
+                Object result = chain.proceed();
+                if (target instanceof Activity) {
+                    Activity activity = (Activity) target;
+                    if (isSplashOrLaunchActivity(activity) && effectiveTheme() != null) {
+                        lockWindowToBlack(activity);
+                    }
+                }
+                return result;
+            }));
+
             Method activityOnResume = Activity.class.getDeclaredMethod("onResume");
             pending.add(module.hook(activityOnResume).intercept(chain -> {
                 Object result = chain.proceed();
@@ -778,18 +668,14 @@ public final class NetflixThemeEngine {
                     Activity activity = (Activity) target;
                     currentActivityRef = new WeakReference<>(activity);
                     ScarletTheme theme = effectiveTheme();
-                    if (theme != null) {
-                        applyActivityWindowTheme(activity, theme);
-                    }
+                    if (theme != null) applyActivityWindowTheme(activity, theme);
                     syncPreviewHud(activity, false);
                 }
                 return result;
             }));
 
             Method activityOnWindowFocusChanged = Activity.class.getDeclaredMethod(
-                    "onWindowFocusChanged",
-                    boolean.class
-            );
+                    "onWindowFocusChanged", boolean.class);
             pending.add(module.hook(activityOnWindowFocusChanged).intercept(chain -> {
                 Object result = chain.proceed();
                 Object target = chain.getThisObject();
@@ -797,7 +683,7 @@ public final class NetflixThemeEngine {
                 if (target instanceof Activity && Boolean.TRUE.equals(hasFocus)) {
                     Activity activity = (Activity) target;
                     ScarletTheme theme = effectiveTheme();
-                    if (theme != null && isVideoPlayerActivity(activity)) {
+                    if (theme != null && isBlackCanvasActivity(activity)) {
                         applyActivityWindowTheme(activity, theme);
                     }
                     syncPreviewHud(activity, false);
@@ -805,38 +691,30 @@ public final class NetflixThemeEngine {
                 return result;
             }));
 
-            // 5. Safeguard on PlayerFragment root (profile.playerRootViewId)
             Method setBackgroundColor = View.class.getDeclaredMethod("setBackgroundColor", int.class);
             pending.add(module.hook(setBackgroundColor).intercept(chain -> {
                 Object target = chain.getThisObject();
-                if (!(target instanceof View)) {
-                    return chain.proceed();
-                }
+                if (!(target instanceof View)) return chain.proceed();
                 View view = (View) target;
-                int expectedRootId = currentProfileOrDefault().playerRootViewId;
-                if (view.getId() != expectedRootId) {
-                    return chain.proceed();
-                }
-                if (effectiveTheme() != null && isVideoPlayerContext(view.getContext())) {
-                    logBounded("letterbox_guard root=0x" + Integer.toHexString(expectedRootId));
+                if (effectiveTheme() != null && isPlayerRootContainer(view)) {
+                    logBounded("letterbox_guard root_view=" + view.getClass().getName());
                     return chain.proceed(new Object[]{LETTERBOX_COLOR});
                 }
                 return chain.proceed();
             }));
 
-            // Secondary fail-safe hooks (letterbox containers, Compose & View shapes/borders/spacing/typography)
-            installLetterboxVideoContainerHooks(pending, profile);
-            installDimensionHooks(pending, profile, composerClass);
-            installComposeShapeAndBorderHooks(pending, profile);
-            installComposeSpacingHooks(pending, profile);
-            installViewShapeAndBorderHooks(pending, profile);
-            installEpoxySpacingHooks(pending, profile);
-            installTypographyHooks(pending, profile, composerClass);
+            installLetterboxVideoContainerHooks(pending, targets);
+            installDimensionHooks(pending, targets, composerClass);
+            installComposeShapeAndBorderHooks(pending, targets);
+            installComposeSpacingHooks(pending, targets);
+            installViewShapeAndBorderHooks(pending, targets);
+            installEpoxySpacingHooks(pending, targets);
+            installTypographyHooks(pending, targets, composerClass);
 
             handles.addAll(pending);
             installed = true;
-            logDebug(Log.INFO, "Netflix theme engine installed (" + handles.size()
-                    + " hooks, Netflix " + profile.versionName + ").");
+            logDebug(Log.INFO, "Netflix theme engine installed with "
+                    + handles.size() + " DexKit runtime hooks.");
         } catch (Throwable error) {
             for (XposedInterface.HookHandle handle : pending) {
                 try {
@@ -852,17 +730,28 @@ public final class NetflixThemeEngine {
 
     private void installHawkinsColorMapGuard(
             List<XposedInterface.HookHandle> pending,
-            NetflixMappingProfile profile,
+            NetflixRuntimeTargets targets,
             Class<?> composerClass
     ) {
+        // This helper is optional. The runtime resolver only publishes it once the semantic
+        // map-builder class and unique executable method are identified.
+        Method buildMap = targets.getMethodTarget(
+                NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_MAP_METHOD);
+        if (buildMap == null) {
+            logDebug(Log.DEBUG, "Hawkins color-map guard unavailable; no obfuscated fallback used.");
+            return;
+        }
         try {
-            String mapBuilderName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_HAWKINS_COLOR_MAP_CLASS);
-            String mapMethodName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_HAWKINS_COLOR_MAP_METHOD);
-            Class<?> mapBuilderClass = Class.forName(mapBuilderName, false, classLoader);
-            Method buildMap = findMethodByNameAndSuffix(
-                    mapBuilderClass, mapMethodName, 3, composerClass, int.class);
+            Class<?>[] params = buildMap.getParameterTypes();
+            if (buildMap.getReturnType() == void.class
+                    || buildMap.getReturnType().isPrimitive()
+                    || !Modifier.isStatic(buildMap.getModifiers())
+                    || params.length != 3
+                    || params[0].isPrimitive()
+                    || params[1] != composerClass
+                    || params[2] != int.class) {
+                throw new NoSuchMethodException("Runtime color-map builder signature mismatch");
+            }
             pending.add(module.hook(buildMap).intercept(chain -> {
                 int depth = HAWKINS_COLOR_MAP_BUILD_DEPTH.get();
                 HAWKINS_COLOR_MAP_BUILD_DEPTH.set(depth + 1);
@@ -887,13 +776,14 @@ public final class NetflixThemeEngine {
         );
         pending.add(module.hook(getColorWithTheme).intercept(chain -> {
             Object result = chain.proceed();
-            return interceptResourceColor(chain.getArgs().get(0), result);
+            return interceptResourceColor((Resources) chain.getThisObject(),
+                        chain.getArgs().get(0), result);
         }));
 
         Method getColorLegacy = Resources.class.getDeclaredMethod("getColor", int.class);
         pending.add(module.hook(getColorLegacy).intercept(chain -> {
             Object result = chain.proceed();
-            return interceptResourceColor(chain.getArgs().get(0), result);
+            return interceptResourceColor((Resources) chain.getThisObject(), chain.getArgs().get(0), result);
         }));
 
         try {
@@ -901,17 +791,34 @@ public final class NetflixThemeEngine {
                     "getColorStateList", int.class, Resources.Theme.class);
             pending.add(module.hook(getCslWithTheme).intercept(chain -> {
                 Object result = chain.proceed();
-                return interceptResourceColorStateList(chain.getArgs().get(0), result);
+                return interceptResourceColorStateList((Resources) chain.getThisObject(),
+                        chain.getArgs().get(0), result);
             }));
 
             Method getCslLegacy = Resources.class.getDeclaredMethod(
                     "getColorStateList", int.class);
             pending.add(module.hook(getCslLegacy).intercept(chain -> {
                 Object result = chain.proceed();
-                return interceptResourceColorStateList(chain.getArgs().get(0), result);
+                return interceptResourceColorStateList((Resources) chain.getThisObject(), chain.getArgs().get(0), result);
             }));
         } catch (Throwable error) {
             logDebug(Log.WARN, "Optional Resources.getColorStateList hooks skipped: "
+                    + error.getClass().getSimpleName());
+        }
+
+        try {
+            Method getDrawableWithTheme = Resources.class.getDeclaredMethod(
+                    "getDrawable", int.class, Resources.Theme.class);
+            pending.add(module.hook(getDrawableWithTheme).intercept(this::hookResourceDrawable));
+
+            Method getDrawableLegacy = Resources.class.getDeclaredMethod("getDrawable", int.class);
+            pending.add(module.hook(getDrawableLegacy).intercept(this::hookResourceDrawable));
+
+            Method getDrawableForDensity = Resources.class.getDeclaredMethod(
+                    "getDrawableForDensity", int.class, int.class, Resources.Theme.class);
+            pending.add(module.hook(getDrawableForDensity).intercept(this::hookResourceDrawable));
+        } catch (Throwable error) {
+            logDebug(Log.WARN, "Optional Resources.getDrawable hooks skipped: "
                     + error.getClass().getSimpleName());
         }
 
@@ -937,16 +844,11 @@ public final class NetflixThemeEngine {
                 try {
                     TypedArray ta = (TypedArray) target;
                     int resId = ta.getResourceId((Integer) indexObj, 0);
-                    if ((resId & APP_COLOR_RES_MASK) != APP_COLOR_RES_PREFIX) {
-                        return result;
-                    }
+                    Resources resources = ta.getResources();
+                    if (!isNetflixColorResource(resources, resId)) return result;
                     int originalArgb = (Integer) result;
-                    Integer mapped = theme.resolveResourceColor(
-                            resId,
-                            originalArgb,
-                            !isVideoPlayerResumed(),
-                            currentProfileOrDefault().colorRoles
-                    );
+                    Integer mapped = resolveThemeResourceColor(
+                            theme, resources, resId, originalArgb, !isBlackCanvasActivityActive());
                     if (mapped == null || mapped == originalArgb) {
                         return result;
                     }
@@ -983,16 +885,14 @@ public final class NetflixThemeEngine {
                 try {
                     TypedArray ta = (TypedArray) target;
                     int resId = ta.getResourceId((Integer) indexObj, 0);
-                    if (!shouldRemapColorStateList(resId, false)) {
+                    Resources resources = ta.getResources();
+                    if (!isNetflixColorResource(resources, resId)
+                            || !shouldRemapColorStateList(resId, csl.isStateful())) {
                         return result;
                     }
                     int defaultColor = csl.getDefaultColor();
-                    Integer mapped = theme.resolveResourceColor(
-                            resId,
-                            defaultColor,
-                            !isVideoPlayerResumed(),
-                            currentProfileOrDefault().colorRoles
-                    );
+                    Integer mapped = resolveThemeResourceColor(
+                            theme, resources, resId, defaultColor, !isBlackCanvasActivityActive());
                     if (mapped == null || mapped == defaultColor) {
                         return result;
                     }
@@ -1006,6 +906,65 @@ public final class NetflixThemeEngine {
             }));
         } catch (Throwable error) {
             logDebug(Log.WARN, "Optional TypedArray color hooks skipped: "
+                    + error.getClass().getSimpleName());
+        }
+
+        try {
+            Method taGetDrawable;
+            try {
+                taGetDrawable = TypedArray.class.getDeclaredMethod(
+                        "getDrawableForDensity", int.class, int.class);
+            } catch (NoSuchMethodException ignored) {
+                taGetDrawable = TypedArray.class.getDeclaredMethod("getDrawable", int.class);
+            }
+            pending.add(module.hook(taGetDrawable).intercept(chain -> {
+                int drawableDepth = DRAWABLE_RESOLVE_DEPTH.get();
+                DRAWABLE_RESOLVE_DEPTH.set(drawableDepth + 1);
+                Object result;
+                try {
+                    result = chain.proceed();
+                } finally {
+                    DRAWABLE_RESOLVE_DEPTH.set(drawableDepth);
+                }
+                if ((!enabled && !previewActive)
+                        || isInsideScarletHud()
+                        || COLOR_RESOLVE_DEPTH.get() > 0) {
+                    return result;
+                }
+                ScarletTheme theme = effectiveTheme();
+                Object target = chain.getThisObject();
+                Object indexObj = chain.getArgs().get(0);
+                if (theme == null
+                        || !(target instanceof TypedArray)
+                        || !(indexObj instanceof Integer)
+                        || !(result instanceof ColorDrawable)) {
+                    return result;
+                }
+                int depth = COLOR_RESOLVE_DEPTH.get();
+                COLOR_RESOLVE_DEPTH.set(depth + 1);
+                try {
+                    TypedArray ta = (TypedArray) target;
+                    int resId = ta.getResourceId((Integer) indexObj, 0);
+                    Resources resources = ta.getResources();
+                    if (!isNetflixColorResource(resources, resId)) {
+                        return result;
+                    }
+                    int originalArgb = ((ColorDrawable) result).getColor();
+                    Integer mapped = resolveThemeResourceColor(
+                            theme, resources, resId, originalArgb, !isBlackCanvasActivityActive());
+                    if (mapped == null || mapped == originalArgb) {
+                        return result;
+                    }
+                    logBounded("ta_color_drawable id=0x" + Integer.toHexString(resId));
+                    return new ColorDrawable(mapped);
+                } catch (Throwable ignored) {
+                    return result;
+                } finally {
+                    COLOR_RESOLVE_DEPTH.set(depth);
+                }
+            }));
+        } catch (Throwable error) {
+            logDebug(Log.WARN, "Optional TypedArray drawable color hook skipped: "
                     + error.getClass().getSimpleName());
         }
 
@@ -1035,15 +994,21 @@ public final class NetflixThemeEngine {
                 try {
                     int originalArgb = outValue.data;
                     Integer mapped = null;
-                    if (outValue.resourceId != 0) {
-                        mapped = theme.resolveResourceColor(
-                                outValue.resourceId,
-                                originalArgb,
-                                !isVideoPlayerResumed(),
-                                currentProfileOrDefault().colorRoles
-                        );
-                    } else if (attrIdObj instanceof Integer
-                            && (((Integer) attrIdObj) & APP_COLOR_RES_MASK) == APP_ATTR_RES_PREFIX
+                    Resources resources = null;
+                    Object themeTarget = chain.getThisObject();
+                    if (themeTarget instanceof Resources.Theme) {
+                        resources = ((Resources.Theme) themeTarget).getResources();
+                    }
+                    if (resources == null) {
+                        Activity activity = currentActivityRef.get();
+                        resources = activity == null ? null : activity.getResources();
+                    }
+                    if (outValue.resourceId != 0 && isNetflixColorResource(resources, outValue.resourceId)) {
+                        mapped = resolveThemeResourceColor(
+                                theme, resources, outValue.resourceId, originalArgb,
+                                !isBlackCanvasActivityActive());
+                    } else if (resources != null && attrIdObj instanceof Integer
+                            && isNetflixAttributeResource(resources, (Integer) attrIdObj)
                             && ScarletTheme.isNetflixBrandRedRgb(originalArgb)) {
                         mapped = ScarletTheme.preserveAlpha(originalArgb, theme.colors.accent);
                     }
@@ -1064,89 +1029,73 @@ public final class NetflixThemeEngine {
 
     private void installLetterboxVideoContainerHooks(
             List<XposedInterface.HookHandle> pending,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets targets
     ) {
-        // PlaylistVideoView.onAttachedToWindow() -> enforce Color.BLACK
-        try {
-            Class<?> playlistVideoViewClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_VIDEO_SURFACE_CLASS),
-                    false,
-                    classLoader
-            );
-            Method onAttached = playlistVideoViewClass.getDeclaredMethod("onAttachedToWindow");
-            pending.add(module.hook(onAttached).intercept(chain -> {
-                Object result = chain.proceed();
-                if (effectiveTheme() != null && chain.getThisObject() instanceof View) {
-                    ((View) chain.getThisObject()).setBackgroundColor(LETTERBOX_COLOR);
-                }
-                return result;
-            }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional hook playerVideoSurfaceClass.onAttachedToWindow skipped: "
-                    + error.getClass().getSimpleName());
+        Method onAttached = targets.getMethodTarget("playerVideoSurfaceOnAttachedMethod");
+        if (onAttached != null) {
+            try {
+                pending.add(module.hook(onAttached).intercept(chain -> {
+                    Object result = chain.proceed();
+                    if (effectiveTheme() != null && chain.getThisObject() instanceof View) {
+                        ((View) chain.getThisObject()).setBackgroundColor(LETTERBOX_COLOR);
+                    }
+                    return result;
+                }));
+            } catch (Throwable error) {
+                logDebug(Log.WARN, "Optional discovered player surface hook skipped: "
+                        + error.getClass().getSimpleName());
+            }
         }
 
-        // SimpleVideoView(Context) -> enforce Color.BLACK
-        try {
-            Class<?> simpleVideoViewClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_VIDEO_CANVAS_CLASS),
-                    false,
-                    classLoader
-            );
-            Constructor<?> ctor = simpleVideoViewClass.getDeclaredConstructor(Context.class);
-            pending.add(module.hook(ctor).intercept(chain -> {
-                Object result = chain.proceed();
-                if (effectiveTheme() != null && chain.getThisObject() instanceof View) {
-                    ((View) chain.getThisObject()).setBackgroundColor(LETTERBOX_COLOR);
-                }
-                return result;
-            }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional hook playerVideoCanvasClass.<init> skipped: "
-                    + error.getClass().getSimpleName());
+        Constructor<?> canvasConstructor =
+                targets.getConstructorTarget("playerVideoCanvasConstructor");
+        if (canvasConstructor != null) {
+            try {
+                pending.add(module.hook(canvasConstructor).intercept(chain -> {
+                    Object result = chain.proceed();
+                    if (effectiveTheme() != null && chain.getThisObject() instanceof View) {
+                        ((View) chain.getThisObject()).setBackgroundColor(LETTERBOX_COLOR);
+                    }
+                    return result;
+                }));
+            } catch (Throwable error) {
+                logDebug(Log.WARN, "Optional discovered player canvas hook skipped: "
+                        + error.getClass().getSimpleName());
+            }
         }
     }
 
     private void installDimensionHooks(
             List<XposedInterface.HookHandle> pending,
-            NetflixMappingProfile profile,
+            NetflixRuntimeTargets targets,
             Class<?> composerClass
     ) {
+        Method resolveStatic = targets.getMethodTarget(
+                NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_VIEW_METHOD);
+        Method resolveCompose = targets.getMethodTarget(
+                NetflixRuntimeSymbols.SYM_HAWKINS_DIMEN_COMPOSE_METHOD);
+        if (resolveStatic == null || resolveCompose == null) return;
         try {
-            Class<?> dimenResolver = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_HAWKINS_DIMEN_CLASS),
-                    false,
-                    classLoader
-            );
-            Method resolveStatic = findSingleArgMethod(
-                    dimenResolver,
-                    requireSymbol(profile, NetflixMappingProfile.SYM_HAWKINS_DIMEN_VIEW_METHOD),
-                    float.class
-            );
-            Class<?> tokenDimenClass = resolveStatic.getParameterTypes()[0];
-            Method resolveCompose = findMethodByNameReturnAndSecondParam(
-                    dimenResolver,
-                    requireSymbol(profile, NetflixMappingProfile.SYM_HAWKINS_DIMEN_COMPOSE_METHOD),
-                    float.class,
-                    tokenDimenClass,
-                    composerClass
-            );
+            Class<?>[] staticParams = resolveStatic.getParameterTypes();
+            Class<?>[] composeParams = resolveCompose.getParameterTypes();
+            if (resolveStatic.getReturnType() != float.class || staticParams.length != 1
+                    || !Modifier.isStatic(resolveStatic.getModifiers())
+                    || resolveCompose.getReturnType() != float.class || composeParams.length != 2
+                    || composeParams[0] != staticParams[0] || composeParams[1] != composerClass
+                    || !Modifier.isStatic(resolveCompose.getModifiers())) {
+                throw new NoSuchMethodException("Runtime Hawkins dimension target mismatch");
+            }
+            Class<?> tokenDimenClass = staticParams[0];
             tokenDimenNameAccessor = resolveTokenNameAccessor(tokenDimenClass);
 
-            // Compose Hawkins dimen: ONLY touch snapshot state for live recomposition; real Compose
-            // corner/border/spacing scaling happens at corner/border/spacing primitives to guarantee
-            // ZERO double-scaling (scale^2)!
             pending.add(module.hook(resolveCompose).intercept(chain -> {
                 touchSnapshotState();
                 return chain.proceed();
             }));
 
-            // Non-Compose static Hawkins dimen keeps direct dimension scaling for Views.
             pending.add(module.hook(resolveStatic).intercept(chain -> {
                 Object result = chain.proceed();
-                if (isInsideScarletHud() || isVideoPlayerResumed()) {
-                    return result;
-                }
+                if (isInsideScarletHud() || isVideoPlayerResumed()) return result;
                 return interceptHawkinsDimension(chain.getArgs().get(0), result);
             }));
         } catch (Throwable error) {
@@ -1157,325 +1106,164 @@ public final class NetflixThemeEngine {
 
     private void installComposeShapeAndBorderHooks(
             List<XposedInterface.HookHandle> pending,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets targets
     ) {
-        // 1. Compose DpCornerSize.toPx(long, Density) : float
-        try {
-            Class<?> dpCornerClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_CORNER_CLASS),
-                    false,
-                    classLoader
-            );
-            Field dpField = dpCornerClass.getDeclaredField(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_CORNER_DP_FIELD));
-            if (dpField.getType() == float.class) {
-                dpField.setAccessible(true);
-                dpCornerSizeField = dpField;
-                Method toPx = findMethodByNameAndPrefix(
-                        dpCornerClass,
-                        requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_CORNER_METHOD),
-                        float.class,
-                        2,
-                        long.class
-                );
-                pending.add(module.hook(toPx).intercept(chain -> {
-                    touchSnapshotState();
-                    Object result = chain.proceed();
-                    ScarletTheme theme = effectiveTheme();
-                    if (theme == null
-                            || !(result instanceof Float)
-                            || isVideoPlayerResumed()
-                            || theme.shapes.cornerRadiusScale
-                                    == ScarletTheme.Shapes.DEFAULT_CORNER_RADIUS_SCALE) {
-                        return result;
-                    }
-                    try {
-                        float originalDp = dpCornerSizeField.getFloat(chain.getThisObject());
-                        float originalPx = (Float) result;
-                        float scaledPx = resolveComposeCornerPx(originalPx, originalDp, theme);
-                        if (Float.compare(scaledPx, originalPx) != 0) {
-                            return scaledPx;
-                        }
-                    } catch (Throwable ignored) {
-                        // Never disrupt Compose outline rendering.
-                    }
+        Field dpField = targets.getFieldTarget(NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_DP_FIELD);
+        Method cornerToPx = targets.getMethodTarget(NetflixRuntimeSymbols.SYM_COMPOSE_CORNER_METHOD);
+        if (dpField != null && cornerToPx != null && dpField.getType() == float.class) {
+            dpCornerSizeField = dpField;
+            pending.add(module.hook(cornerToPx).intercept(chain -> {
+                touchSnapshotState();
+                Object result = chain.proceed();
+                ScarletTheme theme = effectiveTheme();
+                if (theme == null || !(result instanceof Float) || isVideoPlayerResumed()
+                        || theme.shapes.cornerRadiusScale
+                                == ScarletTheme.Shapes.DEFAULT_CORNER_RADIUS_SCALE) {
                     return result;
-                }));
-            }
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional Compose corner hook skipped: "
-                    + error.getClass().getSimpleName());
+                }
+                try {
+                    float originalDp = dpCornerSizeField.getFloat(chain.getThisObject());
+                    float originalPx = (Float) result;
+                    float scaledPx = resolveComposeCornerPx(originalPx, originalDp, theme);
+                    return Float.compare(scaledPx, originalPx) != 0 ? scaledPx : result;
+                } catch (Throwable ignored) {
+                    return result;
+                }
+            }));
         }
 
-        // Touch snapshot state in RoundedCornerShape factory (1-float and 4-float overloads)
-        try {
-            Class<?> shapeFactory = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_SHAPE_FACTORY_CLASS),
-                    false,
-                    classLoader
-            );
-            Method roundedAll = findStaticMethodByParams(shapeFactory, "b", float.class);
-            Method roundedEach = findStaticMethodByParams(
-                    shapeFactory, "d", float.class, float.class, float.class, float.class);
-            pending.add(module.hook(roundedAll).intercept(chain -> {
+        for (String key : new String[]{
+                "composeShapeRoundedAllMethod", "composeShapeRoundedEachMethod",
+                "composeBorderModifierBrushMethod", "composeBorderModifierColorMethod",
+                "composeBorderStrokeFactoryMethod"
+        }) {
+            Method method = targets.getMethodTarget(key);
+            if (method == null) continue;
+            pending.add(module.hook(method).intercept(chain -> {
                 touchSnapshotState();
                 return chain.proceed();
             }));
-            pending.add(module.hook(roundedEach).intercept(chain -> {
-                touchSnapshotState();
-                return chain.proceed();
-            }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional Compose shape factory hooks skipped: "
-                    + error.getClass().getSimpleName());
         }
 
-        // 2. Compose BorderModifierNodeElement.<init>(float, Brush, Shape)
-        Class<?> discoveredBrushClass = null;
-        Class<?> discoveredShapeClass = null;
-        try {
-            Class<?> borderElemClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_BORDER_NODE_CLASS),
-                    false,
-                    classLoader
-            );
-            Constructor<?> borderCtor = findConstructorByLeadingParam(
-                    borderElemClass, 3, float.class);
-            discoveredBrushClass = borderCtor.getParameterTypes()[1];
-            discoveredShapeClass = borderCtor.getParameterTypes()[2];
-            pending.add(module.hook(borderCtor).intercept(chain -> {
+        Constructor<?> borderConstructor =
+                targets.getConstructorTarget("composeBorderNodeConstructor");
+        if (borderConstructor != null) {
+            pending.add(module.hook(borderConstructor).intercept(chain -> {
                 touchSnapshotState();
                 ScarletTheme theme = effectiveTheme();
-                if (theme == null
-                        || isVideoPlayerResumed()
+                if (theme == null || isVideoPlayerResumed()
                         || theme.shapes.borderWidthScale
                                 == ScarletTheme.Shapes.DEFAULT_BORDER_WIDTH_SCALE) {
                     return chain.proceed();
                 }
                 List<Object> args = chain.getArgs();
                 Object widthObj = args.get(0);
-                if (!(widthObj instanceof Float)) {
-                    return chain.proceed();
-                }
-                float origDp = (Float) widthObj;
-                if (origDp <= 0.0f) {
-                    return chain.proceed();
-                }
-                float scaledDp = theme.resolveBorderWidthDp(origDp);
-                if (Float.compare(scaledDp, origDp) == 0) {
-                    return chain.proceed();
-                }
-                return chain.proceed(new Object[]{scaledDp, args.get(1), args.get(2)});
+                if (!(widthObj instanceof Float)) return chain.proceed();
+                float original = (Float) widthObj;
+                if (original <= 0f) return chain.proceed();
+                float scaled = theme.resolveBorderWidthDp(original);
+                return Float.compare(scaled, original) == 0
+                        ? chain.proceed()
+                        : chain.proceed(new Object[]{scaled, args.get(1), args.get(2)});
             }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional Compose border node hook skipped: "
-                    + error.getClass().getSimpleName());
-        }
-
-        // Touch snapshot state in Border modifier & BorderStroke factories for live recomposition
-        try {
-            Class<?> borderFactory = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_BORDER_MOD_CLASS),
-                    false,
-                    classLoader
-            );
-            if (discoveredBrushClass != null && discoveredShapeClass != null) {
-                Method borderBrush = findBorderModifierBrushMethod(
-                        borderFactory, discoveredBrushClass, discoveredShapeClass);
-                Method borderColor = findBorderModifierColorMethod(
-                        borderFactory, discoveredShapeClass);
-                if (borderBrush != null) {
-                    pending.add(module.hook(borderBrush).intercept(chain -> {
-                        touchSnapshotState();
-                        return chain.proceed();
-                    }));
-                }
-                if (borderColor != null) {
-                    pending.add(module.hook(borderColor).intercept(chain -> {
-                        touchSnapshotState();
-                        return chain.proceed();
-                    }));
-                }
-            }
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional Compose border modifier hooks skipped: "
-                    + error.getClass().getSimpleName());
-        }
-
-        try {
-            Class<?> strokeFactory = Class.forName(
-                    requireSymbol(
-                            profile,
-                            NetflixMappingProfile.SYM_COMPOSE_BORDER_STROKE_FACTORY_CLASS),
-                    false,
-                    classLoader
-            );
-            Method createStroke = findStaticMethodByParams(
-                    strokeFactory, "a", long.class, float.class);
-            pending.add(module.hook(createStroke).intercept(chain -> {
-                touchSnapshotState();
-                return chain.proceed();
-            }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional Compose border stroke hook skipped: "
-                    + error.getClass().getSimpleName());
         }
     }
 
     private void installComposeSpacingHooks(
             List<XposedInterface.HookHandle> pending,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets targets
     ) {
-        // 1. Arrangement.spacedBy: <init>(float, boolean, Alignment)
-        try {
-            Class<?> spacedClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_SPACED_BY_CLASS),
-                    false,
-                    classLoader
-            );
-            Constructor<?> spacedCtor = findConstructorByLeadingParams(
-                    spacedClass, 3, float.class, boolean.class);
-            pending.add(module.hook(spacedCtor).intercept(chain -> {
+        Constructor<?> spacedBy = targets.getConstructorTarget("composeSpacedByConstructor");
+        if (spacedBy != null) {
+            pending.add(module.hook(spacedBy).intercept(chain -> {
                 touchSnapshotState();
                 ScarletTheme theme = effectiveTheme();
-                if (theme == null
-                        || isVideoPlayerResumed()
+                if (theme == null || isVideoPlayerResumed()
                         || theme.layout.spacingScale == ScarletTheme.Layout.DEFAULT_SPACING_SCALE) {
                     return chain.proceed();
                 }
                 List<Object> args = chain.getArgs();
-                Object spaceObj = args.get(0);
-                if (!(spaceObj instanceof Float)) {
-                    return chain.proceed();
-                }
-                float origDp = (Float) spaceObj;
-                float scaledDp = theme.resolveSpacingDp(origDp);
-                if (Float.compare(scaledDp, origDp) == 0) {
-                    return chain.proceed();
-                }
-                return chain.proceed(new Object[]{scaledDp, args.get(1), args.get(2)});
+                if (!(args.get(0) instanceof Float)) return chain.proceed();
+                float original = (Float) args.get(0);
+                float scaled = theme.resolveSpacingDp(original);
+                return Float.compare(scaled, original) == 0 ? chain.proceed()
+                        : chain.proceed(new Object[]{scaled, args.get(1), args.get(2)});
             }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional Compose spacedBy hook skipped: "
-                    + error.getClass().getSimpleName());
         }
 
-        // 2. Modifier.padding: <init>(float, float, float, float, boolean, Function1)
-        try {
-            Class<?> paddingElemClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_PADDING_ELEMENT_CLASS),
-                    false,
-                    classLoader
-            );
-            Constructor<?> paddingCtor = findConstructorByLeadingParams(
-                    paddingElemClass,
-                    6,
-                    float.class,
-                    float.class,
-                    float.class,
-                    float.class,
-                    boolean.class
-            );
-            pending.add(module.hook(paddingCtor).intercept(chain -> {
+        Constructor<?> paddingElement =
+                targets.getConstructorTarget("composePaddingElementConstructor");
+        if (paddingElement != null) {
+            pending.add(module.hook(paddingElement).intercept(chain -> {
                 touchSnapshotState();
                 ScarletTheme theme = effectiveTheme();
-                if (theme == null
-                        || isVideoPlayerResumed()
+                if (theme == null || isVideoPlayerResumed()
                         || theme.layout.spacingScale == ScarletTheme.Layout.DEFAULT_SPACING_SCALE) {
                     return chain.proceed();
                 }
                 List<Object> args = chain.getArgs();
-                float s0 = (Float) args.get(0);
-                float s1 = (Float) args.get(1);
-                float s2 = (Float) args.get(2);
-                float s3 = (Float) args.get(3);
-                float n0 = theme.resolveSpacingDp(s0);
-                float n1 = theme.resolveSpacingDp(s1);
-                float n2 = theme.resolveSpacingDp(s2);
-                float n3 = theme.resolveSpacingDp(s3);
-                if (Float.compare(n0, s0) == 0
-                        && Float.compare(n1, s1) == 0
-                        && Float.compare(n2, s2) == 0
-                        && Float.compare(n3, s3) == 0) {
-                    return chain.proceed();
+                float[] original = new float[4];
+                float[] scaled = new float[4];
+                boolean changed = false;
+                for (int i = 0; i < 4; i++) {
+                    if (!(args.get(i) instanceof Float)) return chain.proceed();
+                    original[i] = (Float) args.get(i);
+                    scaled[i] = theme.resolveSpacingDp(original[i]);
+                    changed |= Float.compare(original[i], scaled[i]) != 0;
                 }
-                return chain.proceed(new Object[]{n0, n1, n2, n3, args.get(4), args.get(5)});
+                return changed ? chain.proceed(new Object[]{
+                        scaled[0], scaled[1], scaled[2], scaled[3], args.get(4), args.get(5)})
+                        : chain.proceed();
             }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional Compose padding element hook skipped: "
-                    + error.getClass().getSimpleName());
         }
 
-        // 3. PaddingValuesImpl: <init>(float, float, float, float)
-        try {
-            Class<?> paddingValuesClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_PADDING_VALUES_CLASS),
-                    false,
-                    classLoader
-            );
-            Constructor<?> pvCtor = paddingValuesClass.getDeclaredConstructor(
-                    float.class, float.class, float.class, float.class);
-            pending.add(module.hook(pvCtor).intercept(chain -> {
+        Constructor<?> paddingValues =
+                targets.getConstructorTarget("composePaddingValuesConstructor");
+        if (paddingValues != null) {
+            pending.add(module.hook(paddingValues).intercept(chain -> {
                 touchSnapshotState();
                 ScarletTheme theme = effectiveTheme();
-                if (theme == null
-                        || isVideoPlayerResumed()
+                if (theme == null || isVideoPlayerResumed()
                         || theme.layout.spacingScale == ScarletTheme.Layout.DEFAULT_SPACING_SCALE) {
                     return chain.proceed();
                 }
                 List<Object> args = chain.getArgs();
-                float s0 = (Float) args.get(0);
-                float s1 = (Float) args.get(1);
-                float s2 = (Float) args.get(2);
-                float s3 = (Float) args.get(3);
-                float n0 = theme.resolveSpacingDp(s0);
-                float n1 = theme.resolveSpacingDp(s1);
-                float n2 = theme.resolveSpacingDp(s2);
-                float n3 = theme.resolveSpacingDp(s3);
-                if (Float.compare(n0, s0) == 0
-                        && Float.compare(n1, s1) == 0
-                        && Float.compare(n2, s2) == 0
-                        && Float.compare(n3, s3) == 0) {
-                    return chain.proceed();
+                float[] scaled = new float[4];
+                boolean changed = false;
+                for (int i = 0; i < 4; i++) {
+                    if (!(args.get(i) instanceof Float)) return chain.proceed();
+                    float original = (Float) args.get(i);
+                    scaled[i] = theme.resolveSpacingDp(original);
+                    changed |= Float.compare(original, scaled[i]) != 0;
                 }
-                return chain.proceed(new Object[]{n0, n1, n2, n3});
+                return changed ? chain.proceed(new Object[]{
+                        scaled[0], scaled[1], scaled[2], scaled[3]}) : chain.proceed();
             }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional Compose padding values hook skipped: "
-                    + error.getClass().getSimpleName());
         }
     }
 
     private void installViewShapeAndBorderHooks(
             List<XposedInterface.HookHandle> pending,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets targets
     ) {
-        // 1. ViewOutlineProvider.getOutline(View, Outline) -> dynamic live corner radius scaling
-        try {
-            Class<?> dsmClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_VIEW_OUTLINE_PROVIDER_CLASS),
-                    false,
-                    classLoader
-            );
-            Field radiusF = dsmClass.getDeclaredField(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_VIEW_OUTLINE_RADIUS_FIELD));
-            Field clipBottomF = dsmClass.getDeclaredField(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_VIEW_OUTLINE_TOP_ONLY_FIELD));
-            Field rectF = dsmClass.getDeclaredField(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_VIEW_OUTLINE_BOTTOM_ONLY_FIELD));
-            radiusF.setAccessible(true);
-            clipBottomF.setAccessible(true);
-            rectF.setAccessible(true);
-            dsmOutlineClass = dsmClass;
-            dsmRadiusField = radiusF;
-            dsmClipBottomField = clipBottomF;
-            dsmRectField = rectF;
-
-            Method getOutline = dsmClass.getDeclaredMethod("getOutline", View.class, Outline.class);
-            pending.add(module.hook(getOutline).intercept(chain -> {
+        Class<?> outlineClass = targets.getClassTarget(
+                NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_PROVIDER_CLASS);
+        Field outlineRadius = targets.getFieldTarget(
+                NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_RADIUS_FIELD);
+        Field outlineClipBottom = targets.getFieldTarget(
+                NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_TOP_ONLY_FIELD);
+        Field outlineRect = targets.getFieldTarget(
+                NetflixRuntimeSymbols.SYM_VIEW_OUTLINE_BOTTOM_ONLY_FIELD);
+        Method outlineMethod = targets.getMethodTarget("viewOutlineGetOutlineMethod");
+        if (outlineClass != null && outlineRadius != null && outlineClipBottom != null
+                && outlineRect != null && outlineMethod != null) {
+            dsmOutlineClass = outlineClass;
+            dsmRadiusField = outlineRadius;
+            dsmClipBottomField = outlineClipBottom;
+            dsmRectField = outlineRect;
+            pending.add(module.hook(outlineMethod).intercept(chain -> {
                 ScarletTheme theme = effectiveTheme();
-                if (theme == null
-                        || isInsideScarletHud()
+                if (theme == null || isInsideScarletHud()
                         || theme.shapes.cornerRadiusScale
                                 == ScarletTheme.Shapes.DEFAULT_CORNER_RADIUS_SCALE) {
                     return chain.proceed();
@@ -1486,110 +1274,70 @@ public final class NetflixThemeEngine {
                     return chain.proceed();
                 }
                 View view = (View) viewObj;
-                if (isVideoPlayerContext(view.getContext())) {
-                    return chain.proceed();
-                }
+                if (isVideoPlayerContext(view.getContext())) return chain.proceed();
                 try {
-                    int origRadius = dsmRadiusField.getInt(chain.getThisObject());
+                    int originalRadius = dsmRadiusField.getInt(chain.getThisObject());
                     boolean clipBottom = dsmClipBottomField.getBoolean(chain.getThisObject());
                     Rect rect = (Rect) dsmRectField.get(chain.getThisObject());
-                    if (rect == null) {
-                        rect = new Rect();
-                    }
-                    int scaled = theme.resolveViewCornerRadiusPx(origRadius);
+                    if (rect == null) rect = new Rect();
+                    int scaled = theme.resolveViewCornerRadiusPx(originalRadius);
                     int bottom = view.getMeasuredHeight() - view.getPaddingBottom();
-                    if (clipBottom && scaled > 0) {
-                        bottom += scaled;
-                    }
-                    rect.set(
-                            view.getPaddingLeft(),
-                            view.getPaddingTop(),
-                            view.getMeasuredWidth() - view.getPaddingRight(),
-                            bottom
-                    );
+                    if (clipBottom && scaled > 0) bottom += scaled;
+                    rect.set(view.getPaddingLeft(), view.getPaddingTop(),
+                            view.getMeasuredWidth() - view.getPaddingRight(), bottom);
                     Outline outline = (Outline) outlineObj;
-                    if (scaled <= 0) {
-                        outline.setRect(rect);
-                    } else {
-                        outline.setRoundRect(rect, scaled);
-                    }
+                    if (scaled <= 0) outline.setRect(rect);
+                    else outline.setRoundRect(rect, scaled);
                     return null;
                 } catch (Throwable ignored) {
                     return chain.proceed();
                 }
             }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional ViewOutlineProvider hook skipped: "
-                    + error.getClass().getSimpleName());
         }
 
-        // 2. NetflixTextButton outline live scaling
-        try {
-            Class<?> gtyClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_NETFLIX_BUTTON_OUTLINE_CLASS),
-                    false,
-                    classLoader
-            );
-            Class<?> gtzClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_NETFLIX_BUTTON_VIEW_CLASS),
-                    false,
-                    classLoader
-            );
-            Class<?> gtgClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_NETFLIX_BUTTON_ATTRS_CLASS),
-                    false,
-                    classLoader
-            );
-
-            Field btnField = findFieldByType(gtyClass, gtzClass, "e");
-            Field rectField = findFieldByType(gtyClass, Rect.class, "a");
-            Field attrsField = findFieldByType(gtzClass, gtgClass, "b");
-            Field radiusField = findIntFieldPreferName(gtgClass, "b");
-            btnField.setAccessible(true);
-            rectField.setAccessible(true);
-            attrsField.setAccessible(true);
-            radiusField.setAccessible(true);
-
-            gtyOutlineClass = gtyClass;
-            gtyButtonField = btnField;
-            gtyRectField = rectField;
-            gtzAttrsField = attrsField;
-            buttonCornerRadiusField = radiusField;
-
-            Method getOutline = gtyClass.getDeclaredMethod("getOutline", View.class, Outline.class);
-            pending.add(module.hook(getOutline).intercept(chain -> {
+        Class<?> buttonOutlineClass = targets.getClassTarget(
+                NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_OUTLINE_CLASS);
+        Class<?> buttonViewClass = targets.getClassTarget(
+                NetflixRuntimeSymbols.SYM_NETFLIX_BUTTON_VIEW_CLASS);
+        Field buttonViewField = targets.getFieldTarget("netflixButtonOutlineViewField");
+        Field buttonRectField = targets.getFieldTarget("netflixButtonOutlineRectField");
+        Field buttonAttrsField = targets.getFieldTarget("netflixButtonAttributesField");
+        Field buttonRadiusField = targets.getFieldTarget("netflixButtonCornerRadiusField");
+        Method buttonOutlineMethod = targets.getMethodTarget("netflixButtonOutlineGetOutlineMethod");
+        if (buttonOutlineClass != null && buttonViewClass != null && buttonViewField != null
+                && buttonRectField != null && buttonAttrsField != null && buttonRadiusField != null
+                && buttonOutlineMethod != null) {
+            gtyOutlineClass = buttonOutlineClass;
+            gtyButtonField = buttonViewField;
+            gtyRectField = buttonRectField;
+            gtzAttrsField = buttonAttrsField;
+            buttonCornerRadiusField = buttonRadiusField;
+            pending.add(module.hook(buttonOutlineMethod).intercept(chain -> {
                 ScarletTheme theme = effectiveTheme();
-                if (theme == null
-                        || isInsideScarletHud()
+                if (theme == null || isInsideScarletHud()
                         || theme.shapes.cornerRadiusScale
                                 == ScarletTheme.Shapes.DEFAULT_CORNER_RADIUS_SCALE) {
                     return chain.proceed();
                 }
                 Object outlineObj = chain.getArgs().get(1);
                 try {
-                    Object gtz = gtyButtonField.get(chain.getThisObject());
-                    if (!(gtz instanceof View) || isVideoPlayerContext(((View) gtz).getContext())) {
+                    Object button = gtyButtonField.get(chain.getThisObject());
+                    if (!(button instanceof View)
+                            || isVideoPlayerContext(((View) button).getContext())) {
                         return chain.proceed();
                     }
-                    View btnView = (View) gtz;
-                    Object attrs = gtzAttrsField.get(gtz);
-                    if (attrs == null) {
-                        return chain.proceed();
-                    }
-                    int origRadius = buttonCornerRadiusField.getInt(attrs);
-                    int scaled = theme.resolveViewCornerRadiusPx(origRadius);
+                    View btnView = (View) button;
+                    Object attrs = gtzAttrsField.get(button);
+                    if (attrs == null) return chain.proceed();
+                    int originalRadius = buttonCornerRadiusField.getInt(attrs);
+                    int scaled = theme.resolveViewCornerRadiusPx(originalRadius);
                     Rect rect = (Rect) gtyRectField.get(chain.getThisObject());
-                    if (rect == null) {
-                        rect = new Rect();
-                    }
+                    if (rect == null) rect = new Rect();
                     rect.set(0, 0, btnView.getMeasuredWidth(), btnView.getMeasuredHeight());
                     if (outlineObj instanceof Outline) {
                         Outline outline = (Outline) outlineObj;
-                        if (scaled <= 0) {
-                            outline.setRect(rect);
-                        } else {
-                            outline.setRoundRect(rect, scaled);
-                        }
+                        if (scaled <= 0) outline.setRect(rect);
+                        else outline.setRoundRect(rect, scaled);
                     }
                     btnView.setClipToOutline(true);
                     return null;
@@ -1597,28 +1345,18 @@ public final class NetflixThemeEngine {
                     return chain.proceed();
                 }
             }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional NetflixTextButton outline hook skipped: "
-                    + error.getClass().getSimpleName());
         }
 
-        // 3. Top-rounded card outline live scaling
-        try {
-            Class<?> guoClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_NETFLIX_CARD_OUTLINE_CLASS),
-                    false,
-                    classLoader
-            );
-            Field radiusF = findFieldByType(guoClass, int.class, "b");
-            radiusF.setAccessible(true);
-            guoOutlineClass = guoClass;
-            guoRadiusField = radiusF;
-
-            Method getOutline = guoClass.getDeclaredMethod("getOutline", View.class, Outline.class);
-            pending.add(module.hook(getOutline).intercept(chain -> {
+        Class<?> cardOutlineClass = targets.getClassTarget(
+                NetflixRuntimeSymbols.SYM_NETFLIX_CARD_OUTLINE_CLASS);
+        Field cardRadius = targets.getFieldTarget("netflixCardOutlineRadiusField");
+        Method cardOutlineMethod = targets.getMethodTarget("netflixCardOutlineGetOutlineMethod");
+        if (cardOutlineClass != null && cardRadius != null && cardOutlineMethod != null) {
+            guoOutlineClass = cardOutlineClass;
+            guoRadiusField = cardRadius;
+            pending.add(module.hook(cardOutlineMethod).intercept(chain -> {
                 ScarletTheme theme = effectiveTheme();
-                if (theme == null
-                        || isInsideScarletHud()
+                if (theme == null || isInsideScarletHud()
                         || theme.shapes.cornerRadiusScale
                                 == ScarletTheme.Shapes.DEFAULT_CORNER_RADIUS_SCALE) {
                     return chain.proceed();
@@ -1629,100 +1367,57 @@ public final class NetflixThemeEngine {
                     return chain.proceed();
                 }
                 View view = (View) viewObj;
-                if (isVideoPlayerContext(view.getContext())) {
-                    return chain.proceed();
-                }
+                if (isVideoPlayerContext(view.getContext())) return chain.proceed();
                 try {
-                    int origRadius = guoRadiusField.getInt(chain.getThisObject());
-                    int scaled = theme.resolveViewCornerRadiusPx(origRadius);
-                    int w = view.getMeasuredWidth();
-                    int h = view.getMeasuredHeight();
+                    int originalRadius = guoRadiusField.getInt(chain.getThisObject());
+                    int scaled = theme.resolveViewCornerRadiusPx(originalRadius);
+                    int width = view.getMeasuredWidth();
+                    int height = view.getMeasuredHeight();
                     Outline outline = (Outline) outlineObj;
-                    if (scaled <= 0) {
-                        outline.setRect(0, 0, w, h);
-                    } else {
-                        outline.setRoundRect(0, 0, w, h + scaled, scaled);
-                    }
+                    if (scaled <= 0) outline.setRect(0, 0, width, height);
+                    else outline.setRoundRect(0, 0, width, height + scaled, scaled);
                     return null;
                 } catch (Throwable ignored) {
                     return chain.proceed();
                 }
             }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional card outline hook skipped: "
-                    + error.getClass().getSimpleName());
         }
 
-        // 4. NetflixImageView rounded corner & stroke border overlay (idempotent)
-        try {
-            Class<?> gUiClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_NETFLIX_IMAGE_BORDER_CLASS),
-                    false,
-                    classLoader
-            );
-            Field radiiF = findFieldByType(gUiClass, float[].class, "a");
-            Field strokeWidthF = findFieldByType(gUiClass, float.class, "d");
-            Field strokeColorF = findFieldByType(gUiClass, int.class, "b");
-            Method updatePaths = findNoArgVoidMethod(gUiClass, "c");
-            radiiF.setAccessible(true);
-            strokeWidthF.setAccessible(true);
-            strokeColorF.setAccessible(true);
-            updatePaths.setAccessible(true);
-
-            gUiDrawableClass = gUiClass;
-            gUiRadiiField = radiiF;
-            gUiStrokeWidthField = strokeWidthF;
-            gUiStrokeColorField = strokeColorF;
+        Class<?> imageBorderClass = targets.getClassTarget(
+                NetflixRuntimeSymbols.SYM_NETFLIX_IMAGE_BORDER_CLASS);
+        Field radii = targets.getFieldTarget("netflixImageBorderRadiiField");
+        Field strokeWidth = targets.getFieldTarget("netflixImageBorderStrokeWidthField");
+        Field strokeColor = targets.getFieldTarget("netflixImageBorderStrokeColorField");
+        Method updatePaths = targets.getMethodTarget("netflixImageBorderUpdatePathsMethod");
+        if (imageBorderClass != null && radii != null && strokeWidth != null
+                && strokeColor != null && updatePaths != null) {
+            gUiDrawableClass = imageBorderClass;
+            gUiRadiiField = radii;
+            gUiStrokeWidthField = strokeWidth;
+            gUiStrokeColorField = strokeColor;
             gUiUpdatePathsMethod = updatePaths;
-
             pending.add(module.hook(updatePaths).intercept(chain -> {
                 ScarletTheme theme = effectiveTheme();
                 Object target = chain.getThisObject();
-                if (theme != null
-                        && target != null
-                        && !isInsideScarletHud()
+                if (theme != null && target != null && !isInsideScarletHud()
                         && !isVideoPlayerResumed()) {
                     applyGuiBaselineTransform(target, theme);
                 }
                 return chain.proceed();
             }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional NetflixImageView border hook skipped: "
-                    + error.getClass().getSimpleName());
         }
 
-        // 5. GradientDrawable corners, strokes, and XML inflate (covers all XML <shape> drawables)
         installGradientDrawableHooks(pending);
 
-        // 6. Legacy button drawable ripple mask scaling
-        try {
-            Class<?> buttonDrawableClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_NETFLIX_BUTTON_DRAWABLE_CLASS),
-                    false,
-                    classLoader
-            );
-            Class<?> buttonAttrsClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_NETFLIX_BUTTON_ATTRS_CLASS),
-                    false,
-                    classLoader
-            );
-            Constructor<?> ctor = buttonDrawableClass.getDeclaredConstructor(buttonAttrsClass);
-
-            if (buttonCornerRadiusField == null) {
-                Field radiusField = findIntFieldPreferName(buttonAttrsClass, "b");
-                radiusField.setAccessible(true);
-                buttonCornerRadiusField = radiusField;
-            }
-            Field borderlessField = findFieldByType(buttonAttrsClass, boolean.class, "d");
-            borderlessField.setAccessible(true);
-            buttonBorderlessField = borderlessField;
-
-            pending.add(module.hook(ctor).intercept(chain -> {
+        Constructor<?> buttonDrawableCtor =
+                targets.getConstructorTarget("netflixButtonDrawableConstructor");
+        Field borderless = targets.getFieldTarget("netflixButtonBorderlessField");
+        if (buttonDrawableCtor != null && buttonCornerRadiusField != null && borderless != null) {
+            buttonBorderlessField = borderless;
+            pending.add(module.hook(buttonDrawableCtor).intercept(chain -> {
                 Object result = chain.proceed();
                 ScarletTheme theme = effectiveTheme();
-                if (theme == null
-                        || isInsideScarletHud()
-                        || isVideoPlayerResumed()
+                if (theme == null || isInsideScarletHud() || isVideoPlayerResumed()
                         || theme.shapes.cornerRadiusScale
                                 == ScarletTheme.Shapes.DEFAULT_CORNER_RADIUS_SCALE) {
                     return result;
@@ -1734,9 +1429,6 @@ public final class NetflixThemeEngine {
                 }
                 return result;
             }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional legacy button drawable hook skipped: "
-                    + error.getClass().getSimpleName());
         }
     }
 
@@ -1954,202 +1646,121 @@ public final class NetflixThemeEngine {
 
     private void installEpoxySpacingHooks(
             List<XposedInterface.HookHandle> pending,
-            NetflixMappingProfile profile
+            NetflixRuntimeTargets targets
     ) {
+        Method getItemOffsets = targets.getMethodTarget("epoxyGetItemOffsetsMethod");
+        if (getItemOffsets == null) return;
         try {
-            Class<?> rvClass = Class.forName(RECYCLER_VIEW_CLASS, false, classLoader);
+            Class<?>[] params = getItemOffsets.getParameterTypes();
+            if (getItemOffsets.getReturnType() != void.class || params.length != 4
+                    || params[0] != Rect.class || params[1] != View.class
+                    || !"androidx.recyclerview.widget.RecyclerView".equals(params[2].getName())
+                    || !"androidx.recyclerview.widget.RecyclerView$State".equals(params[3].getName())) {
+                throw new NoSuchMethodException("Runtime Epoxy spacing target signature mismatch");
+            }
+            Class<?> rvClass = params[2];
             recyclerViewClass = rvClass;
             try {
-                Method invDec = rvClass.getMethod("invalidateItemDecorations");
-                invDec.setAccessible(true);
-                recyclerViewInvalidateDecorationsMethod = invDec;
+                Method invalidate = rvClass.getMethod("invalidateItemDecorations");
+                invalidate.setAccessible(true);
+                recyclerViewInvalidateDecorationsMethod = invalidate;
             } catch (Throwable ignored) {
                 recyclerViewInvalidateDecorationsMethod = null;
             }
-
-            Class<?> epoxyDecoratorClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_EPOXY_SPACING_DECORATOR_CLASS),
-                    false,
-                    classLoader
-            );
-            Method getItemOffsets = null;
-            Method fallback4Arg = null;
-            int fallbackCount = 0;
-            for (Method m : epoxyDecoratorClass.getDeclaredMethods()) {
-                if (m.getReturnType() != void.class) {
-                    continue;
-                }
-                Class<?>[] params = m.getParameterTypes();
-                if (params.length == 4
-                        && params[0] == Rect.class
-                        && params[1] == View.class
-                        && params[2] == rvClass) {
-                    if ("getItemOffsets".equals(m.getName())) {
-                        getItemOffsets = m;
-                        break;
-                    }
-                    fallback4Arg = m;
-                    fallbackCount++;
-                }
-            }
-            if (getItemOffsets == null && fallbackCount == 1) {
-                getItemOffsets = fallback4Arg;
-            }
-            if (getItemOffsets != null) {
-                pending.add(module.hook(getItemOffsets).intercept(chain -> {
-                    Object result = chain.proceed();
-                    ScarletTheme theme = effectiveTheme();
-                    if (theme == null
-                            || isInsideScarletHud()
-                            || theme.layout.spacingScale
-                                    == ScarletTheme.Layout.DEFAULT_SPACING_SCALE) {
-                        return result;
-                    }
-                    Object rectObj = chain.getArgs().get(0);
-                    Object viewObj = chain.getArgs().get(1);
-                    if (!(rectObj instanceof Rect)) {
-                        return result;
-                    }
-                    if (viewObj instanceof View
-                            && isVideoPlayerContext(((View) viewObj).getContext())) {
-                        return result;
-                    }
-                    Rect rect = (Rect) rectObj;
-                    rect.left = theme.resolveSpacingPx(rect.left);
-                    rect.top = theme.resolveSpacingPx(rect.top);
-                    rect.right = theme.resolveSpacingPx(rect.right);
-                    rect.bottom = theme.resolveSpacingPx(rect.bottom);
+            pending.add(module.hook(getItemOffsets).intercept(chain -> {
+                Object result = chain.proceed();
+                ScarletTheme theme = effectiveTheme();
+                if (theme == null || isInsideScarletHud()
+                        || theme.layout.spacingScale == ScarletTheme.Layout.DEFAULT_SPACING_SCALE) {
                     return result;
-                }));
-            }
+                }
+                Object rectObj = chain.getArgs().get(0);
+                Object viewObj = chain.getArgs().get(1);
+                if (!(rectObj instanceof Rect)
+                        || (viewObj instanceof View
+                            && isVideoPlayerContext(((View) viewObj).getContext()))) {
+                    return result;
+                }
+                Rect rect = (Rect) rectObj;
+                rect.left = theme.resolveSpacingPx(rect.left);
+                rect.top = theme.resolveSpacingPx(rect.top);
+                rect.right = theme.resolveSpacingPx(rect.right);
+                rect.bottom = theme.resolveSpacingPx(rect.bottom);
+                return result;
+            }));
         } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional Epoxy spacing hook skipped: "
+            logDebug(Log.WARN, "Optional DexKit Epoxy spacing hook skipped: "
                     + error.getClass().getSimpleName());
         }
     }
 
     private void installTypographyHooks(
             List<XposedInterface.HookHandle> pending,
-            NetflixMappingProfile profile,
+            NetflixRuntimeTargets targets,
             Class<?> composerClass
     ) {
-        // 1. Compose Hawkins typography resolver (Token$Typography derived from method signature)
-        try {
-            Class<?> typoResolver = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_CLASS),
-                    false,
-                    classLoader
-            );
-            Class<?> textStyleClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_CLASS),
-                    false,
-                    classLoader
-            );
-            Class<?> fontWeightClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_CLASS),
-                    false,
-                    classLoader
-            );
-            Class<?> fontFamilyClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_FONT_FAMILY_CLASS),
-                    false,
-                    classLoader
-            );
-
-            Method resolveTypo = findMethodByNameReturnAndSecondParam(
-                    typoResolver,
-                    requireSymbol(profile, NetflixMappingProfile.SYM_HAWKINS_TYPOGRAPHY_METHOD),
-                    textStyleClass,
-                    null,
-                    composerClass
-            );
-            if (initComposeTextStyleReflection(
-                    profile, textStyleClass, fontWeightClass, fontFamilyClass)) {
-                pending.add(module.hook(resolveTypo).intercept(chain -> {
+        Method resolveComposeTypo = targets.getMethodTarget(
+                NetflixRuntimeSymbols.SYM_HAWKINS_TYPOGRAPHY_METHOD);
+        Class<?> textStyleClass = targets.getClassTarget(
+                NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_CLASS);
+        Class<?> fontWeightClass = targets.getClassTarget(
+                NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_CLASS);
+        Class<?> fontFamilyClass = targets.getClassTarget(
+                NetflixRuntimeSymbols.SYM_COMPOSE_FONT_FAMILY_CLASS);
+        if (resolveComposeTypo != null && textStyleClass != null
+                && fontWeightClass != null && fontFamilyClass != null
+                && resolveComposeTypo.getReturnType() == textStyleClass) {
+            if (initComposeTextStyleReflection(targets, textStyleClass,
+                    fontWeightClass, fontFamilyClass)) {
+                pending.add(module.hook(resolveComposeTypo).intercept(chain -> {
                     touchSnapshotState();
                     Object result = chain.proceed();
                     ScarletTheme theme = effectiveTheme();
-                    if (theme == null
-                            || result == null
-                            || isVideoPlayerResumed()
+                    if (theme == null || result == null || isVideoPlayerResumed()
                             || theme.typography.isDefault()) {
                         return result;
                     }
                     return transformComposeTextStyle(result, theme);
                 }));
             }
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional Compose typography hook skipped: "
-                    + error.getClass().getSimpleName());
         }
 
-        // 2. Hawkins View typography resolver (Token$Typography derived from (View, <TokenTypo>))
-        try {
-            Class<?> viewTypoResolver = Class.forName(
-                    requireSymbol(
-                            profile, NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_CLASS),
-                    false,
-                    classLoader
-            );
-            Method applyViewTypo = findMethodByNameAndPrefix(
-                    viewTypoResolver,
-                    requireSymbol(
-                            profile, NetflixMappingProfile.SYM_HAWKINS_VIEW_TYPOGRAPHY_METHOD),
-                    void.class,
-                    2,
-                    View.class
-            );
+        Method applyViewTypo = targets.getMethodTarget(
+                NetflixRuntimeSymbols.SYM_HAWKINS_VIEW_TYPOGRAPHY_METHOD);
+        if (applyViewTypo != null) {
             pending.add(module.hook(applyViewTypo).intercept(chain -> {
                 Object result = chain.proceed();
                 ScarletTheme theme = effectiveTheme();
                 if (theme == null || isInsideScarletHud() || theme.typography.isDefault()) {
                     return result;
                 }
-                Object viewObj = chain.getArgs().get(0);
-                if (viewObj instanceof TextView
-                        && !isVideoPlayerContext(((TextView) viewObj).getContext())) {
-                    applyViewTypography((TextView) viewObj, theme);
+                Object view = chain.getArgs().get(0);
+                if (view instanceof TextView
+                        && !isVideoPlayerContext(((TextView) view).getContext())) {
+                    applyViewTypography((TextView) view, theme);
                 }
                 return result;
             }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional View typography hook skipped: "
-                    + error.getClass().getSimpleName());
         }
 
-        // 3. NetflixTextView constructor
-        try {
-            Class<?> gtwClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_NETFLIX_TEXT_VIEW_CLASS),
-                    false,
-                    classLoader
-            );
-            netflixTextViewClass = gtwClass;
-            Constructor<?> gtwCtor = gtwClass.getDeclaredConstructor(
-                    Context.class, AttributeSet.class, int.class);
-            pending.add(module.hook(gtwCtor).intercept(chain -> {
+        Constructor<?> textViewCtor = targets.getConstructorTarget("netflixTextViewConstructor");
+        Class<?> textViewClass = targets.getClassTarget(NetflixRuntimeSymbols.SYM_NETFLIX_TEXT_VIEW_CLASS);
+        if (textViewCtor != null) {
+            netflixTextViewClass = textViewClass;
+            pending.add(module.hook(textViewCtor).intercept(chain -> {
                 Object result = chain.proceed();
                 ScarletTheme theme = effectiveTheme();
-                if (theme == null || isInsideScarletHud()) {
-                    return result;
-                }
+                if (theme == null || isInsideScarletHud()) return result;
                 Object target = chain.getThisObject();
-                Object ctxObj = chain.getArgs().get(0);
+                Object context = chain.getArgs().get(0);
                 if (target instanceof TextView
-                        && (!(ctxObj instanceof Context)
-                                || !isVideoPlayerContext((Context) ctxObj))) {
-                    TextView tv = (TextView) target;
-                    // Always record baseline so later live slider drags rescale cleanly
-                    recordTextViewBaseline(tv);
-                    if (!theme.typography.isDefault()) {
-                        applyViewTypography(tv, theme);
-                    }
+                        && (!(context instanceof Context) || !isVideoPlayerContext((Context) context))) {
+                    TextView textView = (TextView) target;
+                    recordTextViewBaseline(textView);
+                    if (!theme.typography.isDefault()) applyViewTypography(textView, theme);
                 }
                 return result;
             }));
-        } catch (Throwable error) {
-            logDebug(Log.WARN, "Optional NetflixTextView hook skipped: "
-                    + error.getClass().getSimpleName());
         }
     }
 
@@ -2251,46 +1862,39 @@ public final class NetflixThemeEngine {
     }
 
     private boolean initComposeTextStyleReflection(
-            NetflixMappingProfile profile,
+            NetflixRuntimeTargets targets,
             Class<?> textStyleClass,
             Class<?> fontWeightClass,
             Class<?> fontFamilyClass
     ) {
         try {
-            Field spanField = textStyleClass.getDeclaredField(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_SPAN_FIELD));
-            Field paragraphField = textStyleClass.getDeclaredField(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_PARA_FIELD));
-            spanField.setAccessible(true);
-            paragraphField.setAccessible(true);
-
-            Class<?> spanClass = spanField.getType();
-            Class<?> paragraphClass = paragraphField.getType();
-
-            Field fSize = findLongFieldIfPresent(spanClass, "g");
-            Field fWeight = findFieldByType(spanClass, fontWeightClass, "j");
-            Field fWeightVal = fontWeightClass.getDeclaredField(
-                    requireSymbol(
-                            profile, NetflixMappingProfile.SYM_COMPOSE_FONT_WEIGHT_VALUE_FIELD));
-            Field pLineHeight = findFieldByType(paragraphClass, long.class, "a");
-            if (fSize != null) {
-                fSize.setAccessible(true);
-            }
-            fWeight.setAccessible(true);
-            fWeightVal.setAccessible(true);
-            pLineHeight.setAccessible(true);
-
-            Constructor<?> weightCtor = fontWeightClass.getDeclaredConstructor(int.class);
-            weightCtor.setAccessible(true);
-
-            String copyMethodName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_COMPOSE_TEXT_STYLE_COPY_METHOD);
-            Method copyMethod = findTextStyleCopyMethod(
-                    textStyleClass, copyMethodName, fontWeightClass, fontFamilyClass);
-            if (copyMethod == null) {
+            Field spanField = targets.getFieldTarget(
+                    NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_SPAN_FIELD);
+            Field paragraphField = targets.getFieldTarget(
+                    NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_PARA_FIELD);
+            Field sizeField = targets.getFieldTarget("composeSpanFontSizeField");
+            Field weightField = targets.getFieldTarget("composeSpanFontWeightField");
+            Field weightValueField = targets.getFieldTarget(
+                    NetflixRuntimeSymbols.SYM_COMPOSE_FONT_WEIGHT_VALUE_FIELD);
+            Field lineHeightField = targets.getFieldTarget("composeParagraphLineHeightField");
+            Constructor<?> weightCtor = targets.getConstructorTarget("composeFontWeightConstructor");
+            Method copyMethod = targets.getMethodTarget(
+                    NetflixRuntimeSymbols.SYM_COMPOSE_TEXT_STYLE_COPY_METHOD);
+            if (spanField == null || paragraphField == null || weightField == null
+                    || weightValueField == null || lineHeightField == null
+                    || weightCtor == null || copyMethod == null) {
+                logDebug(Log.WARN, "Compose TextStyle reflection unavailable from runtime targets.");
                 return false;
             }
-            copyMethod.setAccessible(true);
+            if (spanField.getDeclaringClass() != textStyleClass
+                    || paragraphField.getDeclaringClass() != textStyleClass
+                    || weightField.getDeclaringClass() != spanField.getType()
+                    || weightValueField.getDeclaringClass() != fontWeightClass
+                    || lineHeightField.getDeclaringClass() != paragraphField.getType()
+                    || copyMethod.getDeclaringClass() != textStyleClass
+                    || weightCtor.getDeclaringClass() != fontWeightClass) {
+                throw new IllegalStateException("Runtime TextStyle targets no longer agree");
+            }
 
             Object[] resolvedFonts = resolveComposeFontFamilies(fontFamilyClass);
             composeFontDefault = resolvedFonts[0];
@@ -2301,10 +1905,10 @@ public final class NetflixThemeEngine {
 
             textStyleSpanField = spanField;
             textStyleParagraphField = paragraphField;
-            spanFontSizeField = fSize;
-            spanFontWeightField = fWeight;
-            fontWeightValueField = fWeightVal;
-            paragraphLineHeightField = pLineHeight;
+            spanFontSizeField = sizeField;
+            spanFontWeightField = weightField;
+            fontWeightValueField = weightValueField;
+            paragraphLineHeightField = lineHeightField;
             fontWeightConstructor = weightCtor;
             textStyleCopyMethod = copyMethod;
             return true;
@@ -2315,32 +1919,7 @@ public final class NetflixThemeEngine {
         }
     }
 
-    private static Method findTextStyleCopyMethod(
-            Class<?> textStyleClass,
-            String copyMethodName,
-            Class<?> fontWeightClass,
-            Class<?> fontFamilyClass
-    ) {
-        for (Method m : textStyleClass.getDeclaredMethods()) {
-            if (!copyMethodName.equals(m.getName()) || m.getReturnType() != textStyleClass) {
-                continue;
-            }
-            Class<?>[] params = m.getParameterTypes();
-            if (params.length == 13
-                    && params[0] == textStyleClass
-                    && params[1] == long.class
-                    && params[2] == long.class
-                    && params[3] == fontWeightClass
-                    && params[4] == fontFamilyClass
-                    && params[5] == long.class
-                    && params[8] == long.class
-                    && params[11] == int.class
-                    && params[12] == int.class) {
-                return m;
-            }
-        }
-        return null;
-    }
+
 
     private Object transformComposeTextStyle(Object originalStyle, ScarletTheme theme) {
         try {
@@ -2544,56 +2123,254 @@ public final class NetflixThemeEngine {
         return mapped;
     }
 
-    private Object interceptResourceColor(Object resIdArg, Object result) {
-        if (isInsideScarletHud()) {
-            return result;
-        }
+    private Object interceptResourceColor(
+            Resources resources, Object resIdArg, Object result
+    ) {
+        if (isInsideScarletHud()) return result;
         ScarletTheme theme = effectiveTheme();
         if (theme == null || !(resIdArg instanceof Integer) || !(result instanceof Integer)) {
             return result;
         }
         int resId = (Integer) resIdArg;
+        if (!isNetflixColorResource(resources, resId)) return result;
         int originalArgb = (Integer) result;
-        Integer mapped = theme.resolveResourceColor(
-                resId,
-                originalArgb,
-                !isVideoPlayerResumed(),
-                currentProfileOrDefault().colorRoles
-        );
-        if (mapped == null || mapped == originalArgb) {
-            return result;
-        }
-        logBounded("res_color id=0x" + Integer.toHexString(resId));
+        Integer mapped = resolveThemeResourceColor(
+                theme, resources, resId, originalArgb, !isBlackCanvasActivityActive());
+        if (mapped == null || mapped == originalArgb) return result;
+        logBounded("res_color name=" + safeResourceEntryName(resources, resId));
         return mapped;
     }
 
-    private Object interceptResourceColorStateList(Object resIdArg, Object result) {
-        if (isInsideScarletHud()) {
+    private Object interceptResourceColorStateList(
+            Resources resources, Object resIdArg, Object result
+    ) {
+        if (isInsideScarletHud()) return result;
+        ScarletTheme theme = effectiveTheme();
+        if (theme == null || !(resIdArg instanceof Integer)
+                || !(result instanceof ColorStateList)) return result;
+        int resId = (Integer) resIdArg;
+        ColorStateList csl = (ColorStateList) result;
+        if (!isNetflixColorResource(resources, resId)
+                || !shouldRemapColorStateList(resId, csl.isStateful())) return result;
+        int original = csl.getDefaultColor();
+        Integer mapped = resolveThemeResourceColor(
+                theme, resources, resId, original, !isBlackCanvasActivityActive());
+        if (mapped == null || mapped == original) return result;
+        logBounded("res_csl name=" + safeResourceEntryName(resources, resId));
+        return ColorStateList.valueOf(mapped);
+    }
+
+    private Object hookResourceDrawable(XposedInterface.Chain chain) throws Throwable {
+        if ((!enabled && !previewActive) || isInsideScarletHud()) {
+            return chain.proceed();
+        }
+        int depth = DRAWABLE_RESOLVE_DEPTH.get();
+        DRAWABLE_RESOLVE_DEPTH.set(depth + 1);
+        try {
+            Object result = chain.proceed();
+            if (depth > 0 || COLOR_RESOLVE_DEPTH.get() > 0) {
+                return result;
+            }
+            Object target = chain.getThisObject();
+            if (!(target instanceof Resources)) {
+                return result;
+            }
+            return interceptResourceDrawable((Resources) target, chain.getArgs().get(0), result);
+        } finally {
+            DRAWABLE_RESOLVE_DEPTH.set(depth);
+        }
+    }
+
+    private Object interceptResourceDrawable(
+            Resources resources, Object resIdArg, Object result
+    ) {
+        if ((!enabled && !previewActive)
+                || isInsideScarletHud()
+                || !(result instanceof ColorDrawable)
+                || !(resIdArg instanceof Integer)) {
             return result;
         }
         ScarletTheme theme = effectiveTheme();
-        if (theme == null
-                || !(resIdArg instanceof Integer)
-                || !(result instanceof ColorStateList)) {
+        if (theme == null) {
             return result;
         }
         int resId = (Integer) resIdArg;
-        ColorStateList csl = (ColorStateList) result;
-        if (!shouldRemapColorStateList(resId, csl.isStateful())) {
+        if (!isNetflixColorResource(resources, resId)) {
             return result;
         }
-        int defaultColor = csl.getDefaultColor();
-        Integer mapped = theme.resolveResourceColor(
-                resId,
-                defaultColor,
-                !isVideoPlayerResumed(),
-                currentProfileOrDefault().colorRoles
-        );
-        if (mapped == null || mapped == defaultColor) {
+        int depth = COLOR_RESOLVE_DEPTH.get();
+        COLOR_RESOLVE_DEPTH.set(depth + 1);
+        try {
+            int originalArgb = ((ColorDrawable) result).getColor();
+            Integer mapped = resolveThemeResourceColor(
+                    theme, resources, resId, originalArgb, !isBlackCanvasActivityActive());
+            if (mapped == null || mapped == originalArgb) {
+                return result;
+            }
+            logBounded("res_color_drawable id=0x" + Integer.toHexString(resId));
+            return new ColorDrawable(mapped);
+        } catch (Throwable ignored) {
             return result;
+        } finally {
+            COLOR_RESOLVE_DEPTH.set(depth);
         }
-        logBounded("res_csl id=0x" + Integer.toHexString(resId));
-        return ColorStateList.valueOf(mapped);
+    }
+
+    /**
+     * Pure-Java resource color resolver shared by {@code Resources}, {@code TypedArray},
+     * and {@code Resources.Theme.resolveAttribute} hooks. Prefers runtime-discovered
+     * {@code ApkResourceIndex} roles over entry-name heuristics so builds with obfuscated
+     * numeric resource names (e.g. {@code "2131099648"}) still resolve accurately.
+     */
+    public static Integer resolveThemeResourceColor(
+            ScarletTheme theme,
+            Map<Integer, String> discoveredColorRoles,
+            int resId,
+            String entryName,
+            int originalArgb,
+            boolean allowBlackSurface
+    ) {
+        if (theme == null) {
+            return null;
+        }
+        if (discoveredColorRoles != null && discoveredColorRoles.containsKey(resId)) {
+            return theme.resolveResourceColor(
+                    resId, originalArgb, allowBlackSurface, discoveredColorRoles);
+        }
+        return theme.resolveResourceColor(
+                resId, originalArgb, allowBlackSurface, colorRoleMapForName(resId, entryName));
+    }
+
+    private Integer resolveThemeResourceColor(
+            ScarletTheme theme,
+            Resources resources,
+            int resId,
+            int originalArgb,
+            boolean allowBlackSurface
+    ) {
+        NetflixRuntimeTargets targets = runtimeTargets;
+        if (targets != null && targets.getResourceColorRoles().containsKey(resId)) {
+            return resolveThemeResourceColor(
+                    theme, targets.getResourceColorRoles(), resId, null,
+                    originalArgb, allowBlackSurface);
+        }
+        return resolveThemeResourceColor(
+                theme, null, resId, safeResourceEntryName(resources, resId),
+                originalArgb, allowBlackSurface);
+    }
+
+    private static boolean isNetflixColorResource(Resources resources, int resId) {
+        if (resources == null || resId == 0) return false;
+        try {
+            return "com.netflix.mediaclient".equals(resources.getResourcePackageName(resId))
+                    && "color".equals(resources.getResourceTypeName(resId));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isNetflixAttributeResource(Resources resources, int resId) {
+        if (resources == null || resId == 0) return false;
+        try {
+            return "com.netflix.mediaclient".equals(resources.getResourcePackageName(resId))
+                    && "attr".equals(resources.getResourceTypeName(resId));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static String safeResourceEntryName(Resources resources, int resId) {
+        try {
+            return resources != null && resId != 0
+                    ? resources.getResourceEntryName(resId) : "unknown";
+        } catch (Throwable ignored) {
+            return "unknown";
+        }
+    }
+
+    private static Map<Integer, String> colorRoleMap(Resources resources, int resId) {
+        return colorRoleMapForName(resId, safeResourceEntryName(resources, resId));
+    }
+
+    private static Map<Integer, String> colorRoleMapForName(int resId, String entryName) {
+        String name = entryName == null ? "unknown" : entryName.toLowerCase(Locale.ROOT);
+        String role = null;
+        if (name.contains("background_black") || name.contains("player_background")
+                || name.contains("letterbox")) {
+            role = "background_black";
+        } else if (name.contains("background") || name.contains("canvas")) {
+            role = "background";
+        } else if (name.contains("surface_low") || name.contains("surface_elevated_low")) {
+            role = "surface_low";
+        } else if (name.contains("surface_high") || name.contains("surface_elevated_high")) {
+            role = "surface_high";
+        } else if (name.contains("surface") || name.contains("dialog")) {
+            role = "surface";
+        } else if (name.contains("navigation_bar") || name.contains("navbar")) {
+            role = "nav_bar";
+        } else if (name.contains("accent_pressed") || name.contains("pressed_accent")) {
+            role = "accent_pressed";
+        } else if (name.contains("accent") || name.contains("brand_red") || name.contains("netflix_red")) {
+            role = "accent";
+        } else if (name.contains("text_primary") || name.contains("primary_text")) {
+            role = "text_primary";
+        } else if (name.contains("text_secondary") || name.contains("secondary_text")) {
+            role = "text_secondary";
+        } else if (name.contains("text_muted") || name.contains("muted_text")) {
+            role = "text_muted";
+        } else if (name.contains("border") || name.contains("divider")) {
+            role = "border";
+        }
+        return role == null ? Collections.emptyMap() : Collections.singletonMap(resId, role);
+    }
+
+    private View findPlayerContentRoot(View content) {
+        if (!(content instanceof ViewGroup)) return null;
+        ViewGroup group = (ViewGroup) content;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (containsDiscoveredVideoSurface(child)) return child;
+        }
+        return containsDiscoveredVideoSurface(content) ? content : null;
+    }
+
+    private View findDiscoveredVideoView(View root) {
+        if (root == null) return null;
+        Class<?> surface = runtimeTargets == null ? null
+                : runtimeTargets.getClassTarget(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS);
+        Class<?> canvas = runtimeTargets == null ? null
+                : runtimeTargets.getClassTarget(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS);
+        return findDiscoveredVideoView(root, surface, canvas, 0, new int[]{0});
+    }
+
+    private static View findDiscoveredVideoView(
+            View node, Class<?> surface, Class<?> canvas, int depth, int[] visited) {
+        if (node == null || depth > 16 || visited[0]++ > 220) return null;
+        if ((surface != null && surface.isInstance(node))
+                || (canvas != null && canvas.isInstance(node))) return node;
+        if (!(node instanceof ViewGroup)) return null;
+        ViewGroup group = (ViewGroup) node;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View found = findDiscoveredVideoView(group.getChildAt(i),
+                    surface, canvas, depth + 1, visited);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void lockWindowToBlack(Activity activity) {
+        try {
+            Window window = activity.getWindow();
+            if (window == null) {
+                return;
+            }
+            window.setBackgroundDrawable(new ColorDrawable(LETTERBOX_COLOR));
+            window.setStatusBarColor(LETTERBOX_COLOR);
+            window.setNavigationBarColor(LETTERBOX_COLOR);
+        } catch (Throwable ignored) {
+            // Never disrupt Activity lifecycle.
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -2603,27 +2380,27 @@ public final class NetflixThemeEngine {
             if (window == null) {
                 return;
             }
+            if (isSplashOrLaunchActivity(activity)) {
+                lockWindowToBlack(activity);
+                return;
+            }
             if (isVideoPlayerActivity(activity)) {
                 // Strictly lock fullscreen video player window & letterboxing to pure black.
                 window.setBackgroundDrawable(new ColorDrawable(LETTERBOX_COLOR));
                 window.setStatusBarColor(LETTERBOX_COLOR);
                 window.setNavigationBarColor(LETTERBOX_COLOR);
 
-                View playerRoot = activity.findViewById(
-                        currentProfileOrDefault().playerRootViewId);
+                View content = activity.findViewById(android.R.id.content);
+                View playerRoot = findPlayerContentRoot(content);
                 if (playerRoot != null) {
                     Drawable rootBg = playerRoot.getBackground();
-                    if (rootBg instanceof ColorDrawable) {
-                        int rootColor = ((ColorDrawable) rootBg).getColor();
-                        if (rootColor != LETTERBOX_COLOR && rootColor != Color.TRANSPARENT) {
-                            playerRoot.setBackgroundColor(LETTERBOX_COLOR);
-                        }
+                    if (!(rootBg instanceof ColorDrawable)
+                            || ((ColorDrawable) rootBg).getColor() != LETTERBOX_COLOR) {
+                        playerRoot.setBackgroundColor(LETTERBOX_COLOR);
                     }
                 }
-                View videoView = activity.findViewById(PLAYLIST_VIDEO_VIEW_ID);
-                if (videoView != null) {
-                    videoView.setBackgroundColor(LETTERBOX_COLOR);
-                }
+                View videoView = findDiscoveredVideoView(content);
+                if (videoView != null) videoView.setBackgroundColor(LETTERBOX_COLOR);
                 return;
             }
 
@@ -2664,7 +2441,7 @@ public final class NetflixThemeEngine {
                     ScarletTheme theme = effectiveTheme();
                     if (theme != null) {
                         applyActivityWindowTheme(activity, theme);
-                        if (!isVideoPlayerActivity(activity)) {
+                        if (!isBlackCanvasActivity(activity)) {
                             invalidateActiveViewTree(activity, theme);
                         }
                     }
@@ -2756,37 +2533,47 @@ public final class NetflixThemeEngine {
         }
     }
 
-    private void initComposeSnapshotState(NetflixMappingProfile profile) {
+    private void initComposeSnapshotState(NetflixRuntimeTargets targets) {
         try {
-            Class<?> factoryClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_CLASS),
-                    false,
-                    classLoader
-            );
-            Class<?> stateClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_CLASS),
-                    false,
-                    classLoader
-            );
-            String createName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD);
-            String getMethodName = requireSymbol(
-                    profile, NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_METHOD);
-            String setMethodName = profile.symbol(
-                    NetflixMappingProfile.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD);
-            Method createMethod = factoryClass.getDeclaredMethod(createName, Object.class);
-            Method getMethod = stateClass.getDeclaredMethod(getMethodName);
-            Method setMethod = resolveSnapshotStateSetter(stateClass, setMethodName, getMethodName);
+            Method createMethod = targets.getMethodTarget(
+                    NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_FACTORY_METHOD);
+            Method getMethod = targets.getMethodTarget(
+                    NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_METHOD);
+            Method setMethod = targets.getMethodTarget(
+                    NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_SET_METHOD);
+            if (createMethod == null || getMethod == null
+                    || !Modifier.isStatic(createMethod.getModifiers())
+                    || createMethod.getParameterTypes().length != 1
+                    || createMethod.getParameterTypes()[0] != Object.class
+                    || getMethod.getParameterTypes().length != 0
+                    || getMethod.getReturnType() != Object.class) {
+                throw new NoSuchMethodException("Runtime Compose snapshot methods are incomplete");
+            }
             createMethod.setAccessible(true);
             getMethod.setAccessible(true);
-            setMethod.setAccessible(true);
-
             Object state = createMethod.invoke(null, Integer.valueOf(0));
-            if (state != null) {
-                composeRevisionState = state;
-                snapshotGetMethod = getMethod;
-                snapshotSetMethod = setMethod;
+            if (state == null || !getMethod.getDeclaringClass().isInstance(state)) {
+                throw new NoSuchMethodException("Runtime Compose snapshot state instance mismatch");
             }
+            if (setMethod == null) {
+                Class<?> stateClass = targets.getClassTarget(
+                        NetflixRuntimeSymbols.SYM_COMPOSE_SNAPSHOT_STATE_CLASS);
+                if (stateClass == null) {
+                    stateClass = state.getClass();
+                }
+                setMethod = resolveSnapshotStateSetter(stateClass, null, getMethod.getName());
+            }
+            if (setMethod == null
+                    || setMethod.getReturnType() != void.class
+                    || !java.util.Arrays.equals(setMethod.getParameterTypes(),
+                            new Class<?>[]{Object.class})
+                    || !setMethod.getDeclaringClass().isInstance(state)) {
+                throw new NoSuchMethodException("Runtime Compose snapshot setter mismatch");
+            }
+            setMethod.setAccessible(true);
+            composeRevisionState = state;
+            snapshotGetMethod = getMethod;
+            snapshotSetMethod = setMethod;
         } catch (Throwable error) {
             logDebug(Log.WARN, "Compose snapshot state init skipped: "
                     + error.getClass().getSimpleName());
@@ -2796,8 +2583,8 @@ public final class NetflixThemeEngine {
     /**
      * Resolves {@code SnapshotMutableStateImpl.setValue(Object)}:
      * <ol>
-     *   <li>Explicit {@code setMethodName} from profile (when R8 splits getter/setter names).</li>
-     *   <li>Legacy {@code getMethodName} (same-name builds where getter and setter share a name).</li>
+     *   <li>Explicit {@code setMethodName} from runtime targets (when R8 splits getter/setter names).</li>
+     *   <li>Same-name {@code getMethodName} (builds where getter and setter share a name).</li>
      *   <li>Safe structural fallback: unique declared {@code public void <m>(Object)} on
      *       {@code stateClass}, excluding {@code equals}, bridge, synthetic, and static methods.</li>
      * </ol>
@@ -2807,57 +2594,55 @@ public final class NetflixThemeEngine {
             String setMethodName,
             String getMethodName
     ) throws NoSuchMethodException {
+        if (stateClass == null) {
+            throw new NoSuchMethodException("SnapshotState class is null");
+        }
         String trimmedSet = setMethodName != null ? setMethodName.trim() : null;
         if (trimmedSet != null && !trimmedSet.isEmpty()) {
-            Method explicit = findDeclaredSnapshotSetter(stateClass, trimmedSet);
+            Method explicit = findSnapshotSetterInHierarchy(stateClass, trimmedSet);
             if (explicit != null) {
                 return explicit;
             }
         }
         String trimmedGet = getMethodName != null ? getMethodName.trim() : null;
         if (trimmedGet != null && !trimmedGet.isEmpty() && !trimmedGet.equals(trimmedSet)) {
-            Method legacy = findDeclaredSnapshotSetter(stateClass, trimmedGet);
+            Method legacy = findSnapshotSetterInHierarchy(stateClass, trimmedGet);
             if (legacy != null) {
                 return legacy;
             }
         }
-        Method candidate = null;
-        for (Method method : stateClass.getDeclaredMethods()) {
-            if (method.isBridge() || method.isSynthetic()) {
-                continue;
-            }
-            int mods = method.getModifiers();
-            if (!Modifier.isPublic(mods) || Modifier.isStatic(mods)) {
-                continue;
-            }
-            if ("equals".equals(method.getName())) {
-                continue;
-            }
-            if (method.getReturnType() != void.class) {
-                continue;
-            }
-            Class<?>[] params = method.getParameterTypes();
-            if (params.length != 1 || params[0] != Object.class) {
-                continue;
-            }
-            if (candidate != null) {
-                throw new NoSuchMethodException(
-                        "Ambiguous SnapshotState setter on " + stateClass.getName()
-                                + ": " + candidate.getName() + " vs " + method.getName());
-            }
-            candidate = method;
+        Method declared = findUniqueStructuralSnapshotSetter(stateClass.getDeclaredMethods(), stateClass);
+        if (declared != null) {
+            return declared;
         }
-        if (candidate != null) {
-            return candidate;
+        Method inherited = findUniqueStructuralSnapshotSetter(stateClass.getMethods(), stateClass);
+        if (inherited != null) {
+            return inherited;
         }
         throw new NoSuchMethodException(
                 "No SnapshotState setter(Object) found on " + stateClass.getName()
                         + " (tried set=" + trimmedSet + ", get=" + trimmedGet + ")");
     }
 
-    private static Method findDeclaredSnapshotSetter(Class<?> stateClass, String methodName) {
+    private static Method findSnapshotSetterInHierarchy(Class<?> stateClass, String methodName) {
+        for (Class<?> cur = stateClass; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            Method found = findDeclaredSnapshotSetter(cur, methodName);
+            if (found != null) {
+                return found;
+            }
+        }
+        for (Class<?> iface : stateClass.getInterfaces()) {
+            Method found = findDeclaredSnapshotSetter(iface, methodName);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static Method findDeclaredSnapshotSetter(Class<?> owner, String methodName) {
         try {
-            Method method = stateClass.getDeclaredMethod(methodName, Object.class);
+            Method method = owner.getDeclaredMethod(methodName, Object.class);
             if (!method.isBridge()
                     && !method.isSynthetic()
                     && !Modifier.isStatic(method.getModifiers())
@@ -2869,6 +2654,44 @@ public final class NetflixThemeEngine {
         }
         return null;
     }
+
+    private static Method findUniqueStructuralSnapshotSetter(
+            Method[] methods,
+            Class<?> stateClass
+    ) throws NoSuchMethodException {
+        Method candidate = null;
+        for (Method method : methods) {
+            if (method.isBridge() || method.isSynthetic()) {
+                continue;
+            }
+            int mods = method.getModifiers();
+            if (!Modifier.isPublic(mods) || Modifier.isStatic(mods)) {
+                continue;
+            }
+            if ("equals".equals(method.getName()) || method.getDeclaringClass() == Object.class) {
+                continue;
+            }
+            if (method.getReturnType() != void.class) {
+                continue;
+            }
+            Class<?>[] params = method.getParameterTypes();
+            if (params.length != 1 || params[0] != Object.class) {
+                continue;
+            }
+            if (candidate != null && !candidate.getName().equals(method.getName())) {
+                throw new NoSuchMethodException(
+                        "Ambiguous SnapshotState setter on " + stateClass.getName()
+                                + ": " + candidate.getName() + " vs " + method.getName());
+            }
+            if (candidate == null) {
+                candidate = method;
+            }
+        }
+        return candidate;
+    }
+
+
+
 
     private void touchSnapshotState() {
         Object state = composeRevisionState;
@@ -2922,7 +2745,7 @@ public final class NetflixThemeEngine {
                 hudSliderDragging = false;
             }
 
-            if (!previewActive || isVideoPlayerActivity(activity)) {
+            if (!previewActive || isBlackCanvasActivity(activity)) {
                 if (existing != null) {
                     root.removeView(existing);
                 }
@@ -3483,75 +3306,110 @@ public final class NetflixThemeEngine {
     // Activity / Context & Misc Helpers
     // -------------------------------------------------------------------------
 
-    private void initPlayerActivityReflection(NetflixMappingProfile profile) {
-        try {
-            playerActivityClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_ACTIVITY_CLASS),
-                    false,
-                    classLoader
-            );
-        } catch (Throwable ignored) {
-            playerActivityClass = null;
-        }
-        try {
-            nonMemberPlayerActivityClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_OVERLAY_HOST_CLASS),
-                    false,
-                    classLoader
-            );
-        } catch (Throwable ignored) {
-            nonMemberPlayerActivityClass = null;
-        }
-        try {
-            lightboxActivityClass = Class.forName(
-                    requireSymbol(profile, NetflixMappingProfile.SYM_PLAYER_AUX_HOST_CLASS),
-                    false,
-                    classLoader
-            );
-        } catch (Throwable ignored) {
-            lightboxActivityClass = null;
-        }
-        try {
-            netflixActivityClass = Class.forName(NETFLIX_ACTIVITY_CLASS, false, classLoader);
-            Method method = netflixActivityClass.getMethod("isPlayerActivity");
-            if (method.getReturnType() == boolean.class) {
-                isPlayerActivityMethod = method;
-            }
-        } catch (Throwable ignored) {
-            netflixActivityClass = null;
-            isPlayerActivityMethod = null;
-        }
+    private void initPlayerActivityReflection(NetflixRuntimeTargets targets) {
+        playerActivityClass = targets.getClassTarget(NetflixRuntimeSymbols.SYM_PLAYER_ACTIVITY_CLASS);
+        nonMemberPlayerActivityClass = targets.getClassTarget(
+                NetflixRuntimeSymbols.SYM_PLAYER_OVERLAY_HOST_CLASS);
+        lightboxActivityClass = targets.getClassTarget(
+                NetflixRuntimeSymbols.SYM_PLAYER_AUX_HOST_CLASS);
+        netflixActivityClass = targets.getClassTarget("netflixActivityClass");
+        isPlayerActivityMethod = targets.getMethodTarget("netflixActivityIsPlayerActivityMethod");
     }
 
     private boolean isVideoPlayerResumed() {
         return isVideoPlayerActivity(currentActivityRef.get());
     }
 
+    private boolean isSplashOrLaunchActivity(Activity activity) {
+        return activity != null && isSplashOrLaunchClassName(activity.getClass().getName());
+    }
+
+    private boolean isBlackCanvasActivity(Activity activity) {
+        return isVideoPlayerActivity(activity) || isSplashOrLaunchActivity(activity);
+    }
+
+    private boolean isBlackCanvasActivityActive() {
+        return isBlackCanvasActivity(currentActivityRef.get());
+    }
+
     private boolean isVideoPlayerActivity(Activity activity) {
-        if (activity == null) {
-            return false;
-        }
-        if (isVideoPlayerClassName(activity.getClass().getName(), currentProfileOrDefault())) {
+        if (activity == null) return false;
+        if (playerActivityClass != null && playerActivityClass.isInstance(activity)) return true;
+        if (nonMemberPlayerActivityClass != null && nonMemberPlayerActivityClass.isInstance(activity)) {
             return true;
         }
-        if (playerActivityClass != null && playerActivityClass.isInstance(activity)) {
-            return true;
-        }
-        if (nonMemberPlayerActivityClass != null
-                && nonMemberPlayerActivityClass.isInstance(activity)) {
-            return true;
-        }
-        if (lightboxActivityClass != null && lightboxActivityClass.isInstance(activity)) {
-            return true;
-        }
-        if (netflixActivityClass != null
-                && isPlayerActivityMethod != null
+        if (lightboxActivityClass != null && lightboxActivityClass.isInstance(activity)) return true;
+        if (netflixActivityClass != null && isPlayerActivityMethod != null
                 && netflixActivityClass.isInstance(activity)) {
             try {
                 return Boolean.TRUE.equals(isPlayerActivityMethod.invoke(activity));
             } catch (Throwable ignored) {
                 return false;
             }
+        }
+        return false;
+    }
+
+    private boolean isPlayerRootContainer(View view) {
+        if (view == null) return false;
+        Activity activity = activityFromContext(view.getContext());
+        if (!isVideoPlayerActivity(activity)) return false;
+        NetflixRuntimeTargets targets = runtimeTargets;
+        if (targets != null && targets.playerRootViewId != 0
+                && view.getId() == targets.playerRootViewId) {
+            return true;
+        }
+        View content = activity.findViewById(android.R.id.content);
+        if (!(content instanceof ViewGroup)) return false;
+        ViewGroup contentRoot = (ViewGroup) content;
+        if (view == contentRoot) return containsDiscoveredVideoSurface(contentRoot);
+        if (view.getParent() == contentRoot) {
+            return view instanceof ViewGroup && containsDiscoveredVideoSurface((ViewGroup) view);
+        }
+        // Some player implementations add one wrapper between android.R.id.content and
+        // the actual video root; only accept the direct child that contains the discovered
+        // video surface/canvas class, never arbitrary player controls.
+        for (int i = 0; i < contentRoot.getChildCount(); i++) {
+            View child = contentRoot.getChildAt(i);
+            if (child == view && child instanceof ViewGroup) {
+                return containsDiscoveredVideoSurface((ViewGroup) child);
+            }
+        }
+        return false;
+    }
+
+    private Activity activityFromContext(Context context) {
+        Context current = context;
+        int depth = 0;
+        while (current != null && depth < 8) {
+            if (current instanceof Activity) return (Activity) current;
+            if (!(current instanceof ContextWrapper)) break;
+            current = ((ContextWrapper) current).getBaseContext();
+            depth++;
+        }
+        return null;
+    }
+
+    private boolean containsDiscoveredVideoSurface(View root) {
+        Class<?> surfaceClass = runtimeTargets == null ? null
+                : runtimeTargets.getClassTarget(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_SURFACE_CLASS);
+        Class<?> canvasClass = runtimeTargets == null ? null
+                : runtimeTargets.getClassTarget(NetflixRuntimeSymbols.SYM_PLAYER_VIDEO_CANVAS_CLASS);
+        return containsDiscoveredVideoSurface(root, surfaceClass, canvasClass, 0, new int[]{0});
+    }
+
+    private static boolean containsDiscoveredVideoSurface(
+            View node, Class<?> surfaceClass, Class<?> canvasClass, int depth, int[] visited) {
+        if (node == null || depth > 16 || visited[0]++ > 220) return false;
+        if ((surfaceClass != null && surfaceClass.isInstance(node))
+                || (canvasClass != null && canvasClass.isInstance(node))) {
+            return true;
+        }
+        if (!(node instanceof ViewGroup)) return false;
+        ViewGroup group = (ViewGroup) node;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            if (containsDiscoveredVideoSurface(group.getChildAt(i),
+                    surfaceClass, canvasClass, depth + 1, visited)) return true;
         }
         return false;
     }
@@ -3601,15 +3459,6 @@ public final class NetflixThemeEngine {
     private static int dpToPx(Context context, int dp) {
         float density = context.getResources().getDisplayMetrics().density;
         return Math.round(dp * density);
-    }
-
-    private static String requireSymbol(NetflixMappingProfile profile, String key)
-            throws NoSuchFieldException {
-        String value = profile != null ? profile.symbol(key) : null;
-        if (value == null || value.isEmpty()) {
-            throw new NoSuchFieldException("Missing required mapping symbol: " + key);
-        }
-        return value;
     }
 
     public static Method findViewColorDarkResolver(
@@ -3746,61 +3595,11 @@ public final class NetflixThemeEngine {
         return match;
     }
 
-    private static Method findNoArgVoidMethod(Class<?> owner, String preferredName)
-            throws NoSuchMethodException {
-        try {
-            Method exact = owner.getDeclaredMethod(preferredName);
-            if (exact.getReturnType() == void.class) {
-                return exact;
-            }
-        } catch (NoSuchMethodException ignored) {
-            // Fall through to unique 0-arg void lookup for renamed builds.
-        }
-        Method match = null;
-        for (Method m : owner.getDeclaredMethods()) {
-            if (m.isSynthetic() || m.isBridge() || Modifier.isStatic(m.getModifiers())) {
-                continue;
-            }
-            if (m.getParameterTypes().length != 0 || m.getReturnType() != void.class) {
-                continue;
-            }
-            String name = m.getName();
-            if ("invalidateSelf".equals(name) || "clearColorFilter".equals(name)) {
-                continue;
-            }
-            if (match != null) {
-                throw new NoSuchMethodException(
-                        "Ambiguous 0-arg void method on " + owner.getName());
-            }
-            match = m;
-        }
-        if (match == null) {
-            throw new NoSuchMethodException("Missing 0-arg void method on " + owner.getName());
-        }
-        return match;
-    }
 
-    private static Field findIntFieldPreferName(Class<?> owner, String preferredName)
-            throws NoSuchFieldException {
-        Field exact = owner.getDeclaredField(preferredName);
-        if (exact.getType() != int.class) {
-            throw new NoSuchFieldException(
-                    "Field " + owner.getName() + "." + preferredName + " is not int");
-        }
-        return exact;
-    }
 
-    private static Field findLongFieldIfPresent(Class<?> owner, String preferredName) {
-        try {
-            Field exact = owner.getDeclaredField(preferredName);
-            if (!Modifier.isStatic(exact.getModifiers()) && exact.getType() == long.class) {
-                return exact;
-            }
-        } catch (NoSuchFieldException ignored) {
-            // Resolved lazily from first SpanStyle instance if renamed by R8.
-        }
-        return null;
-    }
+
+
+
 
     private static Field resolveSpanFontSizeField(Object span) {
         if (span == null) {
@@ -3833,269 +3632,52 @@ public final class NetflixThemeEngine {
      */
     public static Object[] resolveComposeFontFamilies(Class<?> fontFamilyClass) {
         Object[] out = new Object[5];
-        if (fontFamilyClass == null) {
-            return out;
-        }
+        boolean[] assigned = new boolean[5];
+        if (fontFamilyClass == null) return out;
         try {
-            for (Field f : fontFamilyClass.getDeclaredFields()) {
-                if (!Modifier.isStatic(f.getModifiers())) {
-                    continue;
-                }
-                if (!fontFamilyClass.isAssignableFrom(f.getType())) {
-                    continue;
-                }
-                f.setAccessible(true);
-                Object val = f.get(null);
-                if (val == null) {
-                    continue;
-                }
-                String repr = String.valueOf(val);
-                if (repr.contains("FontFamily.Default")) {
-                    out[0] = val;
-                } else if (repr.contains("FontFamily.SansSerif")) {
-                    out[1] = val;
-                } else if (repr.contains("FontFamily.Serif")) {
-                    out[2] = val;
-                } else if (repr.contains("FontFamily.Monospace")) {
-                    out[3] = val;
-                } else if (repr.contains("FontFamily.Cursive")) {
-                    out[4] = val;
+            for (Field field : fontFamilyClass.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers())
+                        || !fontFamilyClass.isAssignableFrom(field.getType())) continue;
+                field.setAccessible(true);
+                Object value = field.get(null);
+                if (value == null) continue;
+                String description = String.valueOf(value);
+                int slot = description.contains("FontFamily.Default") ? 0
+                        : description.contains("FontFamily.SansSerif") ? 1
+                        : description.contains("FontFamily.Serif") ? 2
+                        : description.contains("FontFamily.Monospace") ? 3
+                        : description.contains("FontFamily.Cursive") ? 4 : -1;
+                if (slot < 0) continue;
+                if (assigned[slot]) {
+                    out[slot] = null; // Duplicate semantic values are not safe to guess between.
+                } else {
+                    out[slot] = value;
+                    assigned[slot] = true;
                 }
             }
         } catch (Throwable ignored) {
-            // Fall through to legacy canonical names below.
-        }
-        if (out[0] == null) {
-            out[0] = getStaticFieldValue(fontFamilyClass, "c");
-        }
-        if (out[1] == null) {
-            out[1] = getStaticFieldValue(fontFamilyClass, "e");
-        }
-        if (out[2] == null) {
-            out[2] = getStaticFieldValue(fontFamilyClass, "d");
-        }
-        if (out[3] == null) {
-            out[3] = getStaticFieldValue(fontFamilyClass, "b");
-        }
-        if (out[4] == null) {
-            out[4] = getStaticFieldValue(fontFamilyClass, "a");
+            return new Object[5];
         }
         return out;
     }
 
-    private static Method findMethodByNameAndSuffix(
-            Class<?> owner,
-            String methodName,
-            int paramCount,
-            Class<?> secondLast,
-            Class<?> last
-    ) throws NoSuchMethodException {
-        Method match = null;
-        for (Method m : owner.getDeclaredMethods()) {
-            if (!methodName.equals(m.getName())) {
-                continue;
-            }
-            Class<?>[] params = m.getParameterTypes();
-            if (params.length == paramCount
-                    && params[paramCount - 2] == secondLast
-                    && params[paramCount - 1] == last) {
-                if (match != null) {
-                    throw new NoSuchMethodException("Ambiguous method " + owner.getName()
-                            + "." + methodName);
-                }
-                match = m;
-            }
-        }
-        if (match == null) {
-            throw new NoSuchMethodException("Missing method " + owner.getName() + "." + methodName);
-        }
-        return match;
-    }
 
-    private static Method findMethodByNameAndPrefix(
-            Class<?> owner,
-            String methodName,
-            Class<?> returnType,
-            int paramCount,
-            Class<?> firstParam
-    ) throws NoSuchMethodException {
-        Method match = null;
-        for (Method m : owner.getDeclaredMethods()) {
-            if (!methodName.equals(m.getName()) || m.getReturnType() != returnType) {
-                continue;
-            }
-            Class<?>[] params = m.getParameterTypes();
-            if (params.length == paramCount && params[0] == firstParam) {
-                if (match != null) {
-                    throw new NoSuchMethodException("Ambiguous method " + owner.getName()
-                            + "." + methodName);
-                }
-                match = m;
-            }
-        }
-        if (match == null) {
-            throw new NoSuchMethodException("Missing method " + owner.getName() + "." + methodName);
-        }
-        return match;
-    }
 
-    private static Method findStaticMethodByParams(
-            Class<?> owner,
-            String preferredName,
-            Class<?>... expectedParams
-    ) throws NoSuchMethodException {
-        try {
-            Method exact = owner.getDeclaredMethod(preferredName, expectedParams);
-            if (exact.getReturnType() != void.class) {
-                return exact;
-            }
-        } catch (NoSuchMethodException ignored) {
-            // Fall through to signature-only lookup for renamed builds.
-        }
-        Method match = null;
-        for (Method m : owner.getDeclaredMethods()) {
-            if (m.getReturnType() == void.class) {
-                continue;
-            }
-            Class<?>[] params = m.getParameterTypes();
-            if (params.length != expectedParams.length) {
-                continue;
-            }
-            boolean same = true;
-            for (int i = 0; i < params.length; i++) {
-                if (params[i] != expectedParams[i]) {
-                    same = false;
-                    break;
-                }
-            }
-            if (!same) {
-                continue;
-            }
-            if (match != null) {
-                throw new NoSuchMethodException("Ambiguous static method on " + owner.getName());
-            }
-            match = m;
-        }
-        if (match == null) {
-            throw new NoSuchMethodException("Missing static method on " + owner.getName());
-        }
-        return match;
-    }
 
-    private static Constructor<?> findConstructorByLeadingParam(
-            Class<?> owner,
-            int paramCount,
-            Class<?> firstParam
-    ) throws NoSuchMethodException {
-        return findConstructorByLeadingParams(owner, paramCount, firstParam);
-    }
 
-    private static Constructor<?> findConstructorByLeadingParams(
-            Class<?> owner,
-            int paramCount,
-            Class<?>... leadingParams
-    ) throws NoSuchMethodException {
-        Constructor<?> match = null;
-        for (Constructor<?> ctor : owner.getDeclaredConstructors()) {
-            Class<?>[] params = ctor.getParameterTypes();
-            if (params.length != paramCount) {
-                continue;
-            }
-            boolean same = true;
-            for (int i = 0; i < leadingParams.length; i++) {
-                if (params[i] != leadingParams[i]) {
-                    same = false;
-                    break;
-                }
-            }
-            if (!same) {
-                continue;
-            }
-            if (match != null) {
-                throw new NoSuchMethodException("Ambiguous constructor on " + owner.getName());
-            }
-            match = ctor;
-        }
-        if (match == null) {
-            throw new NoSuchMethodException("Missing constructor on " + owner.getName());
-        }
-        return match;
-    }
 
-    private static Method findBorderModifierBrushMethod(
-            Class<?> borderFactory,
-            Class<?> brushClass,
-            Class<?> shapeClass
-    ) {
-        for (Method m : borderFactory.getDeclaredMethods()) {
-            Class<?>[] params = m.getParameterTypes();
-            if (params.length == 4
-                    && params[0] == float.class
-                    && params[2] == brushClass
-                    && params[3] == shapeClass) {
-                return m;
-            }
-        }
-        return null;
-    }
 
-    private static Method findBorderModifierColorMethod(
-            Class<?> borderFactory,
-            Class<?> shapeClass
-    ) {
-        for (Method m : borderFactory.getDeclaredMethods()) {
-            Class<?>[] params = m.getParameterTypes();
-            if (params.length == 4
-                    && params[0] == float.class
-                    && params[1] == long.class
-                    && params[3] == shapeClass) {
-                return m;
-            }
-        }
-        return null;
-    }
 
-    private static Field findFieldByType(
-            Class<?> owner,
-            Class<?> expectedType,
-            String preferredName
-    ) throws NoSuchFieldException {
-        try {
-            Field exact = owner.getDeclaredField(preferredName);
-            if (exact.getType() == expectedType) {
-                return exact;
-            }
-        } catch (NoSuchFieldException ignored) {
-            // Fall through to type-only lookup for renamed builds.
-        }
-        Field match = null;
-        for (Field f : owner.getDeclaredFields()) {
-            if (f.getType() == expectedType) {
-                if (match != null) {
-                    throw new NoSuchFieldException(
-                            "Ambiguous field of type " + expectedType.getName()
-                                    + " on " + owner.getName());
-                }
-                match = f;
-            }
-        }
-        if (match == null) {
-            throw new NoSuchFieldException(
-                    "Missing field of type " + expectedType.getName()
-                            + " on " + owner.getName());
-        }
-        return match;
-    }
 
-    private static Object getStaticFieldValue(Class<?> owner, String fieldName) {
-        try {
-            Field field = owner.getDeclaredField(fieldName);
-            field.setAccessible(true);
-            return field.get(null);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
+
+
+
+
+
+
+
+
+
 
     private String readTokenName(Object token) {
         TokenNameAccessor accessor = tokenColorNameAccessor;
@@ -4243,9 +3825,7 @@ public final class NetflixThemeEngine {
                     continue;
                 }
                 m.setAccessible(true);
-                if (TOKEN_NAME_METHOD.equals(name)
-                        || "getName".equals(name)
-                        || "name".equals(name)) {
+                if ("getName".equals(name) || "name".equals(name)) {
                     preferredMethods.add(m);
                 } else {
                     otherMethods.add(m);
@@ -4306,16 +3886,7 @@ public final class NetflixThemeEngine {
     }
 
     public static Object resolveLightAppearance(Class<?> appearanceClass) {
-        if (appearanceClass == null) {
-            return null;
-        }
-        try {
-            Field lightField = appearanceClass.getDeclaredField("Light");
-            lightField.setAccessible(true);
-            return lightField.get(null);
-        } catch (Throwable ignored) {
-            // Fall through to enum-constant inspection for renamed builds.
-        }
+        if (appearanceClass == null) return null;
         try {
             Object[] constants = appearanceClass.getEnumConstants();
             if (constants != null) {
@@ -4324,15 +3895,27 @@ public final class NetflixThemeEngine {
                             && "light".equalsIgnoreCase(((Enum<?>) constant).name())) {
                         return constant;
                     }
-                    if ("light".equalsIgnoreCase(String.valueOf(constant))) {
-                        return constant;
-                    }
+                    if ("light".equalsIgnoreCase(String.valueOf(constant))) return constant;
                 }
             }
         } catch (Throwable ignored) {
-            // Safe fallback: null treats all appearance calls as themeable.
+            // Continue with the runtime value scan for non-enum appearance wrappers.
         }
-        return null;
+        try {
+            Object match = null;
+            for (Field field : appearanceClass.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers())
+                        || !appearanceClass.isAssignableFrom(field.getType())) continue;
+                field.setAccessible(true);
+                Object value = field.get(null);
+                if (value == null || !"light".equalsIgnoreCase(String.valueOf(value))) continue;
+                if (match != null) return null;
+                match = value;
+            }
+            return match;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private void logBounded(String details) {

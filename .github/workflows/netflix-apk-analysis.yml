@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/netflix-apk-analysis.yml"
+      - "tools/fetch_netflix_apk.py"
+      - "scripts/extract_ad_evidence.py"
+      - "scripts/extract_player_flow.py"
+      - "scripts/extract_player_sources.py"
+      - "scripts/scan_dex_class_defs.py"
   pull_request:
     types: [opened, synchronize, reopened]
   workflow_dispatch:
@@ -12,15 +17,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: netflix-apk-analysis-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   decompile-and-index:
-    name: Download and decompile Netflix APK
+    name: Download from Google Play and decompile Netflix APK
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      RELEASE_URL: "https://www.apkmirror.com/apk/netflix-inc/netflix/netflix-9-93-0-build-8-74889-release/"
-      APK_VARIANT_URL: "https://www.apkmirror.com/apk/netflix-inc/netflix/netflix-9-93-0-build-8-74889-release/netflix-9-93-0-build-8-74889-android-apk-download/"
-      EXPECTED_SHA256: "42f0c3f7c30d815b4070b3dfc1a548051353da9a40140d72b195330e2bd4a014"
+      PLAY_STORE_URL: "https://play.google.com/store/apps/details?id=com.netflix.mediaclient"
       JADX_VERSION: "1.5.7"
       JAVA_TOOL_OPTIONS: "-Xmx6g"
     steps:
@@ -28,7 +35,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -38,46 +45,62 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install APKMirror downloader
-        run: python -m pip install --disable-pip-version-check 'git+https://github.com/chukfinley/apkmirror-dl.git@5189e2e15ac92474720500512c8dda9271d6cfe7'
-
-      - name: Record the previously resolved universal APK variant
+      - name: Install EFF apkeep (same acquisition path as mapping updater)
         shell: bash
         run: |
           set -euo pipefail
-          echo "Pinned universal APK variant: $APK_VARIANT_URL"
-
-      - name: Download and fingerprint APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p downloads
-          for attempt in 1 2 3; do
-            if apkmirror-dl --timeout 90 download "$APK_VARIANT_URL" --output downloads/ --json 2>&1 | tee download-result.log; then
-              break
-            fi
-            if [[ "$attempt" -eq 3 ]]; then
-              echo "::error::APKMirror download failed after 3 attempts."
-              exit 1
-            fi
-            echo "APKMirror download attempt $attempt failed; retrying in 10 seconds."
-            sleep 10
-          done
-          APK_PATH="$(python -c 'import json; lines=[line.strip() for line in open("download-result.log", encoding="utf-8") if line.strip()]; payload=next((line for line in reversed(lines) if line.startswith("{")), None); print(json.loads(payload)["path"] if payload else (_ for _ in ()).throw(SystemExit("No JSON download result found")) )')"
-          test -s "$APK_PATH"
-          ACTUAL_SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
-          APK_BYTES="$(stat -c '%s' "$APK_PATH")"
-          echo "Downloaded file: $APK_PATH"
-          echo "Size: $APK_BYTES bytes"
-          echo "SHA-256: $ACTUAL_SHA256"
-          if [[ -n "$EXPECTED_SHA256" && "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
-            echo "::error::APK SHA-256 does not match the expected artifact fingerprint."
-            exit 1
+          BIN_DIR="${RUNNER_TEMP}/bin"
+          mkdir -p "$BIN_DIR"
+          APKEEP_URL="https://github.com/EFForg/apkeep/releases/latest/download/apkeep-x86_64-unknown-linux-gnu"
+          if curl --fail --location --retry 3 --output "${BIN_DIR}/apkeep" "$APKEEP_URL"; then
+            chmod +x "${BIN_DIR}/apkeep"
+          else
+            echo "::warning::Prebuilt apkeep download failed; falling back to cargo install apkeep"
+            cargo install --locked apkeep
+            cp "$(command -v apkeep)" "${BIN_DIR}/apkeep"
           fi
+          echo "$BIN_DIR" >> "$GITHUB_PATH"
+          "${BIN_DIR}/apkeep" --version
+
+      - name: Fetch and normalize Netflix base APK from Google Play
+        id: fetch_apk
+        shell: bash
+        env:
+          GOOGLE_PLAY_EMAIL: ${{ secrets.GOOGLE_PLAY_EMAIL }}
+          GOOGLE_PLAY_AAS_TOKEN: ${{ secrets.GOOGLE_PLAY_AAS_TOKEN }}
+        run: |
+          set -euo pipefail
+          APK_DIR="${RUNNER_TEMP}/netflix-apk"
+          META_JSON="${APK_DIR}/metadata.json"
+          mkdir -p "$APK_DIR"
+
+          # Deliberately force the Google Play path. This workflow must not silently
+          # fall back to APKMirror or the Aurora dispenser when Play credentials are absent.
+          python3 tools/fetch_netflix_apk.py \
+            --source google-play \
+            --out-dir "$APK_DIR" \
+            --index "${RUNNER_TEMP}/no-legacy-mapping-index.json" \
+            --metadata-out "$META_JSON" > "${APK_DIR}/fetch-result.json"
+
+          BASE_APK="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["baseApk"])' "$META_JSON")"
+          APK_SHA256="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["apkSha256"])' "$META_JSON")"
+          APK_SIZE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sizeBytes"])' "$META_JSON")"
+          CLASSES4_SHA256="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["classes4Sha256"])' "$META_JSON")"
+          test -s "$BASE_APK"
           {
-            echo "APK_PATH=$APK_PATH"
-            echo "APK_SHA256=$ACTUAL_SHA256"
+            echo "APK_PATH=$BASE_APK"
+            echo "APK_SHA256=$APK_SHA256"
+            echo "APK_SIZE=$APK_SIZE"
+            echo "CLASSES4_SHA256=$CLASSES4_SHA256"
           } >> "$GITHUB_ENV"
+          {
+            echo "### Google Play APK"
+            echo ""
+            echo "- Source: [Netflix on Google Play]($PLAY_STORE_URL)"
+            echo "- APK SHA-256: `$APK_SHA256`"
+            echo "- APK size: `$APK_SIZE` bytes"
+            echo "- classes4.dex SHA-256: `$CLASSES4_SHA256`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Download and verify JADX
         shell: bash
@@ -99,9 +122,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          set +e
           "$JADX_BIN" --show-bad-code --threads-count 2 \
             --output-dir jadx-output "$APK_PATH" \
             2>&1 | tee jadx-run.log
+          JADX_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [[ "$JADX_STATUS" -ne 0 ]]; then
+            if [[ -d jadx-output/sources && -d jadx-output/resources ]]; then
+              echo "::warning::JADX reported recoverable decompilation errors (exit $JADX_STATUS); using partial output for structural evidence."
+            else
+              echo "::error::JADX failed without producing source and resource output."
+              exit "$JADX_STATUS"
+            fi
+          fi
 
       - name: Build compact structural evidence report
         shell: bash
@@ -113,23 +147,55 @@ jobs:
             --sources jadx-output/sources \
             --resources jadx-output/resources \
             --jadx-version "$("$JADX_BIN" --version)" \
-            --release-url "$RELEASE_URL" \
+            --release-url "$PLAY_STORE_URL" \
             --out analysis-report
           {
-            echo "# Project Scarlet — GitHub JADX run"
+            echo "# Project Scarlet — Google Play JADX analysis"
             echo ""
-            echo "- Release: $RELEASE_URL"
+            echo "- Source: $PLAY_STORE_URL"
             echo "- APK SHA-256: $APK_SHA256"
+            echo "- classes4.dex SHA-256: $CLASSES4_SHA256"
+            echo "- APK size: $APK_SIZE bytes"
             echo "- JADX: $("$JADX_BIN" --version)"
             echo ""
             cat analysis-report/report.md
           } >> "$GITHUB_STEP_SUMMARY"
           cat analysis-report/report.md
 
-      - name: Upload compact evidence artifact
+      - name: Extract runtime-discovery source and DEX evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/extract_player_flow.py \
+            --sources jadx-output/sources \
+            --out analysis-report/player-flow
+          python scripts/extract_player_sources.py \
+            --sources jadx-output/sources \
+            --out analysis-report/player-source-evidence \
+            --max-contexts 250
+          python scripts/scan_dex_class_defs.py \
+            --apk "$APK_PATH" \
+            --out analysis-report/dex-class-defs
+          {
+            echo ""
+            echo "## Runtime-discovery evidence"
+            echo "- Focused class/method indexes and bounded source excerpts were generated from the same Google Play APK."
+            echo "- DEX class definitions were scanned across all packaged DEX files."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload structural evidence and APK metadata
         uses: actions/upload-artifact@v4
         with:
-          name: scarlet-netflix-static-analysis
-          path: analysis-report/
+          name: scarlet-netflix-google-play-analysis
+          path: |
+            analysis-report/
+            ${{ runner.temp }}/netflix-apk/metadata.json
+            jadx-run.log
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
+
+      - name: Clean up downloaded APK and decompiled sources
+        if: always()
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/netflix-apk" "${RUNNER_TEMP}/jadx" jadx-output /tmp/jadx /tmp/jadx.zip

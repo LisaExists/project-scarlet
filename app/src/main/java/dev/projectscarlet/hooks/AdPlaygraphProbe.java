@@ -12,8 +12,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Passive observer of Netflix's ads playgraph broker (resolved from the active
- * {@link NetflixMappingProfile}, e.g. {@code o.jHP} "AdsPlaygraphBroker" on 9.93.0).
+ * Passive observer of Netflix's ads playgraph broker, resolved as a live Class and
+ * executable method set from the installed DEX.
  *
  * <p>Records when hydrated ad breaks are added to or removed from the playlist map,
  * and when a break is skipped. Never alters arguments, results, or control flow,
@@ -21,18 +21,18 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class AdPlaygraphProbe {
     private static final String TAG = "ProjectScarlet";
-    private static final String DEFAULT_BREAK_CLASS = "o.jHA";
     private static final int MAX_LOG_EVENTS = 200;
 
     private final XposedModule module;
-    private final ClassLoader classLoader;
-    private final String apkPath;
     private final AtomicLong eventCounter = new AtomicLong();
     private final List<XposedInterface.HookHandle> handles = new ArrayList<>();
 
     private volatile boolean enabled;
-    private volatile NetflixMappingProfile mappingProfile;
-    private volatile boolean profileExplicitlySet;
+    private volatile Class<?> runtimeBrokerClass;
+    private volatile Method runtimeAddBreaks;
+    private volatile Method runtimeRemoveBreaks;
+    private volatile Method runtimeSkipToIndex;
+    private volatile Method runtimeSkipBreak;
     private boolean installed;
     private Class<?> breakClass;
     private Field locationField;   // jHA.m  (long, break location ms)
@@ -42,39 +42,55 @@ final class AdPlaygraphProbe {
     private Field consumedField;   // jHA.p  (boolean)
     private Field noAdField;       // jHA.l  (boolean)
 
-    AdPlaygraphProbe(XposedModule module, ClassLoader classLoader, String apkPath) {
-        this(module, classLoader, apkPath, null, false);
-    }
-
-    AdPlaygraphProbe(
-            XposedModule module,
-            ClassLoader classLoader,
-            String apkPath,
-            NetflixMappingProfile profile
-    ) {
-        this(module, classLoader, apkPath, profile, true);
-    }
-
-    private AdPlaygraphProbe(
-            XposedModule module,
-            ClassLoader classLoader,
-            String apkPath,
-            NetflixMappingProfile profile,
-            boolean profileExplicitlySet
-    ) {
+    AdPlaygraphProbe(XposedModule module) {
         this.module = module;
-        this.classLoader = classLoader;
-        this.apkPath = apkPath;
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = profileExplicitlySet;
     }
 
-    synchronized void setMappingProfile(NetflixMappingProfile profile) {
-        this.mappingProfile = profile;
-        this.profileExplicitlySet = true;
-        if (enabled && !installed && profile != null) {
+    synchronized void setRuntimeTargets(NetflixRuntimeTargets targets) {
+        if (targets == null) {
+            runtimeBrokerClass = null;
+            runtimeAddBreaks = null;
+            runtimeRemoveBreaks = null;
+            runtimeSkipToIndex = null;
+            runtimeSkipBreak = null;
+            breakClass = null;
+            locationField = null;
+            typeField = null;
+            segmentsField = null;
+            hydratedField = null;
+            consumedField = null;
+            noAdField = null;
+        } else {
+            runtimeBrokerClass = targets.getClassTarget("adPlaygraphBrokerClass");
+            runtimeAddBreaks = targets.getMethodTarget("adPlaygraphAddBreaksMethod");
+            runtimeRemoveBreaks = targets.getMethodTarget("adPlaygraphRemoveBreaksMethod");
+            runtimeSkipToIndex = targets.getMethodTarget("adPlaygraphSkipToIndexMethod");
+            runtimeSkipBreak = targets.getMethodTarget("adPlaygraphSkipBreakMethod");
+
+            breakClass = targets.getClassTarget("adPlaygraphBreakClass");
+            locationField = makeAccessible(targets.getFieldTarget("adPlaygraphBreakLocationField"));
+            typeField = makeAccessible(targets.getFieldTarget("adPlaygraphBreakTypeField"));
+            segmentsField = makeAccessible(targets.getFieldTarget("adPlaygraphBreakSegmentsField"));
+            hydratedField = makeAccessible(targets.getFieldTarget("adPlaygraphBreakHydratedField"));
+            consumedField = null;
+            noAdField = null;
+        }
+        if (enabled && !installed && runtimeBrokerClass != null
+                && runtimeAddBreaks != null && runtimeRemoveBreaks != null
+                && runtimeSkipToIndex != null && runtimeSkipBreak != null) {
             install();
         }
+    }
+
+    private static Field makeAccessible(Field field) {
+        if (field != null) {
+            try {
+                field.setAccessible(true);
+            } catch (Throwable ignored) {
+                // Best-effort accessibility setup.
+            }
+        }
+        return field;
     }
 
     synchronized void enable() {
@@ -98,61 +114,42 @@ final class AdPlaygraphProbe {
         installed = false;
     }
 
-    private NetflixMappingProfile resolveActiveProfile() {
-        NetflixMappingProfile current = mappingProfile;
-        if (current != null) {
-            return current;
-        }
-        if (profileExplicitlySet) {
-            return null;
-        }
-        return NetflixBuildRegistry.resolveForApk(apkPath, null).profile;
-    }
-
     private void install() {
-        NetflixMappingProfile profile = resolveActiveProfile();
-        if (profile == null) {
+        Class<?> broker = runtimeBrokerClass;
+        if (broker == null || runtimeAddBreaks == null || runtimeRemoveBreaks == null
+                || runtimeSkipToIndex == null || runtimeSkipBreak == null) {
             safeLog(Log.WARN,
-                    "Playgraph observer refused: Netflix build has no verified mapping profile.");
+                    "Playgraph observer refused: DexKit did not resolve the broker method set.");
             return;
         }
         List<XposedInterface.HookHandle> pending = new ArrayList<>();
         try {
-            String brokerClassName = profile.symbol(
-                    NetflixMappingProfile.SYM_AD_PLAYGRAPH_BROKER_CLASS);
-            if (brokerClassName == null || brokerClassName.isEmpty()) {
-                throw new IllegalStateException("Missing adPlaygraphBrokerClass symbol in profile");
-            }
-            Class<?> broker = Class.forName(brokerClassName, false, classLoader);
+            validateMethodOwner(runtimeAddBreaks, broker, long.class, List.class);
+            validateMethodOwner(runtimeRemoveBreaks, broker, long.class, ArrayList.class);
+            validateMethodOwner(runtimeSkipToIndex, broker, int.class, long.class, long.class);
+            validateMethodOwner(runtimeSkipBreak, broker, long.class, long.class);
 
-            initBreakMetadataFields(profile);
-
-            Method add = findVoidMethod(broker, "c", long.class, List.class);
-            Method remove = findVoidMethod(broker, "b", long.class, ArrayList.class);
-            Method skipToIndex = findVoidMethod(broker, "b", int.class, long.class, long.class);
-            Method skipBreak = findVoidMethod(broker, "e", long.class, long.class);
-
-            pending.add(module.hook(add).intercept(chain -> {
+            pending.add(module.hook(runtimeAddBreaks).intercept(chain -> {
                 observeList("breaks_add", chain.getArgs().get(1));
                 return chain.proceed();
             }));
-            pending.add(module.hook(remove).intercept(chain -> {
+            pending.add(module.hook(runtimeRemoveBreaks).intercept(chain -> {
                 observeList("breaks_remove", chain.getArgs().get(1));
                 return chain.proceed();
             }));
-            pending.add(module.hook(skipToIndex).intercept(chain -> {
+            pending.add(module.hook(runtimeSkipToIndex).intercept(chain -> {
                 logBounded("phase=skip_to_index segmentIndex=" + chain.getArgs().get(0));
                 return chain.proceed();
             }));
-            pending.add(module.hook(skipBreak).intercept(chain -> {
+            pending.add(module.hook(runtimeSkipBreak).intercept(chain -> {
                 logBounded("phase=skip_break");
                 return chain.proceed();
             }));
 
             handles.addAll(pending);
             installed = true;
-            safeLog(Log.INFO, "Passive ad-playgraph observer installed on " + brokerClassName
-                    + " (Netflix " + profile.versionName + "); all originals proceed unchanged.");
+            safeLog(Log.INFO, "Passive ad-playgraph observer installed on " + broker.getName()
+                    + " (DexKit runtime targets); all originals proceed unchanged.");
         } catch (Throwable error) {
             for (XposedInterface.HookHandle handle : pending) {
                 try {
@@ -166,93 +163,17 @@ final class AdPlaygraphProbe {
         }
     }
 
-    private void initBreakMetadataFields(NetflixMappingProfile profile) {
-        breakClass = null;
-        locationField = null;
-        typeField = null;
-        segmentsField = null;
-        hydratedField = null;
-        consumedField = null;
-        noAdField = null;
-
-        String breakClassName = profile.symbol("adPlaygraphBreakClass");
-        if (breakClassName == null
-                && NetflixBuildRegistry.NETFLIX_993_CLASSES4_SHA256.equals(
-                        profile.classes4Sha256)) {
-            breakClassName = DEFAULT_BREAK_CLASS;
-        }
-        if (breakClassName == null) {
-            return;
-        }
-        try {
-            Class<?> resolved = Class.forName(breakClassName, false, classLoader);
-            locationField = field(resolved, "m", long.class);
-            typeField = field(resolved, "d", null);
-            segmentsField = field(resolved, "c", List.class);
-            hydratedField = field(resolved, "g", boolean.class);
-            consumedField = field(resolved, "p", boolean.class);
-            noAdField = field(resolved, "l", boolean.class);
-            breakClass = resolved;
-        } catch (Throwable ignored) {
-            // Optional metadata fields unavailable; describeBreak degrades gracefully.
-            breakClass = null;
+    private static void validateMethodOwner(Method method, Class<?> owner,
+                                             Class<?>... parameters) throws NoSuchMethodException {
+        if (method == null || method.getDeclaringClass() != owner || method.isBridge()
+                || method.isSynthetic() || method.getReturnType() != void.class
+                || !java.util.Arrays.equals(method.getParameterTypes(), parameters)) {
+            throw new NoSuchMethodException("Runtime playgraph method contract mismatch on "
+                    + (owner == null ? "unknown owner" : owner.getName()));
         }
     }
 
-    private static Method findVoidMethod(
-            Class<?> owner,
-            String preferredName,
-            Class<?>... expectedParams
-    ) throws NoSuchMethodException {
-        try {
-            Method exact = owner.getDeclaredMethod(preferredName, expectedParams);
-            if (exact.getReturnType() == void.class) {
-                return exact;
-            }
-        } catch (NoSuchMethodException ignored) {
-            // Fall through to signature-only lookup for newer obfuscated builds.
-        }
-        Method match = null;
-        for (Method candidate : owner.getDeclaredMethods()) {
-            if (candidate.getReturnType() != void.class) {
-                continue;
-            }
-            Class<?>[] params = candidate.getParameterTypes();
-            if (params.length != expectedParams.length) {
-                continue;
-            }
-            boolean paramsMatch = true;
-            for (int i = 0; i < params.length; i++) {
-                if (params[i] != expectedParams[i]) {
-                    paramsMatch = false;
-                    break;
-                }
-            }
-            if (!paramsMatch) {
-                continue;
-            }
-            if (match != null) {
-                throw new NoSuchMethodException(
-                        "Ambiguous playgraph method on " + owner.getName());
-            }
-            match = candidate;
-        }
-        if (match == null) {
-            throw new NoSuchMethodException(
-                    "Missing playgraph method on " + owner.getName());
-        }
-        return match;
-    }
 
-    private static Field field(Class<?> owner, String name, Class<?> expected)
-            throws NoSuchFieldException {
-        Field f = owner.getDeclaredField(name);
-        if (expected != null && f.getType() != expected) {
-            throw new NoSuchFieldException("Unexpected type for " + owner.getName() + "." + name);
-        }
-        f.setAccessible(true);
-        return f;
-    }
 
     private void observeList(String phase, Object list) {
         try {
@@ -283,13 +204,14 @@ final class AdPlaygraphProbe {
             return "elem=" + (item == null ? "null" : item.getClass().getName());
         }
         try {
-            List<?> segments = (List<?>) segmentsField.get(item);
-            return "locMs=" + locationField.getLong(item)
-                    + " type=" + typeField.get(item)
+            Object rawSegments = segmentsField == null ? null : segmentsField.get(item);
+            List<?> segments = (rawSegments instanceof List<?>) ? (List<?>) rawSegments : null;
+            return "locMs=" + (locationField == null ? "?" : locationField.getLong(item))
+                    + " type=" + (typeField == null ? "?" : typeField.get(item))
                     + " segs=" + (segments == null ? -1 : segments.size())
-                    + " hydrated=" + hydratedField.getBoolean(item)
-                    + " consumed=" + consumedField.getBoolean(item)
-                    + " noAd=" + noAdField.getBoolean(item);
+                    + " hydrated=" + (hydratedField == null ? "?" : hydratedField.getBoolean(item))
+                    + " consumed=" + (consumedField == null ? "?" : consumedField.getBoolean(item))
+                    + " noAd=" + (noAdField == null ? "?" : noAdField.getBoolean(item));
         } catch (Throwable error) {
             return "describe_failed";
         }

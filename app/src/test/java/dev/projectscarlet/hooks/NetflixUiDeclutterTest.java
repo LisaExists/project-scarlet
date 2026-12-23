@@ -3,6 +3,7 @@ package dev.projectscarlet.hooks;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -381,6 +382,7 @@ public final class NetflixUiDeclutterTest {
     private enum SyntheticAppView {
         browseTitles,
         gamesTab,
+        verticalVideoFeedTab,
         newsFeed,
         myNetflix,
         search
@@ -389,34 +391,213 @@ public final class NetflixUiDeclutterTest {
     private enum SyntheticCommandValue {
         HomeCommand,
         GamesTabCommand,
-        NewsFeedCommand
+        ViewVerticalVideoFeedCommand,
+        NewsFeedCommand,
+        MyNetflixCommand,
+        SearchCommand
+    }
+
+    private static abstract class BottomTab {
+        public static abstract class Name {
+            public static final class Home extends Name {
+                public static final Home INSTANCE = new Home();
+            }
+
+            public static final class VerticalVideoFeed extends Name {
+                public static final VerticalVideoFeed INSTANCE = new VerticalVideoFeed();
+            }
+
+            public static final class Games extends Name {
+                public static final Games INSTANCE = new Games();
+            }
+
+            public static final class UpNext extends Name {
+                public static final UpNext INSTANCE = new UpNext();
+            }
+
+            public static final class MyNetflix extends Name {
+                public static final MyNetflix INSTANCE = new MyNetflix();
+            }
+
+            public static final class Search extends Name {
+                public static final Search INSTANCE = new Search();
+            }
+        }
+    }
+
+    private interface SyntheticBottomTabContract {
+        boolean b();
+
+        BottomTab.Name g();
+
+        SyntheticAppView c();
+
+        SyntheticCommandValue a();
     }
 
     @SuppressWarnings("unused")
-    private static final class SyntheticObfHomeTab {
-        public SyntheticAppView g() {
+    private static final class SyntheticObfHomeTab implements SyntheticBottomTabContract {
+        @Override
+        public boolean b() {
+            return true;
+        }
+
+        @Override
+        public BottomTab.Name g() {
+            return BottomTab.Name.Home.INSTANCE;
+        }
+
+        @Override
+        public SyntheticAppView c() {
             return SyntheticAppView.browseTitles;
         }
 
-        public SyntheticCommandValue h() {
+        @Override
+        public SyntheticCommandValue a() {
             return SyntheticCommandValue.HomeCommand;
         }
     }
 
     @SuppressWarnings("unused")
-    private static final class SyntheticObfGamesTab {
-        public SyntheticAppView g() {
+    private static final class SyntheticObfGamesTab implements SyntheticBottomTabContract {
+        @Override
+        public boolean b() {
+            return true;
+        }
+
+        @Override
+        public BottomTab.Name g() {
+            return BottomTab.Name.Games.INSTANCE;
+        }
+
+        @Override
+        public SyntheticAppView c() {
             return SyntheticAppView.gamesTab;
         }
 
-        public SyntheticCommandValue h() {
+        @Override
+        public SyntheticCommandValue a() {
             return SyntheticCommandValue.GamesTabCommand;
         }
     }
 
     @SuppressWarnings("unused")
-    private static final class SyntheticObfMyNetflixTab {
+    private static final class SyntheticObfClipsVerticalVideoFeedTab
+            implements SyntheticBottomTabContract {
+        @Override
+        public boolean b() {
+            return true;
+        }
+
+        @Override
+        public BottomTab.Name g() {
+            return BottomTab.Name.VerticalVideoFeed.INSTANCE;
+        }
+
+        @Override
+        public SyntheticAppView c() {
+            return SyntheticAppView.verticalVideoFeedTab;
+        }
+
+        @Override
+        public SyntheticCommandValue a() {
+            return SyntheticCommandValue.ViewVerticalVideoFeedCommand;
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static final class SyntheticObfNameOnlyVerticalVideoFeedTab
+            implements SyntheticBottomTabContract {
+        @Override
+        public boolean b() {
+            return true;
+        }
+
+        @Override
+        public BottomTab.Name g() {
+            return BottomTab.Name.VerticalVideoFeed.INSTANCE;
+        }
+
+        @Override
+        public SyntheticAppView c() {
+            return null;
+        }
+
+        @Override
+        public SyntheticCommandValue a() {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static final class SyntheticObfUpNextTab implements SyntheticBottomTabContract {
+        @Override
+        public boolean b() {
+            return true;
+        }
+
+        @Override
+        public BottomTab.Name g() {
+            return BottomTab.Name.UpNext.INSTANCE;
+        }
+
+        @Override
+        public SyntheticAppView c() {
+            return SyntheticAppView.newsFeed;
+        }
+
+        @Override
+        public SyntheticCommandValue a() {
+            return SyntheticCommandValue.NewsFeedCommand;
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static final class SyntheticObfMyNetflixTab implements SyntheticBottomTabContract {
         private final SyntheticAppView appView = SyntheticAppView.myNetflix;
+
+        @Override
+        public boolean b() {
+            return true;
+        }
+
+        @Override
+        public BottomTab.Name g() {
+            return BottomTab.Name.MyNetflix.INSTANCE;
+        }
+
+        @Override
+        public SyntheticAppView c() {
+            return appView;
+        }
+
+        @Override
+        public SyntheticCommandValue a() {
+            return SyntheticCommandValue.MyNetflixCommand;
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static final class SyntheticObfSearchTab implements SyntheticBottomTabContract {
+        @Override
+        public boolean b() {
+            return true;
+        }
+
+        @Override
+        public BottomTab.Name g() {
+            return BottomTab.Name.Search.INSTANCE;
+        }
+
+        @Override
+        public SyntheticAppView c() {
+            return SyntheticAppView.search;
+        }
+
+        @Override
+        public SyntheticCommandValue a() {
+            return SyntheticCommandValue.SearchCommand;
+        }
     }
 
     @Test
@@ -434,13 +615,127 @@ public final class NetflixUiDeclutterTest {
         assertFalse(NetflixUiDeclutter.isProtectedBottomTabSignal("GamesTabCommand"));
         assertFalse(NetflixUiDeclutter.isProtectedBottomTabSignal("Games"));
         assertFalse(NetflixUiDeclutter.isProtectedBottomTabSignal("VerticalVideoFeed"));
+        assertFalse(NetflixUiDeclutter.isProtectedBottomTabSignal("verticalVideoFeedTab"));
         assertFalse(NetflixUiDeclutter.isProtectedBottomTabSignal("newsFeed"));
         assertFalse(NetflixUiDeclutter.isProtectedBottomTabSignal("UpNext"));
 
         // Runtime object inspection (even under obfuscated class/method names)
         assertTrue(NetflixUiDeclutter.isProtectedBottomTabObject(new SyntheticObfHomeTab()));
         assertTrue(NetflixUiDeclutter.isProtectedBottomTabObject(new SyntheticObfMyNetflixTab()));
+        assertTrue(NetflixUiDeclutter.isProtectedBottomTabObject(new SyntheticObfSearchTab()));
         assertFalse(NetflixUiDeclutter.isProtectedBottomTabObject(new SyntheticObfGamesTab()));
+        assertFalse(NetflixUiDeclutter.isProtectedBottomTabObject(
+                new SyntheticObfClipsVerticalVideoFeedTab()));
+        assertFalse(NetflixUiDeclutter.isProtectedBottomTabObject(new SyntheticObfUpNextTab()));
         assertFalse(NetflixUiDeclutter.isProtectedBottomTabObject(null));
+    }
+
+    @Test
+    public void classifyBottomTabRecognizes9961VerticalVideoFeedAndProtectsSystemTabs() {
+        assertEquals(
+                NetflixUiDeclutter.TabKind.CLIPS,
+                NetflixUiDeclutter.tabKindFromSignal(SyntheticAppView.verticalVideoFeedTab)
+        );
+        assertEquals(
+                NetflixUiDeclutter.TabKind.CLIPS,
+                NetflixUiDeclutter.tabKindFromSignal(
+                        SyntheticCommandValue.ViewVerticalVideoFeedCommand)
+        );
+        assertEquals(
+                NetflixUiDeclutter.TabKind.CLIPS,
+                NetflixUiDeclutter.tabKindFromSignal("fastLaughsTab")
+        );
+        assertEquals(
+                NetflixUiDeclutter.TabKind.CLIPS,
+                NetflixUiDeclutter.tabKindFromSignal(BottomTab.Name.VerticalVideoFeed.INSTANCE)
+        );
+
+        assertEquals(
+                NetflixUiDeclutter.TabKind.CLIPS,
+                NetflixUiDeclutter.classifyBottomTab(
+                        new SyntheticObfClipsVerticalVideoFeedTab(),
+                        SyntheticBottomTabContract.class)
+        );
+        assertEquals(
+                NetflixUiDeclutter.TabKind.CLIPS,
+                NetflixUiDeclutter.classifyBottomTab(
+                        new SyntheticObfNameOnlyVerticalVideoFeedTab(),
+                        SyntheticBottomTabContract.class)
+        );
+        assertEquals(
+                NetflixUiDeclutter.TabKind.GAMES,
+                NetflixUiDeclutter.classifyBottomTab(
+                        new SyntheticObfGamesTab(),
+                        SyntheticBottomTabContract.class)
+        );
+        assertEquals(
+                NetflixUiDeclutter.TabKind.NEW_AND_HOT,
+                NetflixUiDeclutter.classifyBottomTab(
+                        new SyntheticObfUpNextTab(),
+                        SyntheticBottomTabContract.class)
+        );
+
+        // Protected system tabs must never be classified as hideable.
+        assertNull(NetflixUiDeclutter.classifyBottomTab(
+                new SyntheticObfHomeTab(), SyntheticBottomTabContract.class));
+        assertNull(NetflixUiDeclutter.classifyBottomTab(
+                new SyntheticObfMyNetflixTab(), SyntheticBottomTabContract.class));
+        assertNull(NetflixUiDeclutter.classifyBottomTab(
+                new SyntheticObfSearchTab(), SyntheticBottomTabContract.class));
+    }
+
+    @Test
+    public void depp9961ClipsPlaygroundSpotlightAndPromoTypesMatchExpectedTogglesAndPreserveSafeRows() {
+        // 9.96.1 "Just clips. No frills." single-module Clips card
+        assertTrue(NetflixUiDeclutter.shouldHideDeppElement(
+                "PinotSingleItemSection:PinotVerticalClipSingleModuleSectionTreatment",
+                "verticalClipSingleModule",
+                List.of("PinotUIEntity:PinotVerticalClipSingleModuleEntityTreatment"),
+                CLIPS_ONLY
+        ));
+
+        // 9.96.1 Games & Playground treatments under hideGames
+        for (String gamesType : new String[]{
+                "PinotUIEntity:PinotMobileAppIconSpotlightEntityTreatment",
+                "PinotCarouselSection:PinotPlaygroundAppSectionTreatment",
+                "PinotUIEntity:PinotPlayGameBillboardEntityTreatment",
+                "PinotUIEntity:PinotGamesEducationBillboardEntityTreatment",
+                "PinotUIEntity:PinotKidsGameTreatment",
+                "PinotUIEntity:PinotMobileGamePromoScreensaverEntityTreatment",
+                "PinotUIEntity:PinotGenericMobileGamesPromoScreensaverEntityTreatment"
+        }) {
+            assertTrue(
+                    "Expected hideGames to hide " + gamesType,
+                    NetflixUiDeclutter.shouldHideDeppElement(gamesType, null, null, GAMES_ONLY)
+            );
+        }
+
+        // 9.96.1 Playground / Destination / Education Billboard promos under hidePromoRows
+        for (String promoType : new String[]{
+                "PinotUIEntity:PinotEmphasizedDestinationEntityTreatment",
+                "PinotUIEntity:PinotCreatorEmphasizedDestinationEntityTreatment",
+                "PinotUIEntity:PinotGamesEducationBillboardEntityTreatment",
+                "PinotUIEntity:PinotStandardEducationBillboardEntityTreatment",
+                "PinotCarouselSection:PinotPlaygroundAppSectionTreatment"
+        }) {
+            assertTrue(
+                    "Expected hidePromoRows to hide " + promoType,
+                    NetflixUiDeclutter.shouldHideDeppElement(promoType, null, null, PROMO_ONLY)
+            );
+        }
+
+        // Safety: do NOT blindly hide entitled entrypoint headers or empty layout containers.
+        assertFalse(NetflixUiDeclutter.shouldHideDeppElement(
+                "PinotCarouselSection:PinotEntitledEntrypointInHeaderSectionTreatment",
+                null,
+                List.of("PinotUIEntity:PinotBoxshotEntityTreatment"),
+                ALL_ENABLED
+        ));
+        assertFalse(NetflixUiDeclutter.shouldHideDeppElement(
+                "PinotHawkinsFlexLayout:PinotEmptySectionTreatment",
+                null,
+                Collections.emptyList(),
+                ALL_ENABLED
+        ));
     }
 }
