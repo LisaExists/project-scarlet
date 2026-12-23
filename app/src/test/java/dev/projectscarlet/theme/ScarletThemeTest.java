@@ -851,6 +851,53 @@ public final class ScarletThemeTest {
         }
     }
 
+    @Test
+    public void splashAndLaunchActivities_stayPureBlackWhileHomeToolbarBackgroundThemes() {
+        String[] launchActivities = new String[]{
+                "com.netflix.mediaclient.ui.launch.LaunchActivity",
+                "com.netflix.mediaclient.ui.launch.UIWebViewActivity",
+                "com.netflix.mediaclient.ui.launch.UIWebViewTabletActivity",
+                "com.netflix.mediaclient.ui.launch.NetflixComLaunchActivity"
+        };
+        String homeActivity = "o.mSD";
+        String legacyHomeActivity = "com.netflix.mediaclient.ui.home.HomeActivity";
+
+        for (String launchClass : launchActivities) {
+            assertTrue("Expected splash/launch match for " + launchClass,
+                    NetflixThemeEngine.isSplashOrLaunchClassName(launchClass));
+        }
+        assertFalse(NetflixThemeEngine.isSplashOrLaunchClassName(homeActivity));
+        assertFalse(NetflixThemeEngine.isSplashOrLaunchClassName(legacyHomeActivity));
+        assertFalse(NetflixThemeEngine.isSplashOrLaunchClassName(null));
+        assertFalse(NetflixThemeEngine.isSplashOrLaunchClassName(""));
+
+        ScarletTheme latte = ScarletTheme.findPresetById("catppuccin-latte").theme;
+        ScarletTheme mocha = ScarletTheme.findPresetById("catppuccin-mocha").theme;
+        java.util.Map<Integer, String> discovered = java.util.Collections.singletonMap(
+                0x7f060033, "background_black");
+
+        for (ScarletTheme theme : new ScarletTheme[]{latte, mocha}) {
+            for (String launchClass : launchActivities) {
+                assertEquals(0xFF000000,
+                        NetflixThemeEngine.resolveWindowBackgroundColor(launchClass, theme));
+            }
+            assertEquals(theme.colors.background,
+                    NetflixThemeEngine.resolveWindowBackgroundColor(homeActivity, theme));
+            assertEquals(theme.colors.background,
+                    NetflixThemeEngine.resolveWindowBackgroundColor(legacyHomeActivity, theme));
+
+            // Home toolbarBackground (0x7f060033 -> background_black) remaps when
+            // allowBlackSurface=true (HomeActivity) and stays null when false (Launch/Player)
+            assertEquals(
+                    Integer.valueOf(theme.colors.background),
+                    NetflixThemeEngine.resolveThemeResourceColor(
+                            theme, discovered, 0x7f060033, "2131099699", 0xFF000000, true)
+            );
+            assertNull(NetflixThemeEngine.resolveThemeResourceColor(
+                    theme, discovered, 0x7f060033, "2131099699", 0xFF000000, false));
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Preview HUD Intent Contract
     // -------------------------------------------------------------------------

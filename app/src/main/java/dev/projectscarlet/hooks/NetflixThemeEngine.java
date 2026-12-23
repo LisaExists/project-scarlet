@@ -19,6 +19,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.RoundRectShape;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.AttributeSet;
@@ -118,6 +119,8 @@ public final class NetflixThemeEngine {
     private static final ThreadLocal<Integer> HAWKINS_COLOR_MAP_BUILD_DEPTH =
             ThreadLocal.withInitial(() -> 0);
     private static final ThreadLocal<Integer> COLOR_RESOLVE_DEPTH =
+            ThreadLocal.withInitial(() -> 0);
+    private static final ThreadLocal<Integer> DRAWABLE_RESOLVE_DEPTH =
             ThreadLocal.withInitial(() -> 0);
     private static final ThreadLocal<Integer> GRADIENT_INFLATE_DEPTH =
             ThreadLocal.withInitial(() -> 0);
@@ -393,8 +396,19 @@ public final class NetflixThemeEngine {
     }
 
     /**
+     * Pure-Java classifier identifying Netflix splash/launch activity classes whose window and
+     * root canvas must stay locked to pure black ({@code #FF000000}) so the opaque black boot
+     * animation blends seamlessly with the system splash screen.
+     */
+    public static boolean isSplashOrLaunchClassName(String className) {
+        if (className == null || className.isEmpty()) return false;
+        return className.startsWith("com.netflix.mediaclient.ui.launch.");
+    }
+
+    /**
      * Resolves the window background color for an activity class. Fullscreen video players
-     * always return {@link #LETTERBOX_COLOR} ({@code #FF000000}) regardless of theme palette.
+     * and splash/launch activities always return {@link #LETTERBOX_COLOR} ({@code #FF000000})
+     * regardless of theme palette.
      */
     public static int resolveWindowBackgroundColor(String activityClassName, ScarletTheme theme) {
         return resolveWindowBackgroundColor(
@@ -410,7 +424,7 @@ public final class NetflixThemeEngine {
         boolean playerActivity = targets != null
                 ? isVideoPlayerClassName(activityClassName, targets)
                 : isVideoPlayerClassName(activityClassName);
-        if (playerActivity || theme == null) {
+        if (playerActivity || isSplashOrLaunchClassName(activityClassName) || theme == null) {
             return LETTERBOX_COLOR;
         }
         return theme.colors.background;
@@ -581,7 +595,7 @@ public final class NetflixThemeEngine {
                     if (tokenName == null) return result;
                     int originalArgb = (int) (colorLong >>> 32);
                     Integer mapped = theme.resolveHawkinsToken(
-                            tokenName, originalArgb, !isVideoPlayerResumed());
+                            tokenName, originalArgb, !isBlackCanvasActivityActive());
                     if (mapped == null || mapped == originalArgb) return result;
                     logBounded("compose token=" + tokenName);
                     return ((long) mapped) << 32;
@@ -600,7 +614,7 @@ public final class NetflixThemeEngine {
                     if (tokenName == null) return result;
                     int originalArgb = (Integer) result;
                     Integer mapped = theme.resolveHawkinsToken(
-                            tokenName, originalArgb, !isVideoPlayerResumed());
+                            tokenName, originalArgb, !isBlackCanvasActivityActive());
                     if (mapped == null || mapped == originalArgb) return result;
                     logBounded("view_dark token=" + tokenName);
                     return mapped;
@@ -622,13 +636,29 @@ public final class NetflixThemeEngine {
                 if (tokenName == null) return result;
                 int originalArgb = (Integer) result;
                 Integer mapped = theme.resolveHawkinsToken(
-                        tokenName, originalArgb, !isVideoPlayerResumed());
+                        tokenName, originalArgb, !isBlackCanvasActivityActive());
                 if (mapped == null || mapped == originalArgb) return result;
                 logBounded("view_appearance token=" + tokenName);
                 return mapped;
             }));
 
             installAndroidViewColorHooks(pending);
+
+            Method activityOnCreate = Activity.class.getDeclaredMethod("onCreate", Bundle.class);
+            pending.add(module.hook(activityOnCreate).intercept(chain -> {
+                Object target = chain.getThisObject();
+                if (target instanceof Activity) {
+                    currentActivityRef = new WeakReference<>((Activity) target);
+                }
+                Object result = chain.proceed();
+                if (target instanceof Activity) {
+                    Activity activity = (Activity) target;
+                    if (isSplashOrLaunchActivity(activity) && effectiveTheme() != null) {
+                        lockWindowToBlack(activity);
+                    }
+                }
+                return result;
+            }));
 
             Method activityOnResume = Activity.class.getDeclaredMethod("onResume");
             pending.add(module.hook(activityOnResume).intercept(chain -> {
@@ -653,7 +683,7 @@ public final class NetflixThemeEngine {
                 if (target instanceof Activity && Boolean.TRUE.equals(hasFocus)) {
                     Activity activity = (Activity) target;
                     ScarletTheme theme = effectiveTheme();
-                    if (theme != null && isVideoPlayerActivity(activity)) {
+                    if (theme != null && isBlackCanvasActivity(activity)) {
                         applyActivityWindowTheme(activity, theme);
                     }
                     syncPreviewHud(activity, false);
@@ -777,6 +807,22 @@ public final class NetflixThemeEngine {
         }
 
         try {
+            Method getDrawableWithTheme = Resources.class.getDeclaredMethod(
+                    "getDrawable", int.class, Resources.Theme.class);
+            pending.add(module.hook(getDrawableWithTheme).intercept(this::hookResourceDrawable));
+
+            Method getDrawableLegacy = Resources.class.getDeclaredMethod("getDrawable", int.class);
+            pending.add(module.hook(getDrawableLegacy).intercept(this::hookResourceDrawable));
+
+            Method getDrawableForDensity = Resources.class.getDeclaredMethod(
+                    "getDrawableForDensity", int.class, int.class, Resources.Theme.class);
+            pending.add(module.hook(getDrawableForDensity).intercept(this::hookResourceDrawable));
+        } catch (Throwable error) {
+            logDebug(Log.WARN, "Optional Resources.getDrawable hooks skipped: "
+                    + error.getClass().getSimpleName());
+        }
+
+        try {
             Method taGetColor = TypedArray.class.getDeclaredMethod(
                     "getColor", int.class, int.class);
             pending.add(module.hook(taGetColor).intercept(chain -> {
@@ -802,7 +848,7 @@ public final class NetflixThemeEngine {
                     if (!isNetflixColorResource(resources, resId)) return result;
                     int originalArgb = (Integer) result;
                     Integer mapped = resolveThemeResourceColor(
-                            theme, resources, resId, originalArgb, !isVideoPlayerResumed());
+                            theme, resources, resId, originalArgb, !isBlackCanvasActivityActive());
                     if (mapped == null || mapped == originalArgb) {
                         return result;
                     }
@@ -846,7 +892,7 @@ public final class NetflixThemeEngine {
                     }
                     int defaultColor = csl.getDefaultColor();
                     Integer mapped = resolveThemeResourceColor(
-                            theme, resources, resId, defaultColor, !isVideoPlayerResumed());
+                            theme, resources, resId, defaultColor, !isBlackCanvasActivityActive());
                     if (mapped == null || mapped == defaultColor) {
                         return result;
                     }
@@ -872,7 +918,14 @@ public final class NetflixThemeEngine {
                 taGetDrawable = TypedArray.class.getDeclaredMethod("getDrawable", int.class);
             }
             pending.add(module.hook(taGetDrawable).intercept(chain -> {
-                Object result = chain.proceed();
+                int drawableDepth = DRAWABLE_RESOLVE_DEPTH.get();
+                DRAWABLE_RESOLVE_DEPTH.set(drawableDepth + 1);
+                Object result;
+                try {
+                    result = chain.proceed();
+                } finally {
+                    DRAWABLE_RESOLVE_DEPTH.set(drawableDepth);
+                }
                 if ((!enabled && !previewActive)
                         || isInsideScarletHud()
                         || COLOR_RESOLVE_DEPTH.get() > 0) {
@@ -898,7 +951,7 @@ public final class NetflixThemeEngine {
                     }
                     int originalArgb = ((ColorDrawable) result).getColor();
                     Integer mapped = resolveThemeResourceColor(
-                            theme, resources, resId, originalArgb, !isVideoPlayerResumed());
+                            theme, resources, resId, originalArgb, !isBlackCanvasActivityActive());
                     if (mapped == null || mapped == originalArgb) {
                         return result;
                     }
@@ -953,7 +1006,7 @@ public final class NetflixThemeEngine {
                     if (outValue.resourceId != 0 && isNetflixColorResource(resources, outValue.resourceId)) {
                         mapped = resolveThemeResourceColor(
                                 theme, resources, outValue.resourceId, originalArgb,
-                                !isVideoPlayerResumed());
+                                !isBlackCanvasActivityActive());
                     } else if (resources != null && attrIdObj instanceof Integer
                             && isNetflixAttributeResource(resources, (Integer) attrIdObj)
                             && ScarletTheme.isNetflixBrandRedRgb(originalArgb)) {
@@ -2082,7 +2135,7 @@ public final class NetflixThemeEngine {
         if (!isNetflixColorResource(resources, resId)) return result;
         int originalArgb = (Integer) result;
         Integer mapped = resolveThemeResourceColor(
-                theme, resources, resId, originalArgb, !isVideoPlayerResumed());
+                theme, resources, resId, originalArgb, !isBlackCanvasActivityActive());
         if (mapped == null || mapped == originalArgb) return result;
         logBounded("res_color name=" + safeResourceEntryName(resources, resId));
         return mapped;
@@ -2101,10 +2154,66 @@ public final class NetflixThemeEngine {
                 || !shouldRemapColorStateList(resId, csl.isStateful())) return result;
         int original = csl.getDefaultColor();
         Integer mapped = resolveThemeResourceColor(
-                theme, resources, resId, original, !isVideoPlayerResumed());
+                theme, resources, resId, original, !isBlackCanvasActivityActive());
         if (mapped == null || mapped == original) return result;
         logBounded("res_csl name=" + safeResourceEntryName(resources, resId));
         return ColorStateList.valueOf(mapped);
+    }
+
+    private Object hookResourceDrawable(XposedInterface.Chain chain) throws Throwable {
+        if ((!enabled && !previewActive) || isInsideScarletHud()) {
+            return chain.proceed();
+        }
+        int depth = DRAWABLE_RESOLVE_DEPTH.get();
+        DRAWABLE_RESOLVE_DEPTH.set(depth + 1);
+        try {
+            Object result = chain.proceed();
+            if (depth > 0 || COLOR_RESOLVE_DEPTH.get() > 0) {
+                return result;
+            }
+            Object target = chain.getThisObject();
+            if (!(target instanceof Resources)) {
+                return result;
+            }
+            return interceptResourceDrawable((Resources) target, chain.getArgs().get(0), result);
+        } finally {
+            DRAWABLE_RESOLVE_DEPTH.set(depth);
+        }
+    }
+
+    private Object interceptResourceDrawable(
+            Resources resources, Object resIdArg, Object result
+    ) {
+        if ((!enabled && !previewActive)
+                || isInsideScarletHud()
+                || !(result instanceof ColorDrawable)
+                || !(resIdArg instanceof Integer)) {
+            return result;
+        }
+        ScarletTheme theme = effectiveTheme();
+        if (theme == null) {
+            return result;
+        }
+        int resId = (Integer) resIdArg;
+        if (!isNetflixColorResource(resources, resId)) {
+            return result;
+        }
+        int depth = COLOR_RESOLVE_DEPTH.get();
+        COLOR_RESOLVE_DEPTH.set(depth + 1);
+        try {
+            int originalArgb = ((ColorDrawable) result).getColor();
+            Integer mapped = resolveThemeResourceColor(
+                    theme, resources, resId, originalArgb, !isBlackCanvasActivityActive());
+            if (mapped == null || mapped == originalArgb) {
+                return result;
+            }
+            logBounded("res_color_drawable id=0x" + Integer.toHexString(resId));
+            return new ColorDrawable(mapped);
+        } catch (Throwable ignored) {
+            return result;
+        } finally {
+            COLOR_RESOLVE_DEPTH.set(depth);
+        }
     }
 
     /**
@@ -2250,10 +2359,29 @@ public final class NetflixThemeEngine {
     }
 
     @SuppressWarnings("deprecation")
+    private static void lockWindowToBlack(Activity activity) {
+        try {
+            Window window = activity.getWindow();
+            if (window == null) {
+                return;
+            }
+            window.setBackgroundDrawable(new ColorDrawable(LETTERBOX_COLOR));
+            window.setStatusBarColor(LETTERBOX_COLOR);
+            window.setNavigationBarColor(LETTERBOX_COLOR);
+        } catch (Throwable ignored) {
+            // Never disrupt Activity lifecycle.
+        }
+    }
+
+    @SuppressWarnings("deprecation")
     private void applyActivityWindowTheme(Activity activity, ScarletTheme theme) {
         try {
             Window window = activity.getWindow();
             if (window == null) {
+                return;
+            }
+            if (isSplashOrLaunchActivity(activity)) {
+                lockWindowToBlack(activity);
                 return;
             }
             if (isVideoPlayerActivity(activity)) {
@@ -2313,7 +2441,7 @@ public final class NetflixThemeEngine {
                     ScarletTheme theme = effectiveTheme();
                     if (theme != null) {
                         applyActivityWindowTheme(activity, theme);
-                        if (!isVideoPlayerActivity(activity)) {
+                        if (!isBlackCanvasActivity(activity)) {
                             invalidateActiveViewTree(activity, theme);
                         }
                     }
@@ -2617,7 +2745,7 @@ public final class NetflixThemeEngine {
                 hudSliderDragging = false;
             }
 
-            if (!previewActive || isVideoPlayerActivity(activity)) {
+            if (!previewActive || isBlackCanvasActivity(activity)) {
                 if (existing != null) {
                     root.removeView(existing);
                 }
@@ -3190,6 +3318,18 @@ public final class NetflixThemeEngine {
 
     private boolean isVideoPlayerResumed() {
         return isVideoPlayerActivity(currentActivityRef.get());
+    }
+
+    private boolean isSplashOrLaunchActivity(Activity activity) {
+        return activity != null && isSplashOrLaunchClassName(activity.getClass().getName());
+    }
+
+    private boolean isBlackCanvasActivity(Activity activity) {
+        return isVideoPlayerActivity(activity) || isSplashOrLaunchActivity(activity);
+    }
+
+    private boolean isBlackCanvasActivityActive() {
+        return isBlackCanvasActivity(currentActivityRef.get());
     }
 
     private boolean isVideoPlayerActivity(Activity activity) {
