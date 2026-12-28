@@ -39,6 +39,7 @@ final class PauseAdBlocker {
     private volatile Constructor<?> runtimePausedEventConstructor;
     private volatile Field runtimePausePayloadField;
     private boolean installed;
+    private boolean refusalLogged;
 
     PauseAdBlocker(XposedModule module) {
         this.module = module;
@@ -84,6 +85,7 @@ final class PauseAdBlocker {
         }
         handles.clear();
         installed = false;
+        refusalLogged = false;
     }
 
     private void install() {
@@ -91,8 +93,11 @@ final class PauseAdBlocker {
         Constructor<?> constructor = runtimePausedEventConstructor;
         Field payloadField = runtimePausePayloadField;
         if (pausedEventClass == null || constructor == null || payloadField == null) {
-            debugLog(Log.WARN,
-                    "Pause-ad blocker refused: DexKit did not resolve the event constructor and payload field.");
+            if (!refusalLogged) {
+                refusalLogged = true;
+                safeLog(Log.WARN,
+                        "Pause-ad blocker refused: DexKit did not resolve the event constructor and payload field.");
+            }
             return;
         }
 
@@ -120,6 +125,7 @@ final class PauseAdBlocker {
 
             handles.addAll(pending);
             installed = true;
+            refusalLogged = false;
             debugLog(Log.INFO, "Pause-ad blocker installed on "
                     + pausedEventClass.getName() + ".<init> (DexKit runtime target).");
         } catch (Throwable error) {

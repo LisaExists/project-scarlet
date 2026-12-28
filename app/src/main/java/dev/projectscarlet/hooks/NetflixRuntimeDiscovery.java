@@ -4,6 +4,7 @@ import org.luckypray.dexkit.DexKitBridge;
 import org.luckypray.dexkit.query.FindClass;
 import org.luckypray.dexkit.query.FindMethod;
 import org.luckypray.dexkit.query.enums.StringMatchType;
+import org.luckypray.dexkit.query.enums.UsingType;
 import org.luckypray.dexkit.query.matchers.ClassMatcher;
 import org.luckypray.dexkit.query.matchers.FieldMatcher;
 import org.luckypray.dexkit.query.matchers.FieldsMatcher;
@@ -63,6 +64,7 @@ public final class NetflixRuntimeDiscovery {
             "HydrationRequestObservation(locationMs=";
     private static final String PAUSE_EVENT_ANCHOR =
             "PlayerPaused(pauseAdsPlayerData=";
+    private static final String PAUSE_PRODUCER_PREFIX = "Pause Ads: ";
     private static final String PAUSE_METADATA_ANCHOR = "bookmarkMs";
     private static final String PLAYGRAPH_BROKER_ANCHOR = "AdsPlaygraphBroker";
     private static final String SEGMENT_TIMESTAMP_ANCHOR = "PlaylistTimestamp";
@@ -71,7 +73,7 @@ public final class NetflixRuntimeDiscovery {
     private static final String PINOT_COMPOSITE_ELEMENT_ANCHOR =
             "PinotCompositeSectionData(type=";
     private static final String CONTENT_MENU_BUILDER_ANCHOR = "contentMenu";
-    private static final int RUNTIME_CACHE_SCHEMA = 11;
+    private static final int RUNTIME_CACHE_SCHEMA = 12;
     private static final String BOTTOM_TAB_INTERFACE =
             "com.netflix.android.widgetry.widget.tabs.BottomTab";
     private static final String PLAYER_ACTIVITY_NAME =
@@ -295,8 +297,7 @@ public final class NetflixRuntimeDiscovery {
                     executable.getName());
         }
 
-        putUniqueClass(bridge, classLoader, PAUSE_EVENT_ANCHOR,
-                NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS, symbols, resolvedClasses);
+        runGuarded(() -> discoverPauseAdEventClass(bridge, classLoader, symbols, resolvedClasses));
         putUniqueClass(bridge, classLoader, PAUSE_METADATA_ANCHOR,
                 NetflixRuntimeSymbols.SYM_PAUSE_AD_METADATA_CLASS, symbols, resolvedClasses);
 
@@ -2225,6 +2226,218 @@ public final class NetflixRuntimeDiscovery {
             resolvedClasses.put(symbol, resolved);
         } catch (Throwable ignored) {
             // A DEX candidate that cannot be loaded by Netflix's classloader is not a target.
+        }
+    }
+
+    static final class PauseAdEventCandidate {
+        final String className;
+        final String payloadTypeName;
+        final String payloadFieldName;
+        final boolean hasPauseAdsProducerCaller;
+        final Set<String> adaptedToCandidates;
+
+        PauseAdEventCandidate(String className,
+                              String payloadTypeName,
+                              String payloadFieldName,
+                              boolean hasPauseAdsProducerCaller,
+                              Set<String> adaptedToCandidates) {
+            this.className = className;
+            this.payloadTypeName = payloadTypeName;
+            this.payloadFieldName = payloadFieldName;
+            this.hasPauseAdsProducerCaller = hasPauseAdsProducerCaller;
+            this.adaptedToCandidates = adaptedToCandidates == null
+                    ? Collections.emptySet()
+                    : Collections.unmodifiableSet(new LinkedHashSet<>(adaptedToCandidates));
+        }
+    }
+
+    static String selectPauseAdEventCandidate(List<PauseAdEventCandidate> candidates) {
+        if (candidates == null || candidates.isEmpty()) {
+            return null;
+        }
+        if (candidates.size() == 1) {
+            return candidates.get(0).className;
+        }
+
+        // Primary disambiguator: upstream PlayerPaused event is constructed by PlayerFragment
+        // eligibility logic containing "Pause Ads: " diagnostic strings.
+        String primaryWinner = null;
+        int primaryCount = 0;
+        for (PauseAdEventCandidate candidate : candidates) {
+            if (candidate != null && candidate.hasPauseAdsProducerCaller) {
+                primaryWinner = candidate.className;
+                primaryCount++;
+            }
+        }
+        if (primaryCount == 1) {
+            return primaryWinner;
+        }
+
+        // Fallback disambiguator: upstream event's payload field is read by an adapter method
+        // that invokes another candidate's <init>(P) (upstream -> adapter -> downstream).
+        Set<String> candidateNames = new HashSet<>();
+        for (PauseAdEventCandidate candidate : candidates) {
+            if (candidate != null && candidate.className != null) {
+                candidateNames.add(candidate.className);
+            }
+        }
+        String fallbackWinner = null;
+        int fallbackCount = 0;
+        for (PauseAdEventCandidate candidate : candidates) {
+            if (candidate == null || candidate.className == null) {
+                continue;
+            }
+            boolean adaptsToPeer = false;
+            for (String target : candidate.adaptedToCandidates) {
+                if (target != null
+                        && !target.equals(candidate.className)
+                        && candidateNames.contains(target)) {
+                    adaptsToPeer = true;
+                    break;
+                }
+            }
+            if (adaptsToPeer) {
+                fallbackWinner = candidate.className;
+                fallbackCount++;
+            }
+        }
+        return fallbackCount == 1 ? fallbackWinner : null;
+    }
+
+    private static void discoverPauseAdEventClass(DexKitBridge bridge,
+                                                  ClassLoader classLoader,
+                                                  Map<String, String> symbols,
+                                                  Map<String, Class<?>> resolvedClasses) {
+        ClassDataList matches = bridge.findClass(FindClass.create()
+                .matcher(ClassMatcher.create().usingStrings(PAUSE_EVENT_ANCHOR)));
+        if (matches == null || matches.isEmpty()) {
+            return;
+        }
+
+        Map<String, Class<?>> validClasses = new LinkedHashMap<>();
+        Map<String, Constructor<?>> validCtors = new LinkedHashMap<>();
+        Map<String, Field> validFields = new LinkedHashMap<>();
+        for (ClassData match : matches) {
+            String name = match.getName();
+            if (name == null || validClasses.containsKey(name)) {
+                continue;
+            }
+            Class<?> cls = loadClassQuiet(name, classLoader);
+            if (cls == null) {
+                continue;
+            }
+            Constructor<?> ctor = findUniquePayloadConstructor(cls);
+            if (ctor == null) {
+                continue;
+            }
+            Field payloadField = findUniqueField(
+                    cls, field -> field.getType() == ctor.getParameterTypes()[0]);
+            if (payloadField == null) {
+                continue;
+            }
+            validClasses.put(name, cls);
+            validCtors.put(name, ctor);
+            validFields.put(name, payloadField);
+        }
+
+        if (validClasses.isEmpty()) {
+            return;
+        }
+        if (validClasses.size() == 1) {
+            Map.Entry<String, Class<?>> only = validClasses.entrySet().iterator().next();
+            symbols.put(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS, only.getKey());
+            resolvedClasses.put(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS, only.getValue());
+            return;
+        }
+
+        // Primary check: native DexKit query for a method using a "Pause Ads: " string
+        // that invokes candidate.<init>(payloadType).
+        Map<String, Boolean> hasProducer = new LinkedHashMap<>();
+        int producerMatches = 0;
+        for (Map.Entry<String, Class<?>> entry : validClasses.entrySet()) {
+            String className = entry.getKey();
+            String payloadTypeName = validCtors.get(className).getParameterTypes()[0].getName();
+            boolean found = false;
+            try {
+                MethodDataList producers = bridge.findMethod(FindMethod.create()
+                        .matcher(MethodMatcher.create()
+                                .usingStrings(Collections.singletonList(PAUSE_PRODUCER_PREFIX),
+                                        StringMatchType.StartsWith)
+                                .addInvoke(MethodMatcher.create()
+                                        .declaredClass(className)
+                                        .name("<init>")
+                                        .paramTypes(payloadTypeName))));
+                found = producers != null && !producers.isEmpty();
+            } catch (Throwable ignored) {
+                found = false;
+            }
+            hasProducer.put(className, found);
+            if (found) {
+                producerMatches++;
+            }
+        }
+
+        // Fallback check (only queried when primary does not yield a unique survivor):
+        // find methods that read candidate X's payload field and invoke peer candidate Y.<init>(P).
+        Map<String, Set<String>> adaptedTargets = new LinkedHashMap<>();
+        if (producerMatches != 1) {
+            Set<String> allCandidateNames = validClasses.keySet();
+            for (Map.Entry<String, Class<?>> entry : validClasses.entrySet()) {
+                String className = entry.getKey();
+                Field payloadField = validFields.get(className);
+                String payloadTypeName = payloadField.getType().getName();
+                Set<String> peerTargets = new LinkedHashSet<>();
+                try {
+                    MethodDataList readers = bridge.findMethod(FindMethod.create()
+                            .matcher(MethodMatcher.create()
+                                    .addUsingField(FieldMatcher.create()
+                                            .declaredClass(className)
+                                            .name(payloadField.getName())
+                                            .type(payloadTypeName), UsingType.Read)));
+                    if (readers != null) {
+                        for (MethodData reader : readers) {
+                            for (MethodData inv : reader.getInvokes()) {
+                                String targetClass = inv.getDeclaredClassName();
+                                if (!inv.isConstructor()
+                                        || targetClass == null
+                                        || targetClass.equals(className)
+                                        || !allCandidateNames.contains(targetClass)) {
+                                    continue;
+                                }
+                                List<String> params = inv.getParamTypeNames();
+                                if (params != null && params.size() == 1
+                                        && payloadTypeName.equals(params.get(0))) {
+                                    peerTargets.add(targetClass);
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // Fail closed on fallback query errors.
+                }
+                adaptedTargets.put(className, peerTargets);
+            }
+        }
+
+        List<PauseAdEventCandidate> candidates = new ArrayList<>(validClasses.size());
+        for (Map.Entry<String, Class<?>> entry : validClasses.entrySet()) {
+            String className = entry.getKey();
+            Field payloadField = validFields.get(className);
+            candidates.add(new PauseAdEventCandidate(
+                    className,
+                    payloadField.getType().getName(),
+                    payloadField.getName(),
+                    Boolean.TRUE.equals(hasProducer.get(className)),
+                    adaptedTargets.get(className)));
+        }
+
+        String selected = selectPauseAdEventCandidate(candidates);
+        if (selected != null) {
+            Class<?> resolved = validClasses.get(selected);
+            if (resolved != null) {
+                symbols.put(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS, selected);
+                resolvedClasses.put(NetflixRuntimeSymbols.SYM_PAUSE_AD_EVENT_CLASS, resolved);
+            }
         }
     }
 

@@ -144,7 +144,7 @@ public final class NetflixRuntimeDiscoveryTest {
     }
 
     @Test
-    public void schema11CacheJsonRoundTripsSymbolsColorsAndPlayerRootViewId() {
+    public void schema12CacheJsonRoundTripsSymbolsColorsAndPlayerRootViewId() {
         Map<String, String> symbols = new LinkedHashMap<>();
         symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS, "o.VodOwner");
         symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD, "ingest");
@@ -158,6 +158,7 @@ public final class NetflixRuntimeDiscoveryTest {
         String json = NetflixRuntimeDiscovery.toCacheJson(symbols, 0x7f0b00a8, colors);
 
         assertTrue(NetflixRuntimeDiscovery.isCurrentCacheSchema(json));
+        assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":11,\"a\":\"b\"}"));
         assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":10,\"a\":\"b\"}"));
         assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":9,\"a\":\"b\"}"));
 
@@ -522,6 +523,120 @@ public final class NetflixRuntimeDiscoveryTest {
     private static final class UnrelatedLoggingDataA { }
 
     private static final class UnrelatedLoggingDataB { }
+
+    @Test
+    public void pauseAdEventDisambiguatorSelectsSingleCandidate() {
+        NetflixRuntimeDiscovery.PauseAdEventCandidate only =
+                new NetflixRuntimeDiscovery.PauseAdEventCandidate(
+                        "o.nkh$V",
+                        "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
+                        "e",
+                        false,
+                        Collections.emptySet());
+
+        assertEquals("o.nkh$V",
+                NetflixRuntimeDiscovery.selectPauseAdEventCandidate(
+                        Collections.singletonList(only)));
+    }
+
+    @Test
+    public void pauseAdEventDisambiguatorPrefersPauseAdsProducerCaller() {
+        NetflixRuntimeDiscovery.PauseAdEventCandidate upstream =
+                new NetflixRuntimeDiscovery.PauseAdEventCandidate(
+                        "o.oFj$V",
+                        "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
+                        "a",
+                        true,
+                        Collections.emptySet());
+        NetflixRuntimeDiscovery.PauseAdEventCandidate downstream =
+                new NetflixRuntimeDiscovery.PauseAdEventCandidate(
+                        "o.oxJ$d",
+                        "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
+                        "c",
+                        false,
+                        Collections.emptySet());
+
+        assertEquals("o.oFj$V",
+                NetflixRuntimeDiscovery.selectPauseAdEventCandidate(
+                        java.util.Arrays.asList(downstream, upstream)));
+    }
+
+    @Test
+    public void pauseAdEventDisambiguatorFallsBackToUpstreamAdapterPattern() {
+        NetflixRuntimeDiscovery.PauseAdEventCandidate upstream =
+                new NetflixRuntimeDiscovery.PauseAdEventCandidate(
+                        "o.oFj$V",
+                        "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
+                        "a",
+                        false,
+                        Collections.singleton("o.oxJ$d"));
+        NetflixRuntimeDiscovery.PauseAdEventCandidate downstream =
+                new NetflixRuntimeDiscovery.PauseAdEventCandidate(
+                        "o.oxJ$d",
+                        "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
+                        "c",
+                        false,
+                        Collections.emptySet());
+
+        assertEquals("o.oFj$V",
+                NetflixRuntimeDiscovery.selectPauseAdEventCandidate(
+                        java.util.Arrays.asList(downstream, upstream)));
+    }
+
+    @Test
+    public void pauseAdEventDisambiguatorFailsClosedWhenAmbiguousOrDownstreamOnly() {
+        NetflixRuntimeDiscovery.PauseAdEventCandidate downstreamA =
+                new NetflixRuntimeDiscovery.PauseAdEventCandidate(
+                        "o.oxJ$d",
+                        "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
+                        "c",
+                        false,
+                        Collections.emptySet());
+        NetflixRuntimeDiscovery.PauseAdEventCandidate downstreamB =
+                new NetflixRuntimeDiscovery.PauseAdEventCandidate(
+                        "o.orF$c",
+                        "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
+                        "d",
+                        false,
+                        Collections.emptySet());
+        assertNull(NetflixRuntimeDiscovery.selectPauseAdEventCandidate(
+                java.util.Arrays.asList(downstreamA, downstreamB)));
+
+        NetflixRuntimeDiscovery.PauseAdEventCandidate ambiguousProducerA =
+                new NetflixRuntimeDiscovery.PauseAdEventCandidate(
+                        "o.oFj$V",
+                        "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
+                        "a",
+                        true,
+                        Collections.emptySet());
+        NetflixRuntimeDiscovery.PauseAdEventCandidate ambiguousProducerB =
+                new NetflixRuntimeDiscovery.PauseAdEventCandidate(
+                        "o.oxJ$d",
+                        "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
+                        "c",
+                        true,
+                        Collections.emptySet());
+        assertNull(NetflixRuntimeDiscovery.selectPauseAdEventCandidate(
+                java.util.Arrays.asList(ambiguousProducerA, ambiguousProducerB)));
+
+        NetflixRuntimeDiscovery.PauseAdEventCandidate cycleA =
+                new NetflixRuntimeDiscovery.PauseAdEventCandidate(
+                        "o.oFj$V",
+                        "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
+                        "a",
+                        false,
+                        Collections.singleton("o.oxJ$d"));
+        NetflixRuntimeDiscovery.PauseAdEventCandidate cycleB =
+                new NetflixRuntimeDiscovery.PauseAdEventCandidate(
+                        "o.oxJ$d",
+                        "com.netflix.mediaclient.ui.pauseads.api.screen.PauseAdsPlayerData",
+                        "c",
+                        false,
+                        Collections.singleton("o.oFj$V"));
+        assertNull(NetflixRuntimeDiscovery.selectPauseAdEventCandidate(
+                java.util.Arrays.asList(cycleA, cycleB)));
+        assertNull(NetflixRuntimeDiscovery.selectPauseAdEventCandidate(Collections.emptyList()));
+    }
 
     @SuppressWarnings("unused")
     private static final class AmbiguousSectionData {
