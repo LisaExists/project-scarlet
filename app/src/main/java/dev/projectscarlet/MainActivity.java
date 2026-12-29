@@ -226,6 +226,10 @@ public final class MainActivity extends AppCompatActivity
     private View rememberBrightnessRow;
     private View hideContentAdvisoryRow;
     private View hidePlayerThumbsRow;
+    private View forceHighestBitrateRow;
+    private View playerQualityPickerRow;
+    private View statsForNerdsRow;
+    private View disableForcedSubtitlesRow;
     private View subtitleOverrideRow;
     private View subtitleControlsContainer;
     private View subtitleContrastRow;
@@ -250,6 +254,10 @@ public final class MainActivity extends AppCompatActivity
     private MaterialSwitch rememberBrightnessSwitch;
     private MaterialSwitch hideContentAdvisorySwitch;
     private MaterialSwitch hidePlayerThumbsSwitch;
+    private MaterialSwitch forceHighestBitrateSwitch;
+    private MaterialSwitch playerQualityPickerSwitch;
+    private MaterialSwitch statsForNerdsSwitch;
+    private MaterialSwitch disableForcedSubtitlesSwitch;
     private MaterialSwitch subtitleOverrideSwitch;
     private MaterialSwitch subtitleContrastSwitch;
     private MaterialSwitch disablePreviewsSwitch;
@@ -386,6 +394,10 @@ public final class MainActivity extends AppCompatActivity
         rememberBrightnessRow = findViewById(R.id.row_remember_brightness);
         hideContentAdvisoryRow = findViewById(R.id.row_hide_content_advisory);
         hidePlayerThumbsRow = findViewById(R.id.row_hide_player_thumbs);
+        forceHighestBitrateRow = findViewById(R.id.row_force_highest_bitrate);
+        playerQualityPickerRow = findViewById(R.id.row_player_quality_picker);
+        statsForNerdsRow = findViewById(R.id.row_stats_for_nerds);
+        disableForcedSubtitlesRow = findViewById(R.id.row_disable_forced_subtitles);
         subtitleOverrideRow = findViewById(R.id.row_subtitle_override);
         subtitleControlsContainer = findViewById(R.id.subtitle_controls_container);
         subtitleContrastRow = findViewById(R.id.row_subtitle_contrast);
@@ -410,6 +422,10 @@ public final class MainActivity extends AppCompatActivity
         rememberBrightnessSwitch = findViewById(R.id.switch_remember_brightness);
         hideContentAdvisorySwitch = findViewById(R.id.switch_hide_content_advisory);
         hidePlayerThumbsSwitch = findViewById(R.id.switch_hide_player_thumbs);
+        forceHighestBitrateSwitch = findViewById(R.id.switch_force_highest_bitrate);
+        playerQualityPickerSwitch = findViewById(R.id.switch_player_quality_picker);
+        statsForNerdsSwitch = findViewById(R.id.switch_stats_for_nerds);
+        disableForcedSubtitlesSwitch = findViewById(R.id.switch_disable_forced_subtitles);
         subtitleOverrideSwitch = findViewById(R.id.switch_subtitle_override);
         subtitleContrastSwitch = findViewById(R.id.switch_subtitle_contrast);
         disablePreviewsSwitch = findViewById(R.id.switch_disable_previews);
@@ -562,6 +578,30 @@ public final class MainActivity extends AppCompatActivity
                 hidePlayerThumbsSwitch,
                 ScarletConfig.PREF_HIDE_PLAYER_THUMBS,
                 getString(R.string.toggle_hide_player_thumbs_title)
+        );
+        bindPreferenceRow(
+                forceHighestBitrateRow,
+                forceHighestBitrateSwitch,
+                ScarletConfig.PREF_FORCE_HIGHEST_BITRATE,
+                getString(R.string.toggle_force_highest_bitrate_title)
+        );
+        bindPreferenceRow(
+                playerQualityPickerRow,
+                playerQualityPickerSwitch,
+                ScarletConfig.PREF_PLAYER_QUALITY_PICKER,
+                getString(R.string.toggle_player_quality_picker_title)
+        );
+        bindPreferenceRow(
+                statsForNerdsRow,
+                statsForNerdsSwitch,
+                ScarletConfig.PREF_STATS_FOR_NERDS,
+                getString(R.string.toggle_stats_for_nerds_title)
+        );
+        bindPreferenceRow(
+                disableForcedSubtitlesRow,
+                disableForcedSubtitlesSwitch,
+                ScarletConfig.PREF_DISABLE_FORCED_SUBTITLES,
+                getString(R.string.toggle_disable_forced_subtitles_title)
         );
         bindPreferenceRow(
                 subtitleOverrideRow,
@@ -910,7 +950,7 @@ public final class MainActivity extends AppCompatActivity
                 setQolControls(
                         false,
                         false, false, false, ScarletConfig.POST_PLAY_DEFAULT,
-                        false, false, false, false,
+                        false, false, false, false, false, false, false, false,
                         NetflixQolEngine.DEFAULT_SUBTITLE_SCALE,
                         NetflixQolEngine.DEFAULT_SUBTITLE_OFFSET_DP,
                         false,
@@ -971,6 +1011,10 @@ public final class MainActivity extends AppCompatActivity
                         prefs.getBoolean(ScarletConfig.PREF_REMEMBER_PLAYER_BRIGHTNESS, false),
                         prefs.getBoolean(ScarletConfig.PREF_HIDE_CONTENT_ADVISORY, false),
                         prefs.getBoolean(ScarletConfig.PREF_HIDE_PLAYER_THUMBS, false),
+                        prefs.getBoolean(ScarletConfig.PREF_FORCE_HIGHEST_BITRATE, false),
+                        prefs.getBoolean(ScarletConfig.PREF_PLAYER_QUALITY_PICKER, false),
+                        prefs.getBoolean(ScarletConfig.PREF_STATS_FOR_NERDS, false),
+                        prefs.getBoolean(ScarletConfig.PREF_DISABLE_FORCED_SUBTITLES, false),
                         prefs.getBoolean(ScarletConfig.PREF_SUBTITLE_OVERRIDE_ENABLED, false),
                         prefs.getFloat(
                                 ScarletConfig.PREF_SUBTITLE_SCALE,
@@ -1007,7 +1051,7 @@ public final class MainActivity extends AppCompatActivity
             setQolControls(
                     false,
                     false, false, false, ScarletConfig.POST_PLAY_DEFAULT,
-                    false, false, false, false,
+                    false, false, false, false, false, false, false, false,
                     NetflixQolEngine.DEFAULT_SUBTITLE_SCALE,
                     NetflixQolEngine.DEFAULT_SUBTITLE_OFFSET_DP,
                     false,
@@ -1594,6 +1638,10 @@ public final class MainActivity extends AppCompatActivity
             boolean rememberBrightness,
             boolean hideAdvisory,
             boolean hidePlayerThumbs,
+            boolean forceHighestBitrate,
+            boolean playerQualityPicker,
+            boolean statsForNerds,
+            boolean disableForcedSubtitles,
             boolean subtitleOverride,
             float subtitleScale,
             int subtitleOffsetDp,
@@ -1611,6 +1659,17 @@ public final class MainActivity extends AppCompatActivity
                 hideContentAdvisoryRow, hideContentAdvisorySwitch, enabled, hideAdvisory);
         setSwitchAndRowState(
                 hidePlayerThumbsRow, hidePlayerThumbsSwitch, enabled, hidePlayerThumbs);
+        setSwitchAndRowState(
+                forceHighestBitrateRow, forceHighestBitrateSwitch, enabled, forceHighestBitrate);
+        setSwitchAndRowState(
+                playerQualityPickerRow, playerQualityPickerSwitch, enabled, playerQualityPicker);
+        setSwitchAndRowState(
+                statsForNerdsRow, statsForNerdsSwitch, enabled, statsForNerds);
+        setSwitchAndRowState(
+                disableForcedSubtitlesRow,
+                disableForcedSubtitlesSwitch,
+                enabled,
+                disableForcedSubtitles);
         setSwitchAndRowState(
                 subtitleOverrideRow, subtitleOverrideSwitch, enabled, subtitleOverride);
         setSwitchAndRowState(
@@ -1651,6 +1710,10 @@ public final class MainActivity extends AppCompatActivity
         if (rememberBrightnessSwitch.isChecked()) count++;
         if (hideContentAdvisorySwitch.isChecked()) count++;
         if (hidePlayerThumbsSwitch.isChecked()) count++;
+        if (forceHighestBitrateSwitch.isChecked()) count++;
+        if (playerQualityPickerSwitch.isChecked()) count++;
+        if (statsForNerdsSwitch.isChecked()) count++;
+        if (disableForcedSubtitlesSwitch.isChecked()) count++;
         if (subtitleOverrideSwitch.isChecked()) count++;
         if (disablePreviewsSwitch.isChecked()) count++;
         if (ScarletConfig.LAUNCH_TAB_SEARCH.equals(activeDefaultLaunchTab)
@@ -2028,6 +2091,10 @@ public final class MainActivity extends AppCompatActivity
                     .putBoolean(ScarletConfig.PREF_REMEMBER_PLAYER_BRIGHTNESS, false)
                     .putBoolean(ScarletConfig.PREF_HIDE_CONTENT_ADVISORY, false)
                     .putBoolean(ScarletConfig.PREF_HIDE_PLAYER_THUMBS, false)
+                    .putBoolean(ScarletConfig.PREF_FORCE_HIGHEST_BITRATE, false)
+                    .putBoolean(ScarletConfig.PREF_PLAYER_QUALITY_PICKER, false)
+                    .putBoolean(ScarletConfig.PREF_STATS_FOR_NERDS, false)
+                    .putBoolean(ScarletConfig.PREF_DISABLE_FORCED_SUBTITLES, false)
                     .putBoolean(ScarletConfig.PREF_SUBTITLE_OVERRIDE_ENABLED, false)
                     .putFloat(ScarletConfig.PREF_SUBTITLE_SCALE,
                             NetflixQolEngine.DEFAULT_SUBTITLE_SCALE)
@@ -2119,6 +2186,18 @@ public final class MainActivity extends AppCompatActivity
         entries.add(new SearchEntry(
                 getString(R.string.toggle_hide_player_thumbs_title), playback,
                 "thumbs rating like dislike episode title line break player", R.id.nav_playback, R.id.row_hide_player_thumbs));
+        entries.add(new SearchEntry(
+                getString(R.string.toggle_force_highest_bitrate_title), playback,
+                "bitrate quality max highest abr 1080p 4k stream video", R.id.nav_playback, R.id.row_force_highest_bitrate));
+        entries.add(new SearchEntry(
+                getString(R.string.toggle_player_quality_picker_title), playback,
+                "quality picker selector resolution bitrate 1080p 720p stream player", R.id.nav_playback, R.id.row_player_quality_picker));
+        entries.add(new SearchEntry(
+                getString(R.string.toggle_stats_for_nerds_title), playback,
+                "stats nerds hud bitrate codec bandwidth buffer telemetry overlay", R.id.nav_playback, R.id.row_stats_for_nerds));
+        entries.add(new SearchEntry(
+                getString(R.string.toggle_disable_forced_subtitles_title), playback,
+                "forced subtitles narrative signs dubbed hide off captions", R.id.nav_playback, R.id.row_disable_forced_subtitles));
         entries.add(new SearchEntry(
                 getString(R.string.toggle_subtitle_override_title), playback,
                 "subtitle caption font scale offset contrast", R.id.nav_playback, R.id.row_subtitle_override));

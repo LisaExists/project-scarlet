@@ -60,6 +60,14 @@ public final class ScarletConfig {
     public static final String PREF_HIDE_CONTENT_ADVISORY = "hideContentAdvisory";
     /** Hide the in-player Thumbs Up/Down rating buttons next to the episode title; disabled by default. */
     public static final String PREF_HIDE_PLAYER_THUMBS = "hidePlayerThumbs";
+    /** Lock video playback to the highest resolution and bitrate track available in the stream manifest; disabled by default. */
+    public static final String PREF_FORCE_HIGHEST_BITRATE = "forceHighestBitrate";
+    /** Show a non-disruptive quality selector pill in player controls for server-delivered tracks; disabled by default. */
+    public static final String PREF_PLAYER_QUALITY_PICKER = "playerQualityPicker";
+    /** Show a Stats for Nerds toggle & live telemetry HUD in PlayerActivity; disabled by default. */
+    public static final String PREF_STATS_FOR_NERDS = "statsForNerds";
+    /** Suppress automatic forced-narrative subtitle tracks at ExoPlayer TrackSelector level while keeping manual subtitles working; disabled by default. */
+    public static final String PREF_DISABLE_FORCED_SUBTITLES = "disableForcedSubtitles";
     /** Override Android CaptioningManager scale/contrast & subtitle bottom offset inside Netflix; disabled by default. */
     public static final String PREF_SUBTITLE_OVERRIDE_ENABLED = "subtitleOverrideEnabled";
     /** Subtitle font scale multiplier (0.75f..1.75f; default 1.0f). */

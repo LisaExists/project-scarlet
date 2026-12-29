@@ -33,7 +33,7 @@ public final class ScarletBackupAndUpdaterTest {
                 true, true, true, mochaCss,
                 true, false, true, false, true, false,
                 true, true, true, ScarletConfig.POST_PLAY_AUTO_NEXT,
-                true, true, true, 1.35f, 32, true,
+                true, true, true, true, true, true, true, true, 1.35f, 32, true,
                 true, ScarletConfig.LAUNCH_TAB_MY_NETFLIX,
                 "",
                 savedThemes
@@ -61,6 +61,11 @@ public final class ScarletBackupAndUpdaterTest {
         assertEquals(ScarletConfig.POST_PLAY_AUTO_NEXT, restored.postPlayMode);
         assertTrue(restored.rememberPlayerBrightness);
         assertTrue(restored.hideContentAdvisory);
+        assertTrue(restored.hidePlayerThumbs);
+        assertTrue(restored.forceHighestBitrate);
+        assertTrue(restored.playerQualityPicker);
+        assertTrue(restored.statsForNerds);
+        assertTrue(restored.disableForcedSubtitles);
         assertTrue(restored.subtitleOverrideEnabled);
         assertEquals(1.35f, restored.subtitleScale, 0.001f);
         assertEquals(32, restored.subtitleBottomOffsetDp);
@@ -88,5 +93,10 @@ public final class ScarletBackupAndUpdaterTest {
         ScarletBackup.ParseResult parsed = ScarletBackup.parseJson(legacyBackup);
         assertTrue("Legacy mapping field must be ignored: " + parsed.error, parsed.isValid());
         assertEquals("", parsed.snapshot.customMappingJson);
+        assertFalse(parsed.snapshot.hidePlayerThumbs);
+        assertFalse(parsed.snapshot.forceHighestBitrate);
+        assertFalse(parsed.snapshot.playerQualityPicker);
+        assertFalse(parsed.snapshot.statsForNerds);
+        assertFalse(parsed.snapshot.disableForcedSubtitles);
     }
 }

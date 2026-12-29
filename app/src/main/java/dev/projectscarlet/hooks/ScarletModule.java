@@ -101,6 +101,10 @@ public final class ScarletModule extends XposedModule {
                         || ScarletConfig.PREF_REMEMBER_PLAYER_BRIGHTNESS.equals(key)
                         || ScarletConfig.PREF_HIDE_CONTENT_ADVISORY.equals(key)
                         || ScarletConfig.PREF_HIDE_PLAYER_THUMBS.equals(key)
+                        || ScarletConfig.PREF_FORCE_HIGHEST_BITRATE.equals(key)
+                        || ScarletConfig.PREF_PLAYER_QUALITY_PICKER.equals(key)
+                        || ScarletConfig.PREF_STATS_FOR_NERDS.equals(key)
+                        || ScarletConfig.PREF_DISABLE_FORCED_SUBTITLES.equals(key)
                         || ScarletConfig.PREF_SUBTITLE_OVERRIDE_ENABLED.equals(key)
                         || ScarletConfig.PREF_SUBTITLE_SCALE.equals(key)
                         || ScarletConfig.PREF_SUBTITLE_BOTTOM_OFFSET_DP.equals(key)
@@ -202,6 +206,11 @@ public final class ScarletModule extends XposedModule {
                             + " declutter=" + (resolvedTargets.hasDeclutterSymbols() ? 1 : 0)
                             + " qol=" + (resolvedTargets.hasClass(
                                     NetflixRuntimeSymbols.SYM_PLAYER_UI_STATE_CLASS) ? 1 : 0)
+                            + " abr=" + (resolvedTargets.hasClass(
+                                    NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_CLASS) ? 1 : 0)
+                            + " forcedSubs=" + (resolvedTargets.hasMethod(
+                                    NetflixRuntimeSymbols.SYM_NETFLIX_TRACK_SELECTOR_SELECT_TRACKS_METHOD)
+                                    ? 1 : 0)
                             + " colors=" + resolvedTargets.getResourceColorRoles().size()
                             + (discovery.fromCache ? "" : " cacheWriteOk=" + cacheWriteOk));
                 }
@@ -294,6 +303,10 @@ public final class ScarletModule extends XposedModule {
                     preferences.getBoolean(ScarletConfig.PREF_REMEMBER_PLAYER_BRIGHTNESS, false),
                     preferences.getBoolean(ScarletConfig.PREF_HIDE_CONTENT_ADVISORY, false),
                     preferences.getBoolean(ScarletConfig.PREF_HIDE_PLAYER_THUMBS, false),
+                    preferences.getBoolean(ScarletConfig.PREF_FORCE_HIGHEST_BITRATE, false),
+                    preferences.getBoolean(ScarletConfig.PREF_PLAYER_QUALITY_PICKER, false),
+                    preferences.getBoolean(ScarletConfig.PREF_STATS_FOR_NERDS, false),
+                    preferences.getBoolean(ScarletConfig.PREF_DISABLE_FORCED_SUBTITLES, false),
                     preferences.getBoolean(ScarletConfig.PREF_SUBTITLE_OVERRIDE_ENABLED, false),
                     preferences.getFloat(
                             ScarletConfig.PREF_SUBTITLE_SCALE,

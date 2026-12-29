@@ -937,6 +937,11 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
             "PREF_AUTO_CONTINUE_WATCHING",
             "PREF_REMEMBER_PLAYER_BRIGHTNESS",
             "PREF_HIDE_CONTENT_ADVISORY",
+            "PREF_HIDE_PLAYER_THUMBS",
+            "PREF_FORCE_HIGHEST_BITRATE",
+            "PREF_PLAYER_QUALITY_PICKER",
+            "PREF_STATS_FOR_NERDS",
+            "PREF_DISABLE_FORCED_SUBTITLES",
             "PREF_SUBTITLE_OVERRIDE_ENABLED",
             "PREF_SUBTITLE_HIGH_CONTRAST",
             "PREF_DISABLE_AUTOPLAY_PREVIEWS",
@@ -1154,7 +1159,16 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
 
         # Runtime cache and UI-declutter discovery must be semantic, version-independent,
         # and validated against the full Pinot element contract.
-        self.assertIn("RUNTIME_CACHE_SCHEMA = 12", resolver)
+        self.assertIn("RUNTIME_CACHE_SCHEMA = 14", resolver)
+        self.assertIn("discoverAbrTargets", resolver)
+        self.assertIn("discoverForcedSubtitleTargets", resolver)
+        self.assertIn("SYM_NETFLIX_TRACK_SELECTOR_SELECT_TRACKS_METHOD", resolver)
+        self.assertIn("SYM_SUBTITLE_METADATA_CLASS", resolver)
+        self.assertIn("SYM_TRACK_SELECTOR_INVALIDATE_METHOD", resolver)
+        self.assertIn("NetflixDashChunkSource", resolver)
+        self.assertIn("SYM_DASH_CHUNK_SOURCE_CLASS", resolver)
+        self.assertIn("SYM_EXO_FORMAT_TO_LOG_STRING_METHOD", resolver)
+        self.assertIn("SYM_EXO_BANDWIDTH_METER_GET_ESTIMATE_METHOD", resolver)
         self.assertIn("discoverPauseAdEventClass", resolver)
         self.assertIn("selectPauseAdEventCandidate", resolver)
         self.assertIn("Pause Ads: ", resolver)
@@ -1232,6 +1246,33 @@ class ScarletSafetyAndPrivacyInvariantTests(unittest.TestCase):
         self.assertNotIn("requireSymbol(profile", self.ui_declutter)
         self.assertIn("profile.getClassTarget(", qol_src)
         self.assertNotIn("profile.getSymbol(NetflixRuntimeSymbols.SYM_PLAYER_", qol_src)
+
+        # Playback ABR controller, Stats for Nerds HUD, and Forced Subtitles controller are wired
+        # into QoL engine and adhere strictly to client-side manifest track selection (no DRM/entitlement hooks).
+        abr_src = (HOOKS_DIR / "NetflixPlaybackAbrController.java").read_text(encoding="utf-8")
+        hud_src = (HOOKS_DIR / "NetflixPlaybackStatsHud.java").read_text(encoding="utf-8")
+        forced_subs_src = (HOOKS_DIR / "NetflixForcedSubtitlesController.java").read_text(encoding="utf-8")
+        self.assertIn("NetflixPlaybackAbrController", qol_src)
+        self.assertIn("NetflixPlaybackStatsHud", qol_src)
+        self.assertIn("NetflixForcedSubtitlesController", qol_src)
+        self.assertIn("shouldSuppressSubtitleTrack", forced_subs_src)
+        self.assertIn("filterSelectTracksArrays", forced_subs_src)
+        self.assertIn("SYM_NETFLIX_TRACK_SELECTOR_SELECT_TRACKS_METHOD", forced_subs_src)
+        self.assertIn("SYM_TRACK_SELECTOR_INVALIDATE_METHOD", forced_subs_src)
+        self.assertIn("TAG_TOGGLE_BUTTON", qol_src)
+        self.assertIn("TAG_STATS_HUD", qol_src)
+        self.assertIn("TAG_QUALITY_BUTTON", qol_src)
+        self.assertIn("TAG_QUALITY_MENU", qol_src)
+        self.assertIn("SYM_DASH_CHUNK_SOURCE_CLASS", abr_src)
+        self.assertIn("selectHighestBitrateIndex", abr_src)
+        self.assertIn("selectHighestQualityIndex", abr_src)
+        self.assertIn("selectManualOrFallbackIndex", abr_src)
+        self.assertIn("parseFormatLogString", abr_src)
+        self.assertIn("TAG_TOGGLE_BUTTON", hud_src)
+        self.assertIn("TAG_STATS_HUD", hud_src)
+        self.assertIn("TAG_QUALITY_BUTTON", hud_src)
+        self.assertIn("TAG_QUALITY_MENU", hud_src)
+        self.assertIn("computeQualityPillLayout", hud_src)
 
     def test_runtime_discovery_cache_and_pr_build_artifact(self) -> None:
         self.assertIn('PREF_RUNTIME_DISCOVERY_CACHE = "runtimeDiscoveryCache"', self.scarlet_config)

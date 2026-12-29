@@ -36,6 +36,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -106,6 +107,10 @@ public final class NetflixQolEngine {
                 false,
                 false,
                 false,
+                false,
+                false,
+                false,
+                false,
                 DEFAULT_SUBTITLE_SCALE,
                 DEFAULT_SUBTITLE_OFFSET_DP,
                 false,
@@ -120,6 +125,10 @@ public final class NetflixQolEngine {
         public final boolean rememberPlayerBrightness;
         public final boolean hideContentAdvisory;
         public final boolean hidePlayerThumbs;
+        public final boolean forceHighestBitrate;
+        public final boolean playerQualityPicker;
+        public final boolean statsForNerds;
+        public final boolean disableForcedSubtitles;
         public final boolean subtitleOverrideEnabled;
         public final float subtitleScale;
         public final int subtitleBottomOffsetDp;
@@ -149,6 +158,8 @@ public final class NetflixQolEngine {
                     rememberPlayerBrightness,
                     hideContentAdvisory,
                     false,
+                    false,
+                    false,
                     subtitleOverrideEnabled,
                     subtitleScale,
                     subtitleBottomOffsetDp,
@@ -173,6 +184,120 @@ public final class NetflixQolEngine {
                 boolean disableAutoplayPreviews,
                 String defaultLaunchTab
         ) {
+            this(
+                    autoSkipIntro,
+                    autoSkipRecap,
+                    autoContinueWatching,
+                    postPlayMode,
+                    rememberPlayerBrightness,
+                    hideContentAdvisory,
+                    hidePlayerThumbs,
+                    false,
+                    false,
+                    subtitleOverrideEnabled,
+                    subtitleScale,
+                    subtitleBottomOffsetDp,
+                    subtitleHighContrast,
+                    disableAutoplayPreviews,
+                    defaultLaunchTab
+            );
+        }
+
+        public Config(
+                boolean autoSkipIntro,
+                boolean autoSkipRecap,
+                boolean autoContinueWatching,
+                String postPlayMode,
+                boolean rememberPlayerBrightness,
+                boolean hideContentAdvisory,
+                boolean hidePlayerThumbs,
+                boolean forceHighestBitrate,
+                boolean statsForNerds,
+                boolean subtitleOverrideEnabled,
+                float subtitleScale,
+                int subtitleBottomOffsetDp,
+                boolean subtitleHighContrast,
+                boolean disableAutoplayPreviews,
+                String defaultLaunchTab
+        ) {
+            this(
+                    autoSkipIntro,
+                    autoSkipRecap,
+                    autoContinueWatching,
+                    postPlayMode,
+                    rememberPlayerBrightness,
+                    hideContentAdvisory,
+                    hidePlayerThumbs,
+                    forceHighestBitrate,
+                    false,
+                    statsForNerds,
+                    subtitleOverrideEnabled,
+                    subtitleScale,
+                    subtitleBottomOffsetDp,
+                    subtitleHighContrast,
+                    disableAutoplayPreviews,
+                    defaultLaunchTab
+            );
+        }
+
+        public Config(
+                boolean autoSkipIntro,
+                boolean autoSkipRecap,
+                boolean autoContinueWatching,
+                String postPlayMode,
+                boolean rememberPlayerBrightness,
+                boolean hideContentAdvisory,
+                boolean hidePlayerThumbs,
+                boolean forceHighestBitrate,
+                boolean playerQualityPicker,
+                boolean statsForNerds,
+                boolean subtitleOverrideEnabled,
+                float subtitleScale,
+                int subtitleBottomOffsetDp,
+                boolean subtitleHighContrast,
+                boolean disableAutoplayPreviews,
+                String defaultLaunchTab
+        ) {
+            this(
+                    autoSkipIntro,
+                    autoSkipRecap,
+                    autoContinueWatching,
+                    postPlayMode,
+                    rememberPlayerBrightness,
+                    hideContentAdvisory,
+                    hidePlayerThumbs,
+                    forceHighestBitrate,
+                    playerQualityPicker,
+                    statsForNerds,
+                    false,
+                    subtitleOverrideEnabled,
+                    subtitleScale,
+                    subtitleBottomOffsetDp,
+                    subtitleHighContrast,
+                    disableAutoplayPreviews,
+                    defaultLaunchTab
+            );
+        }
+
+        public Config(
+                boolean autoSkipIntro,
+                boolean autoSkipRecap,
+                boolean autoContinueWatching,
+                String postPlayMode,
+                boolean rememberPlayerBrightness,
+                boolean hideContentAdvisory,
+                boolean hidePlayerThumbs,
+                boolean forceHighestBitrate,
+                boolean playerQualityPicker,
+                boolean statsForNerds,
+                boolean disableForcedSubtitles,
+                boolean subtitleOverrideEnabled,
+                float subtitleScale,
+                int subtitleBottomOffsetDp,
+                boolean subtitleHighContrast,
+                boolean disableAutoplayPreviews,
+                String defaultLaunchTab
+        ) {
             this.autoSkipIntro = autoSkipIntro;
             this.autoSkipRecap = autoSkipRecap;
             this.autoContinueWatching = autoContinueWatching;
@@ -180,6 +305,10 @@ public final class NetflixQolEngine {
             this.rememberPlayerBrightness = rememberPlayerBrightness;
             this.hideContentAdvisory = hideContentAdvisory;
             this.hidePlayerThumbs = hidePlayerThumbs;
+            this.forceHighestBitrate = forceHighestBitrate;
+            this.playerQualityPicker = playerQualityPicker;
+            this.statsForNerds = statsForNerds;
+            this.disableForcedSubtitles = disableForcedSubtitles;
             this.subtitleOverrideEnabled = subtitleOverrideEnabled;
             this.subtitleScale = clampSubtitleScale(subtitleScale);
             this.subtitleBottomOffsetDp = clampSubtitleOffsetDp(subtitleBottomOffsetDp);
@@ -195,6 +324,10 @@ public final class NetflixQolEngine {
                     || !ScarletConfig.POST_PLAY_DEFAULT.equals(postPlayMode);
         }
 
+        public boolean anyPlayerOverlayEnabled() {
+            return statsForNerds || playerQualityPicker;
+        }
+
         public boolean needsPlayerScanLoop() {
             return anyPlayerAutomationEnabled()
                     || rememberPlayerBrightness
@@ -207,6 +340,10 @@ public final class NetflixQolEngine {
                     || rememberPlayerBrightness
                     || hideContentAdvisory
                     || hidePlayerThumbs
+                    || forceHighestBitrate
+                    || playerQualityPicker
+                    || statsForNerds
+                    || disableForcedSubtitles
                     || subtitleOverrideEnabled
                     || disableAutoplayPreviews
                     || isCustomLaunchTabEnabled();
@@ -226,6 +363,10 @@ public final class NetflixQolEngine {
             if (rememberPlayerBrightness) count++;
             if (hideContentAdvisory) count++;
             if (hidePlayerThumbs) count++;
+            if (forceHighestBitrate) count++;
+            if (playerQualityPicker) count++;
+            if (statsForNerds) count++;
+            if (disableForcedSubtitles) count++;
             if (subtitleOverrideEnabled) count++;
             if (disableAutoplayPreviews) count++;
             if (isCustomLaunchTabEnabled()) count++;
@@ -248,6 +389,10 @@ public final class NetflixQolEngine {
                     && rememberPlayerBrightness == that.rememberPlayerBrightness
                     && hideContentAdvisory == that.hideContentAdvisory
                     && hidePlayerThumbs == that.hidePlayerThumbs
+                    && forceHighestBitrate == that.forceHighestBitrate
+                    && playerQualityPicker == that.playerQualityPicker
+                    && statsForNerds == that.statsForNerds
+                    && disableForcedSubtitles == that.disableForcedSubtitles
                     && subtitleOverrideEnabled == that.subtitleOverrideEnabled
                     && Float.compare(subtitleScale, that.subtitleScale) == 0
                     && subtitleBottomOffsetDp == that.subtitleBottomOffsetDp
@@ -266,6 +411,10 @@ public final class NetflixQolEngine {
                     rememberPlayerBrightness,
                     hideContentAdvisory,
                     hidePlayerThumbs,
+                    forceHighestBitrate,
+                    playerQualityPicker,
+                    statsForNerds,
+                    disableForcedSubtitles,
                     subtitleOverrideEnabled,
                     subtitleScale,
                     subtitleBottomOffsetDp,
@@ -533,16 +682,108 @@ public final class NetflixQolEngine {
         return raw.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
     }
 
+    static NetflixPlaybackStatsHud.StatsData toStatsData(
+            NetflixPlaybackAbrController.PlaybackTelemetrySnapshot snap
+    ) {
+        if (snap == null) {
+            return NetflixPlaybackStatsHud.StatsData.EMPTY;
+        }
+        NetflixPlaybackAbrController.ParsedFormat video = snap.videoFormat;
+        NetflixPlaybackAbrController.ParsedFormat audio = snap.audioFormat;
+        boolean effectiveForced = snap.selectionMode != null
+                ? (snap.selectionMode == NetflixPlaybackAbrController.SelectionMode.HIGHEST
+                        || snap.selectionMode == NetflixPlaybackAbrController.SelectionMode.MANUAL)
+                : snap.forcedMaxEnabled;
+        return new NetflixPlaybackStatsHud.StatsData.Builder()
+                .hasSession(snap.hasActiveSession)
+                .videoBitrateBps(snap.videoBitrateBps)
+                .maxVideoBitrateBps(snap.maxAvailableBitrateBps)
+                .aseChosenBitrateBps(snap.aseChosenBitrateBps)
+                .videoWidth(video != null ? video.width : 0)
+                .videoHeight(video != null ? video.height : 0)
+                .maxVideoWidth(snap.maxAvailableWidth)
+                .maxVideoHeight(snap.maxAvailableHeight)
+                .videoFps(video != null ? video.fps : 0f)
+                .videoTrackCount(snap.videoTrackCount)
+                .videoMimeType(video != null ? video.mimeType : "")
+                .videoCodecs(video != null ? video.codecs : "")
+                .audioBitrateBps(audio != null ? audio.bitrate : 0)
+                .audioMimeType(audio != null ? audio.mimeType : "")
+                .audioCodecs(audio != null ? audio.codecs : "")
+                .audioChannels(audio != null ? audio.channels : 0)
+                .audioSampleRate(audio != null ? audio.sampleRate : 0)
+                .audioLanguage(audio != null ? audio.language : "")
+                .bandwidthEstimateBps(snap.bandwidthEstimateBps)
+                .bufferedDurationMs(snap.getBufferedDurationMs())
+                .isLive(snap.isLive)
+                .forcedMaxEnabled(effectiveForced)
+                .activelyOverrodeAse(snap.activelyOverrodeAse)
+                .bypassedCapKbps(snap.bypassedCapKbps)
+                .build();
+    }
+
+    static int extractTopBarActionsCount(List<Object> args) {
+        if (args == null || args.isEmpty()) {
+            return 0;
+        }
+        if (args.size() > 3 && args.get(3) instanceof Collection) {
+            return ((Collection<?>) args.get(3)).size();
+        }
+        for (Object arg : args) {
+            if (arg instanceof Collection) {
+                return ((Collection<?>) arg).size();
+            }
+        }
+        return 0;
+    }
+
+    static boolean computeStatsControlsVisible(
+            List<Object> uiStateArgs,
+            boolean hasTopBarSnapshot,
+            boolean topBarVisible
+    ) {
+        if (uiStateArgs == null) {
+            return hasTopBarSnapshot && topBarVisible;
+        }
+        boolean controlsDisplaying = (uiStateArgs.size() > 1 && uiStateArgs.get(1) instanceof Boolean)
+                ? (Boolean) uiStateArgs.get(1)
+                : topBarVisible;
+        boolean controlsLocked = uiStateArgs.size() > 2
+                && uiStateArgs.get(2) instanceof Boolean
+                && (Boolean) uiStateArgs.get(2);
+        boolean isPlayerLoading = uiStateArgs.size() > 20
+                && uiStateArgs.get(20) instanceof Boolean
+                && (Boolean) uiStateArgs.get(20);
+        if (controlsLocked || isPlayerLoading) {
+            return false;
+        }
+        return hasTopBarSnapshot ? (controlsDisplaying && topBarVisible) : controlsDisplaying;
+    }
+
     // -------------------------------------------------------------------------
     // Runtime hook instance state (per-feature lazy hooks; zero hot View hooks)
     // -------------------------------------------------------------------------
 
+    private static final class TopBarStateInfo {
+        final boolean visible;
+        final int actionsCount;
+
+        TopBarStateInfo(boolean visible, int actionsCount) {
+            this.visible = visible;
+            this.actionsCount = actionsCount;
+        }
+    }
+
     private final XposedModule module;
     private final ClassLoader classLoader;
     private final String apkPath;
+    private final NetflixPlaybackAbrController abrController;
+    private final NetflixForcedSubtitlesController forcedSubtitlesController;
+    private final NetflixPlaybackStatsHud statsHud;
     private final AtomicLong eventCounter = new AtomicLong();
     private final List<XposedInterface.HookHandle> lifecycleHandles = new ArrayList<>();
     private final List<XposedInterface.HookHandle> playerUiAutomationHandles = new ArrayList<>();
+    private final List<XposedInterface.HookHandle> topBarStateHandles = new ArrayList<>();
     private final List<XposedInterface.HookHandle> thumbsHandles = new ArrayList<>();
     private final List<XposedInterface.HookHandle> advisoryHandles = new ArrayList<>();
     private final List<XposedInterface.HookHandle> brightnessHandles = new ArrayList<>();
@@ -550,6 +791,8 @@ public final class NetflixQolEngine {
     private final List<XposedInterface.HookHandle> browsePreviewHandles = new ArrayList<>();
     private final Map<PlayerActionKind, Long> lastActionTriggerMs = new ConcurrentHashMap<>();
     private final Map<View, String> appliedSubtitleStyleStamp = new WeakHashMap<>();
+    private final Map<Object, TopBarStateInfo> topBarStateCache =
+            Collections.synchronizedMap(new WeakHashMap<>());
     private final AtomicBoolean coldLaunchTabApplied = new AtomicBoolean(false);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -562,6 +805,9 @@ public final class NetflixQolEngine {
     private volatile boolean playerScanActive;
     private volatile long playerResumeUptimeMs;
     private volatile float lastObservedPlayerBrightness = -1.0f;
+    private volatile boolean hasLatestTopBarState;
+    private volatile boolean latestTopBarVisible;
+    private volatile int latestTopBarActionsCount;
 
     private final Runnable playerScanTick = new Runnable() {
         @Override
@@ -614,17 +860,98 @@ public final class NetflixQolEngine {
         this.module = module;
         this.classLoader = classLoader;
         this.apkPath = apkPath;
+        this.abrController = new NetflixPlaybackAbrController(module);
+        this.forcedSubtitlesController = new NetflixForcedSubtitlesController(module);
+        this.statsHud = new NetflixPlaybackStatsHud(
+                () -> toStatsData(abrController.captureSnapshot()));
+        this.statsHud.setQualityController(buildQualityController());
         this.runtimeTargets = profile;
         this.runtimeTargetsExplicitlySet = runtimeTargetsExplicitlySet;
+        if (profile != null) {
+            this.abrController.setRuntimeTargets(profile);
+            this.forcedSubtitlesController.setRuntimeTargets(profile);
+        }
     }
 
-    void setDebugLogging(boolean debugLogging) {
+    private NetflixPlaybackStatsHud.QualityController buildQualityController() {
+        return new NetflixPlaybackStatsHud.QualityController() {
+            @Override
+            public List<NetflixPlaybackStatsHud.QualityOption> getAvailableTracks() {
+                List<NetflixPlaybackAbrController.QualityTrack> raw =
+                        abrController.getAvailableVideoTracks();
+                if (raw.isEmpty()) {
+                    return Collections.emptyList();
+                }
+                List<NetflixPlaybackStatsHud.QualityOption> out = new ArrayList<>(raw.size());
+                for (NetflixPlaybackAbrController.QualityTrack track : raw) {
+                    out.add(new NetflixPlaybackStatsHud.QualityOption(
+                            track.index,
+                            track.width,
+                            track.height,
+                            track.bitrateBps,
+                            track.fps,
+                            NetflixPlaybackStatsHud.formatShortCodecFamily(
+                                    track.mimeType, track.codecs),
+                            track.excluded
+                    ));
+                }
+                return Collections.unmodifiableList(out);
+            }
+
+            @Override
+            public String getCurrentMode() {
+                return abrController.getEffectiveSelectionMode().name();
+            }
+
+            @Override
+            public int getManualTrackIndex() {
+                return abrController.getManualTrackIndex();
+            }
+
+            @Override
+            public void selectAuto() {
+                abrController.setSessionSelection(
+                        NetflixPlaybackAbrController.SelectionMode.AUTO, -1);
+            }
+
+            @Override
+            public void selectHighest() {
+                abrController.setSessionSelection(
+                        NetflixPlaybackAbrController.SelectionMode.HIGHEST, -1);
+            }
+
+            @Override
+            public void selectTrack(int index) {
+                abrController.setSessionSelection(
+                        NetflixPlaybackAbrController.SelectionMode.MANUAL, index);
+            }
+        };
+    }
+
+    synchronized void setDebugLogging(boolean debugLogging) {
         this.debugLogging = debugLogging;
+        Config current = config;
+        if (enabled && current != null
+                && (current.forceHighestBitrate
+                        || current.statsForNerds
+                        || current.playerQualityPicker)) {
+            abrController.reconfigure(
+                    current.forceHighestBitrate,
+                    current.statsForNerds,
+                    current.playerQualityPicker,
+                    debugLogging
+            );
+        }
+        if (enabled && current != null && current.disableForcedSubtitles) {
+            forcedSubtitlesController.reconfigure(true, debugLogging);
+        }
     }
 
     synchronized void setRuntimeTargets(NetflixRuntimeTargets targets) {
         this.runtimeTargets = targets;
         this.runtimeTargetsExplicitlySet = true;
+        abrController.setRuntimeTargets(targets);
+        forcedSubtitlesController.setRuntimeTargets(targets);
         if (enabled) {
             reconcileHooks();
         }
@@ -641,6 +968,11 @@ public final class NetflixQolEngine {
         }
     }
 
+    synchronized void reconfigure(Config nextConfig, boolean debugLogging) {
+        this.debugLogging = debugLogging;
+        updateConfig(nextConfig);
+    }
+
     synchronized void enable() {
         enabled = true;
         reconcileHooks();
@@ -651,11 +983,20 @@ public final class NetflixQolEngine {
         stopPlayerScanLoop();
         unhookAll(lifecycleHandles);
         unhookAll(playerUiAutomationHandles);
+        unhookAll(topBarStateHandles);
         unhookAll(thumbsHandles);
         unhookAll(advisoryHandles);
         unhookAll(brightnessHandles);
         unhookAll(captioningHandles);
         unhookAll(browsePreviewHandles);
+        abrController.disable();
+        forcedSubtitlesController.disable();
+        statsHud.setEnabled(false);
+        statsHud.setQualityPickerEnabled(false);
+        topBarStateCache.clear();
+        hasLatestTopBarState = false;
+        latestTopBarVisible = false;
+        latestTopBarActionsCount = 0;
     }
 
     private NetflixRuntimeTargets resolveRuntimeTargets() {
@@ -706,8 +1047,10 @@ public final class NetflixQolEngine {
             }
         }
 
-        // 2. Native Compose PlayerUiState automation hooks (Skip Intro/Recap, Interrupter, Post-Play, Advisory)
-        if (current.anyPlayerAutomationEnabled() || current.hideContentAdvisory) {
+        // 2. Native Compose PlayerUiState hooks (Skip Intro/Recap, Interrupter, Post-Play, Advisory, Stats/Quality controls sync)
+        if (current.anyPlayerAutomationEnabled()
+                || current.hideContentAdvisory
+                || current.anyPlayerOverlayEnabled()) {
             if (playerUiAutomationHandles.isEmpty()) {
                 List<XposedInterface.HookHandle> pending = new ArrayList<>();
                 try {
@@ -723,7 +1066,24 @@ public final class NetflixQolEngine {
             unhookAll(playerUiAutomationHandles);
         }
 
-        // 3. Native Hide Player Thumbs / Rating hooks (PlayerTopBarState + NextEpisodeSeamless)
+        // 3a. Shared PlayerTopBarState hook (coexists cleanly between hidePlayerThumbs, statsForNerds & playerQualityPicker)
+        if (current.hidePlayerThumbs || current.anyPlayerOverlayEnabled()) {
+            if (topBarStateHandles.isEmpty()) {
+                List<XposedInterface.HookHandle> pending = new ArrayList<>();
+                try {
+                    installPlayerTopBarStateHooks(pending, profile);
+                    topBarStateHandles.addAll(pending);
+                } catch (Throwable error) {
+                    unhookAll(pending);
+                    debugLog(Log.WARN, "Optional PlayerTopBarState hooks skipped: "
+                            + error.getClass().getSimpleName());
+                }
+            }
+        } else if (!topBarStateHandles.isEmpty()) {
+            unhookAll(topBarStateHandles);
+        }
+
+        // 3b. Native Hide Player Thumbs / Rating hook on NextEpisodeSeamless
         if (current.hidePlayerThumbs) {
             if (thumbsHandles.isEmpty()) {
                 List<XposedInterface.HookHandle> pending = new ArrayList<>();
@@ -807,6 +1167,32 @@ public final class NetflixQolEngine {
         } else if (!browsePreviewHandles.isEmpty()) {
             unhookAll(browsePreviewHandles);
         }
+
+        // 8. Playback ABR controller (Force Highest Bitrate, Stats telemetry & Quality Picker)
+        abrController.reconfigure(
+                current.forceHighestBitrate,
+                current.statsForNerds,
+                current.playerQualityPicker,
+                debugLogging
+        );
+
+        // 8b. Forced-narrative subtitle suppressor (ExoPlayer TrackSelector boundary)
+        forcedSubtitlesController.reconfigure(current.disableForcedSubtitles, debugLogging);
+
+        // 9. Stats for Nerds HUD & Quality Picker overlays
+        statsHud.setEnabled(current.statsForNerds);
+        statsHud.setQualityPickerEnabled(current.playerQualityPicker);
+        if (current.anyPlayerOverlayEnabled()) {
+            Activity resumed = resumedActivityRef.get();
+            if (resumed != null && isVideoPlayerActivity(resumed)) {
+                statsHud.onPlayerActivityResumed(resumed);
+            }
+        } else {
+            topBarStateCache.clear();
+            hasLatestTopBarState = false;
+            latestTopBarVisible = false;
+            latestTopBarActionsCount = 0;
+        }
     }
 
     private void installActivityLifecycleHooks(List<XposedInterface.HookHandle> pending)
@@ -827,10 +1213,31 @@ public final class NetflixQolEngine {
         pending.add(module.hook(onPause).intercept(chain -> {
             Object target = chain.getThisObject();
             if (target instanceof Activity) {
+                Activity activity = (Activity) target;
                 Activity current = resumedActivityRef.get();
-                if (current == target) {
+                if (current == activity) {
                     resumedActivityRef = new WeakReference<>(null);
                     stopPlayerScanLoop();
+                }
+                if (isVideoPlayerActivity(activity)) {
+                    statsHud.onPlayerActivityPaused(activity);
+                }
+            }
+            return chain.proceed();
+        }));
+
+        Method onDestroy = Activity.class.getDeclaredMethod("onDestroy");
+        pending.add(module.hook(onDestroy).intercept(chain -> {
+            Object target = chain.getThisObject();
+            if (target instanceof Activity) {
+                Activity activity = (Activity) target;
+                Activity current = resumedActivityRef.get();
+                if (current == activity) {
+                    resumedActivityRef = new WeakReference<>(null);
+                    stopPlayerScanLoop();
+                }
+                if (isVideoPlayerActivity(activity)) {
+                    statsHud.onPlayerActivityDestroyed(activity);
                 }
             }
             return chain.proceed();
@@ -844,6 +1251,9 @@ public final class NetflixQolEngine {
         }
         if (isVideoPlayerActivity(activity)) {
             playerResumeUptimeMs = SystemClock.uptimeMillis();
+            if (current.anyPlayerOverlayEnabled()) {
+                statsHud.onPlayerActivityResumed(activity);
+            }
             if (current.rememberPlayerBrightness) {
                 restoreSavedPlayerBrightness(activity);
                 // Netflix's Compose brightness controller often applies its initial level
@@ -919,6 +1329,13 @@ public final class NetflixQolEngine {
                 || depth > MAX_VIEW_SCAN_DEPTH
                 || visited[0] >= MAX_VIEW_SCAN_NODES
                 || node.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        Object viewTag = node.getTag();
+        if (NetflixPlaybackStatsHud.TAG_TOGGLE_BUTTON.equals(viewTag)
+                || NetflixPlaybackStatsHud.TAG_STATS_HUD.equals(viewTag)
+                || NetflixPlaybackStatsHud.TAG_QUALITY_BUTTON.equals(viewTag)
+                || NetflixPlaybackStatsHud.TAG_QUALITY_MENU.equals(viewTag)) {
             return;
         }
         visited[0]++;
@@ -1436,9 +1853,6 @@ public final class NetflixQolEngine {
                 }
                 final int advisoryParamIdx = findParamIndexByType(ptypes, advisoryModelClass);
                 final int sinkParamIdx = resolveEventSinkParamIndex(ptypes);
-                if (sinkParamIdx < 0) {
-                    continue;
-                }
                 hookedCtors++;
                 pending.add(module.hook(ctor).intercept(chain -> {
                     Config current = config;
@@ -1454,6 +1868,7 @@ public final class NetflixQolEngine {
                             logBounded("advisory_cleared_in_player_ui_state");
                         }
                         if (current.anyPlayerAutomationEnabled()
+                                && sinkParamIdx >= 0
                                 && sinkParamIdx < argList.size()
                                 && argList.get(sinkParamIdx) != null) {
                             Object eventSink = argList.get(sinkParamIdx);
@@ -1494,6 +1909,19 @@ public final class NetflixQolEngine {
                                     }
                                 }
                             }
+                        }
+                        if (current.anyPlayerOverlayEnabled()) {
+                            Object topBarObj = !argList.isEmpty() ? argList.get(0) : null;
+                            TopBarStateInfo topBarInfo =
+                                    topBarObj != null ? topBarStateCache.get(topBarObj) : null;
+                            boolean hasTopBar = topBarInfo != null || hasLatestTopBarState;
+                            boolean topBarVisible = topBarInfo != null
+                                    ? topBarInfo.visible : latestTopBarVisible;
+                            int actionsCount = topBarInfo != null
+                                    ? topBarInfo.actionsCount : latestTopBarActionsCount;
+                            boolean controlsVisible = computeStatsControlsVisible(
+                                    argList, hasTopBar, topBarVisible);
+                            statsHud.onPlayerControlsState(controlsVisible, actionsCount);
                         }
                     }
                     return mutatedArgs != null ? chain.proceed(mutatedArgs) : chain.proceed();
@@ -1650,6 +2078,78 @@ public final class NetflixQolEngine {
         return false;
     }
 
+    private void installPlayerTopBarStateHooks(
+            List<XposedInterface.HookHandle> pending,
+            NetflixRuntimeTargets profile
+    ) {
+        Class<?> topBarStateClass = loadOptionalClass(
+                profile, NetflixRuntimeSymbols.SYM_PLAYER_TOP_BAR_STATE_CLASS);
+        if (topBarStateClass == null) {
+            return;
+        }
+        Class<?> thumbsInputClass = loadOptionalClass(
+                profile, NetflixRuntimeSymbols.SYM_PLAYER_THUMBS_INPUT_CLASS);
+        int hooked = 0;
+        for (Constructor<?> ctor : selectPrimaryConstructors(topBarStateClass)) {
+            final int thumbsParamIdx = findParamIndexByType(
+                    ctor.getParameterTypes(), thumbsInputClass);
+            hooked++;
+            pending.add(module.hook(ctor).intercept(chain -> {
+                Config current = config;
+                List<Object> argList = chain.getArgs();
+                boolean shouldMutateThumbs = enabled
+                        && current != null
+                        && current.hidePlayerThumbs
+                        && thumbsParamIdx >= 0
+                        && argList != null
+                        && thumbsParamIdx < argList.size()
+                        && argList.get(thumbsParamIdx) != null;
+
+                boolean trackStats = enabled
+                        && current != null
+                        && current.anyPlayerOverlayEnabled()
+                        && argList != null;
+                boolean topBarVisible = false;
+                int actionsCount = 0;
+                if (trackStats) {
+                    topBarVisible = !argList.isEmpty()
+                            && argList.get(0) instanceof Boolean
+                            && (Boolean) argList.get(0);
+                    actionsCount = extractTopBarActionsCount(argList);
+                    latestTopBarVisible = topBarVisible;
+                    latestTopBarActionsCount = actionsCount;
+                    hasLatestTopBarState = true;
+                }
+
+                Object result;
+                if (shouldMutateThumbs) {
+                    Object[] copy = argList.toArray();
+                    copy[thumbsParamIdx] = null;
+                    logBounded("player_thumbs_hidden=" + topBarStateClass.getSimpleName());
+                    result = chain.proceed(copy);
+                } else {
+                    result = chain.proceed();
+                }
+
+                if (trackStats) {
+                    Object instance = chain.getThisObject();
+                    if (instance != null) {
+                        topBarStateCache.put(
+                                instance, new TopBarStateInfo(topBarVisible, actionsCount));
+                    }
+                    if (playerUiAutomationHandles.isEmpty()) {
+                        statsHud.onPlayerControlsState(topBarVisible, actionsCount);
+                    }
+                }
+                return result;
+            }));
+        }
+        if (hooked == 0) {
+            debugLog(Log.WARN, "PlayerTopBarState matched 0 primary constructors on "
+                    + topBarStateClass.getName());
+        }
+    }
+
     private void installHidePlayerThumbsHooks(
             List<XposedInterface.HookHandle> pending,
             NetflixRuntimeTargets profile
@@ -1661,50 +2161,40 @@ public final class NetflixQolEngine {
                     + NetflixRuntimeSymbols.SYM_PLAYER_THUMBS_INPUT_CLASS);
             return;
         }
-        String[] targetKeys = new String[]{
-                NetflixRuntimeSymbols.SYM_PLAYER_TOP_BAR_STATE_CLASS,
-                NetflixRuntimeSymbols.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS
-        };
-        int totalHooked = 0;
-        for (String key : targetKeys) {
-            Class<?> targetClass = loadOptionalClass(profile, key);
-            if (targetClass == null) {
+        Class<?> targetClass = loadOptionalClass(
+                profile, NetflixRuntimeSymbols.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS);
+        if (targetClass == null) {
+            return;
+        }
+        int hookedForTarget = 0;
+        for (Constructor<?> ctor : selectPrimaryConstructors(targetClass)) {
+            final int thumbsParamIdx = findParamIndexByType(
+                    ctor.getParameterTypes(), thumbsInputClass);
+            if (thumbsParamIdx < 0) {
                 continue;
             }
-            int hookedForTarget = 0;
-            for (Constructor<?> ctor : selectPrimaryConstructors(targetClass)) {
-                final int thumbsParamIdx = findParamIndexByType(
-                        ctor.getParameterTypes(), thumbsInputClass);
-                if (thumbsParamIdx < 0) {
-                    continue;
+            hookedForTarget++;
+            pending.add(module.hook(ctor).intercept(chain -> {
+                Config current = config;
+                List<Object> argList = chain.getArgs();
+                if (enabled
+                        && current != null
+                        && current.hidePlayerThumbs
+                        && argList != null
+                        && thumbsParamIdx < argList.size()
+                        && argList.get(thumbsParamIdx) != null) {
+                    Object[] copy = argList.toArray();
+                    copy[thumbsParamIdx] = null;
+                    logBounded("player_thumbs_hidden=" + targetClass.getSimpleName());
+                    return chain.proceed(copy);
                 }
-                hookedForTarget++;
-                totalHooked++;
-                pending.add(module.hook(ctor).intercept(chain -> {
-                    Config current = config;
-                    List<Object> argList = chain.getArgs();
-                    if (enabled
-                            && current != null
-                            && current.hidePlayerThumbs
-                            && argList != null
-                            && thumbsParamIdx < argList.size()
-                            && argList.get(thumbsParamIdx) != null) {
-                        Object[] copy = argList.toArray();
-                        copy[thumbsParamIdx] = null;
-                        logBounded("player_thumbs_hidden=" + targetClass.getSimpleName());
-                        return chain.proceed(copy);
-                    }
-                    return chain.proceed();
-                }));
-            }
-            if (hookedForTarget == 0) {
-                debugLog(Log.WARN, "hidePlayerThumbs found 0 constructors taking "
-                        + thumbsInputClass.getName() + " on " + key);
-            }
+                return chain.proceed();
+            }));
         }
-        if (totalHooked == 0) {
-            debugLog(Log.WARN, "hidePlayerThumbs installed 0 hooks for profile "
-                    + "runtime-discovered" + " (" + 0 + ")");
+        if (hookedForTarget == 0) {
+            debugLog(Log.WARN, "hidePlayerThumbs found 0 constructors taking "
+                    + thumbsInputClass.getName() + " on "
+                    + NetflixRuntimeSymbols.SYM_PLAYER_NEXT_EPISODE_SEAMLESS_CLASS);
         }
     }
 

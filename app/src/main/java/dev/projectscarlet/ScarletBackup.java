@@ -44,6 +44,10 @@ public final class ScarletBackup {
         public final boolean rememberPlayerBrightness;
         public final boolean hideContentAdvisory;
         public final boolean hidePlayerThumbs;
+        public final boolean forceHighestBitrate;
+        public final boolean playerQualityPicker;
+        public final boolean statsForNerds;
+        public final boolean disableForcedSubtitles;
         public final boolean subtitleOverrideEnabled;
         public final float subtitleScale;
         public final int subtitleBottomOffsetDp;
@@ -119,6 +123,135 @@ public final class ScarletBackup {
                 String customMappingJson,
                 List<CustomThemeStore.SavedTheme> savedThemes
         ) {
+            this(
+                    schemaVersion,
+                    blockVideoAds, blockPauseAds, enableCustomTheme, customThemeCss,
+                    hideGames, hideClips, hideBillboard, hideNewAndHot, hidePromoRows, hideTopTenRows,
+                    autoSkipIntro, autoSkipRecap, autoContinueWatching, postPlayMode,
+                    rememberPlayerBrightness, hideContentAdvisory, hidePlayerThumbs,
+                    false, false,
+                    subtitleOverrideEnabled, subtitleScale, subtitleBottomOffsetDp, subtitleHighContrast,
+                    disableAutoplayPreviews, defaultLaunchTab, customMappingJson, savedThemes
+            );
+        }
+
+        public Snapshot(
+                int schemaVersion,
+                boolean blockVideoAds,
+                boolean blockPauseAds,
+                boolean enableCustomTheme,
+                String customThemeCss,
+                boolean hideGames,
+                boolean hideClips,
+                boolean hideBillboard,
+                boolean hideNewAndHot,
+                boolean hidePromoRows,
+                boolean hideTopTenRows,
+                boolean autoSkipIntro,
+                boolean autoSkipRecap,
+                boolean autoContinueWatching,
+                String postPlayMode,
+                boolean rememberPlayerBrightness,
+                boolean hideContentAdvisory,
+                boolean hidePlayerThumbs,
+                boolean forceHighestBitrate,
+                boolean statsForNerds,
+                boolean subtitleOverrideEnabled,
+                float subtitleScale,
+                int subtitleBottomOffsetDp,
+                boolean subtitleHighContrast,
+                boolean disableAutoplayPreviews,
+                String defaultLaunchTab,
+                String customMappingJson,
+                List<CustomThemeStore.SavedTheme> savedThemes
+        ) {
+            this(
+                    schemaVersion,
+                    blockVideoAds, blockPauseAds, enableCustomTheme, customThemeCss,
+                    hideGames, hideClips, hideBillboard, hideNewAndHot, hidePromoRows, hideTopTenRows,
+                    autoSkipIntro, autoSkipRecap, autoContinueWatching, postPlayMode,
+                    rememberPlayerBrightness, hideContentAdvisory, hidePlayerThumbs,
+                    forceHighestBitrate, false, statsForNerds,
+                    subtitleOverrideEnabled, subtitleScale, subtitleBottomOffsetDp, subtitleHighContrast,
+                    disableAutoplayPreviews, defaultLaunchTab, customMappingJson, savedThemes
+            );
+        }
+
+        public Snapshot(
+                int schemaVersion,
+                boolean blockVideoAds,
+                boolean blockPauseAds,
+                boolean enableCustomTheme,
+                String customThemeCss,
+                boolean hideGames,
+                boolean hideClips,
+                boolean hideBillboard,
+                boolean hideNewAndHot,
+                boolean hidePromoRows,
+                boolean hideTopTenRows,
+                boolean autoSkipIntro,
+                boolean autoSkipRecap,
+                boolean autoContinueWatching,
+                String postPlayMode,
+                boolean rememberPlayerBrightness,
+                boolean hideContentAdvisory,
+                boolean hidePlayerThumbs,
+                boolean forceHighestBitrate,
+                boolean playerQualityPicker,
+                boolean statsForNerds,
+                boolean subtitleOverrideEnabled,
+                float subtitleScale,
+                int subtitleBottomOffsetDp,
+                boolean subtitleHighContrast,
+                boolean disableAutoplayPreviews,
+                String defaultLaunchTab,
+                String customMappingJson,
+                List<CustomThemeStore.SavedTheme> savedThemes
+        ) {
+            this(
+                    schemaVersion,
+                    blockVideoAds, blockPauseAds, enableCustomTheme, customThemeCss,
+                    hideGames, hideClips, hideBillboard, hideNewAndHot, hidePromoRows, hideTopTenRows,
+                    autoSkipIntro, autoSkipRecap, autoContinueWatching, postPlayMode,
+                    rememberPlayerBrightness, hideContentAdvisory, hidePlayerThumbs,
+                    forceHighestBitrate, playerQualityPicker, statsForNerds, false,
+                    subtitleOverrideEnabled, subtitleScale, subtitleBottomOffsetDp, subtitleHighContrast,
+                    disableAutoplayPreviews, defaultLaunchTab, customMappingJson, savedThemes
+            );
+        }
+
+        public Snapshot(
+                int schemaVersion,
+                boolean blockVideoAds,
+                boolean blockPauseAds,
+                boolean enableCustomTheme,
+                String customThemeCss,
+                boolean hideGames,
+                boolean hideClips,
+                boolean hideBillboard,
+                boolean hideNewAndHot,
+                boolean hidePromoRows,
+                boolean hideTopTenRows,
+                boolean autoSkipIntro,
+                boolean autoSkipRecap,
+                boolean autoContinueWatching,
+                String postPlayMode,
+                boolean rememberPlayerBrightness,
+                boolean hideContentAdvisory,
+                boolean hidePlayerThumbs,
+                boolean forceHighestBitrate,
+                boolean playerQualityPicker,
+                boolean statsForNerds,
+                boolean disableForcedSubtitles,
+                boolean subtitleOverrideEnabled,
+                float subtitleScale,
+                int subtitleBottomOffsetDp,
+                boolean subtitleHighContrast,
+                boolean disableAutoplayPreviews,
+                String defaultLaunchTab,
+                String customMappingJson,
+                List<CustomThemeStore.SavedTheme> savedThemes
+        ) {
             this.schemaVersion = schemaVersion;
             this.blockVideoAds = blockVideoAds;
             this.blockPauseAds = blockPauseAds;
@@ -137,6 +270,10 @@ public final class ScarletBackup {
             this.rememberPlayerBrightness = rememberPlayerBrightness;
             this.hideContentAdvisory = hideContentAdvisory;
             this.hidePlayerThumbs = hidePlayerThumbs;
+            this.forceHighestBitrate = forceHighestBitrate;
+            this.playerQualityPicker = playerQualityPicker;
+            this.statsForNerds = statsForNerds;
+            this.disableForcedSubtitles = disableForcedSubtitles;
             this.subtitleOverrideEnabled = subtitleOverrideEnabled;
             this.subtitleScale = NetflixQolEngine.clampSubtitleScale(subtitleScale);
             this.subtitleBottomOffsetDp =
@@ -193,6 +330,8 @@ public final class ScarletBackup {
                     false, false, false, false, false, false,
                     false, false, false, ScarletConfig.POST_PLAY_DEFAULT,
                     false, false, false,
+                    false, false, false, false,
+                    false,
                     NetflixQolEngine.DEFAULT_SUBTITLE_SCALE,
                     NetflixQolEngine.DEFAULT_SUBTITLE_OFFSET_DP,
                     false,
@@ -221,6 +360,10 @@ public final class ScarletBackup {
                 remotePrefs.getBoolean(ScarletConfig.PREF_REMEMBER_PLAYER_BRIGHTNESS, false),
                 remotePrefs.getBoolean(ScarletConfig.PREF_HIDE_CONTENT_ADVISORY, false),
                 remotePrefs.getBoolean(ScarletConfig.PREF_HIDE_PLAYER_THUMBS, false),
+                remotePrefs.getBoolean(ScarletConfig.PREF_FORCE_HIGHEST_BITRATE, false),
+                remotePrefs.getBoolean(ScarletConfig.PREF_PLAYER_QUALITY_PICKER, false),
+                remotePrefs.getBoolean(ScarletConfig.PREF_STATS_FOR_NERDS, false),
+                remotePrefs.getBoolean(ScarletConfig.PREF_DISABLE_FORCED_SUBTITLES, false),
                 remotePrefs.getBoolean(ScarletConfig.PREF_SUBTITLE_OVERRIDE_ENABLED, false),
                 remotePrefs.getFloat(
                         ScarletConfig.PREF_SUBTITLE_SCALE,
@@ -270,6 +413,18 @@ public final class ScarletBackup {
                             ScarletConfig.PREF_HIDE_PLAYER_THUMBS,
                             snapshot.hidePlayerThumbs)
                     .putBoolean(
+                            ScarletConfig.PREF_FORCE_HIGHEST_BITRATE,
+                            snapshot.forceHighestBitrate)
+                    .putBoolean(
+                            ScarletConfig.PREF_PLAYER_QUALITY_PICKER,
+                            snapshot.playerQualityPicker)
+                    .putBoolean(
+                            ScarletConfig.PREF_STATS_FOR_NERDS,
+                            snapshot.statsForNerds)
+                    .putBoolean(
+                            ScarletConfig.PREF_DISABLE_FORCED_SUBTITLES,
+                            snapshot.disableForcedSubtitles)
+                    .putBoolean(
                             ScarletConfig.PREF_SUBTITLE_OVERRIDE_ENABLED,
                             snapshot.subtitleOverrideEnabled)
                     .putFloat(ScarletConfig.PREF_SUBTITLE_SCALE, snapshot.subtitleScale)
@@ -318,6 +473,10 @@ public final class ScarletBackup {
         appendBoolField(sb, "rememberPlayerBrightness", s.rememberPlayerBrightness, true);
         appendBoolField(sb, "hideContentAdvisory", s.hideContentAdvisory, true);
         appendBoolField(sb, "hidePlayerThumbs", s.hidePlayerThumbs, true);
+        appendBoolField(sb, "forceHighestBitrate", s.forceHighestBitrate, true);
+        appendBoolField(sb, "playerQualityPicker", s.playerQualityPicker, true);
+        appendBoolField(sb, "statsForNerds", s.statsForNerds, true);
+        appendBoolField(sb, "disableForcedSubtitles", s.disableForcedSubtitles, true);
         appendBoolField(sb, "subtitleOverrideEnabled", s.subtitleOverrideEnabled, true);
         sb.append("    \"subtitleScale\": ")
                 .append(String.format(Locale.US, "%.2f", s.subtitleScale))
@@ -433,6 +592,10 @@ public final class ScarletBackup {
                 asBoolean(settings.get("rememberPlayerBrightness"), false),
                 asBoolean(settings.get("hideContentAdvisory"), false),
                 asBoolean(settings.get("hidePlayerThumbs"), false),
+                asBoolean(settings.get("forceHighestBitrate"), false),
+                asBoolean(settings.get("playerQualityPicker"), false),
+                asBoolean(settings.get("statsForNerds"), false),
+                asBoolean(settings.get("disableForcedSubtitles"), false),
                 asBoolean(settings.get("subtitleOverrideEnabled"), false),
                 asFloat(settings.get("subtitleScale"), NetflixQolEngine.DEFAULT_SUBTITLE_SCALE),
                 asInt(

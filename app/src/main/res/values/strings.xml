@@ -322,6 +322,14 @@
     <string name="toggle_hide_advisory_subtitle">Hides the top-left content advisory overlay at the start of episodes</string>
     <string name="toggle_hide_player_thumbs_title">Hide Player Thumbs &amp; Rating</string>
     <string name="toggle_hide_player_thumbs_subtitle">Removes the Thumbs rating buttons next to the episode title so titles stay on one line</string>
+    <string name="toggle_force_highest_bitrate_title">Force Highest Bitrate</string>
+    <string name="toggle_force_highest_bitrate_subtitle">Locks playback to the highest resolution and bitrate available in your plan\'s stream manifest (may increase data use)</string>
+    <string name="toggle_player_quality_picker_title">Player Quality Picker</string>
+    <string name="toggle_player_quality_picker_subtitle">Adds a subtle quality selector to player controls (hidden during playback) to choose any resolution/bitrate sent by the server</string>
+    <string name="toggle_stats_for_nerds_title">Stats for Nerds</string>
+    <string name="toggle_stats_for_nerds_subtitle">Adds a subtle stats icon to player controls (hidden during playback) for live bitrate, codec, bandwidth &amp; buffer HUD</string>
+    <string name="toggle_disable_forced_subtitles_title">Disable Forced Subtitles</string>
+    <string name="toggle_disable_forced_subtitles_subtitle">Hides automatic forced-narrative subtitle translations (e.g. on-screen signs/locations on dubbed audio) while keeping manual subtitles working</string>
     <string name="toggle_subtitle_override_title">Custom Subtitle Styling</string>
     <string name="toggle_subtitle_override_subtitle">Override subtitle font scale, vertical offset, and contrast inside Netflix</string>
     <string name="subtitle_scale_label">Subtitle Font Scale: %1$d%%</string>

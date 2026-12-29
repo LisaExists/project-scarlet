@@ -2,6 +2,7 @@ package dev.projectscarlet.hooks;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -10,6 +11,8 @@ import dev.projectscarlet.ScarletConfig;
 import org.junit.Test;
 
 import java.lang.reflect.Constructor;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -23,6 +26,11 @@ public final class NetflixQolEngineTest {
         assertFalse(empty.anyEnabled());
         assertFalse(empty.anyPlayerAutomationEnabled());
         assertFalse(empty.isCustomLaunchTabEnabled());
+        assertFalse(empty.forceHighestBitrate);
+        assertFalse(empty.playerQualityPicker);
+        assertFalse(empty.statsForNerds);
+        assertFalse(empty.disableForcedSubtitles);
+        assertFalse(empty.anyPlayerOverlayEnabled());
         assertEquals(0, empty.activeFeatureCount());
         assertEquals(ScarletConfig.POST_PLAY_DEFAULT, empty.postPlayMode);
         assertEquals(ScarletConfig.LAUNCH_TAB_DEFAULT, empty.defaultLaunchTab);
@@ -284,5 +292,150 @@ public final class NetflixQolEngineTest {
                         ctor.getParameterTypes()));
             }
         }
+    }
+
+    @Test
+    public void forceHighestBitrateAndStatsForNerdsConfigAndTelemetryAdapterWork() {
+        NetflixQolEngine.Config abrOnly = new NetflixQolEngine.Config(
+                false, false, false, ScarletConfig.POST_PLAY_DEFAULT,
+                false, false, false, true, false,
+                false, 1.0f, 0, false, false, ScarletConfig.LAUNCH_TAB_DEFAULT
+        );
+        assertTrue(abrOnly.forceHighestBitrate);
+        assertFalse(abrOnly.statsForNerds);
+        assertTrue(abrOnly.anyEnabled());
+        assertFalse(abrOnly.needsPlayerScanLoop());
+        assertEquals(1, abrOnly.activeFeatureCount());
+
+        NetflixQolEngine.Config bothOn = new NetflixQolEngine.Config(
+                false, false, false, ScarletConfig.POST_PLAY_DEFAULT,
+                false, false, false, true, true,
+                false, 1.0f, 0, false, false, ScarletConfig.LAUNCH_TAB_DEFAULT
+        );
+        assertTrue(bothOn.forceHighestBitrate);
+        assertTrue(bothOn.statsForNerds);
+        assertTrue(bothOn.anyEnabled());
+        assertEquals(2, bothOn.activeFeatureCount());
+        assertNotEquals(abrOnly, bothOn);
+
+        NetflixPlaybackAbrController.ParsedFormat video =
+                new NetflixPlaybackAbrController.ParsedFormat(
+                        "v1", "video/hevc", 8_420_000, "hev1.1.6.L120",
+                        1920, 1080, 23.976f, 0, 0, "");
+        NetflixPlaybackAbrController.ParsedFormat audio =
+                new NetflixPlaybackAbrController.ParsedFormat(
+                        "a1", "audio/eac3", 640_000, "ec-3",
+                        0, 0, 0f, 6, 48000, "en");
+        NetflixPlaybackAbrController.PlaybackTelemetrySnapshot snap =
+                new NetflixPlaybackAbrController.PlaybackTelemetrySnapshot(
+                        true, video, audio,
+                        8_420_000, 3_150_000, 8_420_000, 1920, 1080, 7,
+                        42_500_000L, 12_000_000L, 28_400_000L, -1L,
+                        false, true, true, 4000, 4000
+                );
+
+        NetflixPlaybackStatsHud.StatsData mapped = NetflixQolEngine.toStatsData(snap);
+        assertTrue(mapped.hasSession);
+        assertEquals(8_420_000L, mapped.videoBitrateBps);
+        assertEquals(8_420_000L, mapped.maxVideoBitrateBps);
+        assertEquals(3_150_000L, mapped.aseChosenBitrateBps);
+        assertEquals(1920, mapped.videoWidth);
+        assertEquals(1080, mapped.videoHeight);
+        assertEquals(1920, mapped.maxVideoWidth);
+        assertEquals(1080, mapped.maxVideoHeight);
+        assertEquals(23.976f, mapped.videoFps, 0.001f);
+        assertEquals(7, mapped.videoTrackCount);
+        assertEquals("video/hevc", mapped.videoMimeType);
+        assertEquals("hev1.1.6.L120", mapped.videoCodecs);
+        assertEquals(640_000L, mapped.audioBitrateBps);
+        assertEquals("audio/eac3", mapped.audioMimeType);
+        assertEquals("ec-3", mapped.audioCodecs);
+        assertEquals(6, mapped.audioChannels);
+        assertEquals(48000, mapped.audioSampleRate);
+        assertEquals("en", mapped.audioLanguage);
+        assertEquals(42_500_000L, mapped.bandwidthEstimateBps);
+        assertEquals(28_400L, mapped.bufferedDurationMs);
+        assertFalse(mapped.isLive);
+        assertTrue(mapped.forcedMaxEnabled);
+        assertTrue(mapped.activelyOverrodeAse);
+        assertEquals(4000, mapped.bypassedCapKbps);
+
+        assertFalse(NetflixQolEngine.toStatsData(null).hasSession);
+
+        // Player Quality Picker standalone config & MANUAL mode mapping
+        NetflixQolEngine.Config pickerOnly = new NetflixQolEngine.Config(
+                false, false, false, ScarletConfig.POST_PLAY_DEFAULT,
+                false, false, false, false, true, false,
+                false, 1.0f, 0, false, false, ScarletConfig.LAUNCH_TAB_DEFAULT
+        );
+        assertTrue(pickerOnly.playerQualityPicker);
+        assertTrue(pickerOnly.anyEnabled());
+        assertTrue(pickerOnly.anyPlayerOverlayEnabled());
+        assertFalse(pickerOnly.needsPlayerScanLoop());
+        assertEquals(1, pickerOnly.activeFeatureCount());
+        assertNotEquals(abrOnly, pickerOnly);
+
+        NetflixPlaybackAbrController.PlaybackTelemetrySnapshot manualSnap =
+                new NetflixPlaybackAbrController.PlaybackTelemetrySnapshot(
+                        true, video, audio,
+                        2_500_000, 1_800_000, 8_420_000, 1920, 1080, 7,
+                        42_500_000L, 12_000_000L, 28_400_000L, -1L,
+                        false, true, true, 0, 0,
+                        NetflixPlaybackAbrController.SelectionMode.MANUAL, 2
+                );
+        assertTrue(NetflixQolEngine.toStatsData(manualSnap).forcedMaxEnabled);
+
+        NetflixPlaybackAbrController.PlaybackTelemetrySnapshot autoSnap =
+                new NetflixPlaybackAbrController.PlaybackTelemetrySnapshot(
+                        true, video, audio,
+                        1_800_000, 1_800_000, 8_420_000, 1920, 1080, 7,
+                        42_500_000L, 12_000_000L, 28_400_000L, -1L,
+                        false, false, false, 0, 0,
+                        NetflixPlaybackAbrController.SelectionMode.AUTO, -1
+                );
+        assertFalse(NetflixQolEngine.toStatsData(autoSnap).forcedMaxEnabled);
+
+        // Disable Forced Subtitles standalone config
+        NetflixQolEngine.Config forcedSubsOnly = new NetflixQolEngine.Config(
+                false, false, false, ScarletConfig.POST_PLAY_DEFAULT,
+                false, false, false, false, false, false, true,
+                false, 1.0f, 0, false, false, ScarletConfig.LAUNCH_TAB_DEFAULT
+        );
+        assertTrue(forcedSubsOnly.disableForcedSubtitles);
+        assertTrue(forcedSubsOnly.anyEnabled());
+        assertFalse(forcedSubsOnly.anyPlayerOverlayEnabled());
+        assertFalse(forcedSubsOnly.needsPlayerScanLoop());
+        assertEquals(1, forcedSubsOnly.activeFeatureCount());
+        assertNotEquals(NetflixQolEngine.Config.EMPTY, forcedSubsOnly);
+    }
+
+    @Test
+    public void statsControlsSyncHelpersGuardVisibleLockedLoadingAndActionsCount() {
+        assertEquals(2, NetflixQolEngine.extractTopBarActionsCount(
+                Arrays.asList(Boolean.TRUE, "title", null, Arrays.asList("a", "b"))));
+        assertEquals(3, NetflixQolEngine.extractTopBarActionsCount(
+                Arrays.asList(Boolean.TRUE, Arrays.asList("x", "y", "z"))));
+        assertEquals(0, NetflixQolEngine.extractTopBarActionsCount(Collections.emptyList()));
+
+        Object[] uiArgs = new Object[22];
+        uiArgs[0] = new Object();
+        uiArgs[1] = Boolean.TRUE;  // controlsDisplaying
+        uiArgs[2] = Boolean.FALSE; // controlsLocked
+        uiArgs[20] = Boolean.FALSE; // isPlayerLoading
+        assertTrue(NetflixQolEngine.computeStatsControlsVisible(
+                Arrays.asList(uiArgs), true, true));
+        assertFalse(NetflixQolEngine.computeStatsControlsVisible(
+                Arrays.asList(uiArgs), true, false));
+        assertTrue(NetflixQolEngine.computeStatsControlsVisible(
+                Arrays.asList(uiArgs), false, false));
+
+        uiArgs[2] = Boolean.TRUE; // locked -> always hidden
+        assertFalse(NetflixQolEngine.computeStatsControlsVisible(
+                Arrays.asList(uiArgs), true, true));
+
+        uiArgs[2] = Boolean.FALSE;
+        uiArgs[20] = Boolean.TRUE; // loading -> always hidden
+        assertFalse(NetflixQolEngine.computeStatsControlsVisible(
+                Arrays.asList(uiArgs), true, true));
     }
 }

@@ -144,11 +144,14 @@ public final class NetflixRuntimeDiscoveryTest {
     }
 
     @Test
-    public void schema12CacheJsonRoundTripsSymbolsColorsAndPlayerRootViewId() {
+    public void schema14CacheJsonRoundTripsSymbolsColorsAndPlayerRootViewId() {
         Map<String, String> symbols = new LinkedHashMap<>();
         symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_CLASS, "o.VodOwner");
         symbols.put(NetflixRuntimeSymbols.SYM_VOD_AD_BLOCKER_METHOD, "ingest");
         symbols.put(NetflixRuntimeSymbols.SYM_HAWKINS_COLOR_CLASS, "o.HawkinsColor");
+        symbols.put(NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_CLASS, "o.kQF");
+        symbols.put(NetflixRuntimeSymbols.SYM_NETFLIX_TRACK_SELECTOR_CLASS, "o.kRO");
+        symbols.put(NetflixRuntimeSymbols.SYM_SUBTITLE_METADATA_CLASS, "o.kGK");
 
         Map<Integer, String> colors = new LinkedHashMap<>();
         colors.put(0x7f060001, "accent");
@@ -158,6 +161,8 @@ public final class NetflixRuntimeDiscoveryTest {
         String json = NetflixRuntimeDiscovery.toCacheJson(symbols, 0x7f0b00a8, colors);
 
         assertTrue(NetflixRuntimeDiscovery.isCurrentCacheSchema(json));
+        assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":13,\"a\":\"b\"}"));
+        assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":12,\"a\":\"b\"}"));
         assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":11,\"a\":\"b\"}"));
         assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":10,\"a\":\"b\"}"));
         assertFalse(NetflixRuntimeDiscovery.isCurrentCacheSchema("{\"_schema\":9,\"a\":\"b\"}"));
@@ -636,6 +641,90 @@ public final class NetflixRuntimeDiscoveryTest {
         assertNull(NetflixRuntimeDiscovery.selectPauseAdEventCandidate(
                 java.util.Arrays.asList(cycleA, cycleB)));
         assertNull(NetflixRuntimeDiscovery.selectPauseAdEventCandidate(Collections.emptyList()));
+    }
+
+    @Test
+    public void forcedSubtitleReflectionHelpersMatchUniqueContractsAndFailClosedOnAmbiguity() {
+        Field entries = NetflixRuntimeDiscovery.findMetadataEntriesField(
+                SyntheticMetadata.class, SyntheticTrackIdMetadata.class);
+        assertNotNull(entries);
+        assertEquals("entries", entries.getName());
+        assertNull(NetflixRuntimeDiscovery.findMetadataEntriesField(
+                AmbiguousSyntheticMetadata.class, SyntheticTrackIdMetadata.class));
+
+        Method selectTracks = NetflixRuntimeDiscovery.findUniqueSelectTracksMethod(
+                SyntheticNetflixTrackSelector.class, null);
+        assertNotNull(selectTracks);
+        assertEquals("a", selectTracks.getName());
+        assertNotNull(NetflixRuntimeDiscovery.findUniqueSelectTracksMethod(
+                SyntheticNetflixTrackSelector.class, "a"));
+        assertNull(NetflixRuntimeDiscovery.findUniqueSelectTracksMethod(
+                SyntheticNetflixTrackSelector.class, "wrongName"));
+        assertNull(NetflixRuntimeDiscovery.findUniqueSelectTracksMethod(
+                AmbiguousSyntheticTrackSelector.class, null));
+
+        Method invalidate = NetflixRuntimeDiscovery.findTrackSelectorInvalidateMethod(
+                SyntheticTrackSelectorBase.class);
+        assertNotNull(invalidate);
+        assertEquals("h", invalidate.getName());
+        assertNull(NetflixRuntimeDiscovery.findTrackSelectorInvalidateMethod(
+                AmbiguousTrackSelectorBase.class));
+    }
+
+    private interface SyntheticMetadataEntry { }
+
+    private static class SyntheticTrackIdMetadata implements SyntheticMetadataEntry { }
+
+    @SuppressWarnings("unused")
+    private static final class SyntheticMetadata {
+        public final long presentationTimeUs = 0L;
+        public final SyntheticMetadataEntry[] entries = new SyntheticMetadataEntry[0];
+    }
+
+    @SuppressWarnings("unused")
+    private static final class AmbiguousSyntheticMetadata {
+        public final SyntheticMetadataEntry[] a = new SyntheticMetadataEntry[0];
+        public final SyntheticMetadataEntry[] b = new SyntheticMetadataEntry[0];
+    }
+
+    @SuppressWarnings("unused")
+    private abstract static class SyntheticTrackSelectorBase {
+        public final void h() { }
+
+        public void release() { }
+
+        public static void staticHelper() { }
+    }
+
+    @SuppressWarnings("unused")
+    private abstract static class AmbiguousTrackSelectorBase {
+        public final void h() { }
+
+        public final void j() { }
+    }
+
+    private abstract static class SyntheticMappingTrackSelector extends SyntheticTrackSelectorBase { }
+
+    @SuppressWarnings("unused")
+    private static final class SyntheticNetflixTrackSelector extends SyntheticMappingTrackSelector {
+        public android.util.Pair<Object[], Object[]> a(Object info) {
+            return null;
+        }
+
+        public static android.util.Pair<Object[], Object[]> ignoredStatic() {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static final class AmbiguousSyntheticTrackSelector extends SyntheticMappingTrackSelector {
+        public android.util.Pair<Object[], Object[]> a() {
+            return null;
+        }
+
+        public android.util.Pair<Object[], Object[]> b() {
+            return null;
+        }
     }
 
     @SuppressWarnings("unused")

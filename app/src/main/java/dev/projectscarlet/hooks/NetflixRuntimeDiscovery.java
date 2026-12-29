@@ -16,6 +16,7 @@ import org.luckypray.dexkit.query.matchers.base.OpCodesMatcher;
 import org.luckypray.dexkit.result.ClassData;
 import org.luckypray.dexkit.result.ClassDataList;
 import org.luckypray.dexkit.result.FieldData;
+import org.luckypray.dexkit.result.FieldUsingType;
 import org.luckypray.dexkit.result.MethodData;
 import org.luckypray.dexkit.result.MethodDataList;
 import org.luckypray.dexkit.result.UsingFieldData;
@@ -73,7 +74,10 @@ public final class NetflixRuntimeDiscovery {
     private static final String PINOT_COMPOSITE_ELEMENT_ANCHOR =
             "PinotCompositeSectionData(type=";
     private static final String CONTENT_MENU_BUILDER_ANCHOR = "contentMenu";
-    private static final int RUNTIME_CACHE_SCHEMA = 12;
+    private static final String TRACK_ID_METADATA_ANCHOR =
+            "unable to find ID metadata for track";
+    private static final int RUNTIME_CACHE_SCHEMA = 14;
+    private static final long BITRATE_CAP_EXCLUSION_MS = 86_400_000L;
     private static final String BOTTOM_TAB_INTERFACE =
             "com.netflix.android.widgetry.widget.tabs.BottomTab";
     private static final String PLAYER_ACTIVITY_NAME =
@@ -1324,6 +1328,1190 @@ public final class NetflixRuntimeDiscovery {
                     findUniqueConstructor(netflixTextView, p -> java.util.Arrays.equals(p,
                             new Class<?>[]{android.content.Context.class, android.util.AttributeSet.class,
                                     int.class})));
+        });
+
+        // Playback ABR & live telemetry boundary (Media3/ExoPlayer + NetflixDashChunkSource).
+        runGuarded(() -> discoverAbrTargets(bridge, classLoader, classes, symbols, methods, fields));
+
+        // Forced-narrative subtitle suppression boundary (Media3/ExoPlayer TrackSelector + SubtitleMetadata).
+        runGuarded(() -> discoverForcedSubtitleTargets(
+                bridge, classLoader, classes, symbols, methods, fields));
+    }
+
+    private static void discoverAbrTargets(
+            DexKitBridge bridge,
+            ClassLoader classLoader,
+            Map<String, Class<?>> classes,
+            Map<String, String> symbols,
+            Map<String, Method> methods,
+            Map<String, Field> fields
+    ) {
+        Class<?> dashChunkSource = classes.get(NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_CLASS);
+        if (dashChunkSource == null && bridge != null) {
+            putUniqueClassByStrings(bridge, classLoader,
+                    NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_CLASS, symbols, classes,
+                    "samurai-req-wall", "nflx://dummy");
+            dashChunkSource = classes.get(NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_CLASS);
+        }
+        if (dashChunkSource == null) {
+            return;
+        }
+
+        Class<?> formatClass = classes.get(NetflixRuntimeSymbols.SYM_EXO_FORMAT_CLASS);
+        if (formatClass == null && bridge != null) {
+            putUniqueClassByStrings(bridge, classLoader,
+                    NetflixRuntimeSymbols.SYM_EXO_FORMAT_CLASS, symbols, classes,
+                    "Format(", ", mimeType=", ", bitrate=");
+            formatClass = classes.get(NetflixRuntimeSymbols.SYM_EXO_FORMAT_CLASS);
+        }
+
+        // Unique public final int trackType field on NetflixDashChunkSource (1=audio, 2=video, 3=text).
+        Field trackTypeField = findUniqueField(dashChunkSource, f -> {
+            int mod = f.getModifiers();
+            return !f.isSynthetic() && !Modifier.isStatic(mod)
+                    && Modifier.isPublic(mod) && Modifier.isFinal(mod)
+                    && f.getType() == int.class;
+        });
+        putField(symbols, fields,
+                NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_TRACK_TYPE_FIELD, trackTypeField);
+
+        // Unique virtual (Object, long, List, Object) -> void getNextChunk method.
+        Method getNextChunk = findUniqueDeclaredMethod(dashChunkSource, m -> {
+            if (Modifier.isStatic(m.getModifiers()) || Modifier.isAbstract(m.getModifiers())
+                    || m.getReturnType() != void.class) {
+                return false;
+            }
+            Class<?>[] p = m.getParameterTypes();
+            return p.length == 4
+                    && !p[0].isPrimitive()
+                    && p[1] == long.class
+                    && p[2] == List.class
+                    && !p[3].isPrimitive();
+        });
+        putMethod(symbols, methods,
+                NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_GET_NEXT_CHUNK_METHOD, getNextChunk);
+
+        // applyBitrateCap(int) -> void & Format.bitrate (int field used by applyBitrateCap).
+        final Class<?> resolvedDashChunkSource = dashChunkSource;
+        final Class<?> resolvedFormatClass = formatClass;
+        runGuarded(() -> discoverAbrBitrateCapAndFormatTargets(
+                bridge, classLoader, resolvedDashChunkSource, resolvedFormatClass, symbols, methods, fields));
+
+        // updateTrackSelection(ExoTrackSelection) -> void, ExoTrackSelection, TrackSelection,
+        // BaseTrackSelection, and all ExoTrackSelection / TrackSelection methods.
+        runGuarded(() -> discoverAbrTrackSelectionTargets(
+                bridge, classLoader, resolvedDashChunkSource, resolvedFormatClass, classes, symbols, methods, fields));
+
+        // BandwidthMeter interface, getBitrateEstimate() -> long, and field on NetflixDashChunkSource.
+        runGuarded(() -> discoverAbrBandwidthMeterTargets(
+                bridge, classLoader, resolvedDashChunkSource, classes, symbols, methods, fields));
+
+        // Optional fail-open telemetry helpers: DashManifest.dynamic and BufferTracker.
+        runGuarded(() -> discoverAbrManifestDynamicTarget(
+                resolvedDashChunkSource, symbols, fields));
+        runGuarded(() -> discoverAbrBufferTrackerTarget(
+                bridge, resolvedDashChunkSource, getNextChunk, symbols, methods, fields));
+    }
+
+    private static void discoverAbrBitrateCapAndFormatTargets(
+            DexKitBridge bridge,
+            ClassLoader classLoader,
+            Class<?> dashChunkSource,
+            Class<?> formatClass,
+            Map<String, String> symbols,
+            Map<String, Method> methods,
+            Map<String, Field> fields
+    ) {
+        if (bridge == null) {
+            Method cachedCap = findNamedDeclaredMethod(
+                    dashChunkSource,
+                    symbols.get(NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_APPLY_BITRATE_CAP_METHOD),
+                    int.class);
+            if (cachedCap != null
+                    && !Modifier.isStatic(cachedCap.getModifiers())
+                    && cachedCap.getReturnType() == void.class) {
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_APPLY_BITRATE_CAP_METHOD, cachedCap);
+            }
+            if (formatClass != null) {
+                Field cachedBitrate = findNamedField(
+                        formatClass,
+                        symbols.get(NetflixRuntimeSymbols.SYM_EXO_FORMAT_BITRATE_FIELD),
+                        int.class);
+                putField(symbols, fields,
+                        NetflixRuntimeSymbols.SYM_EXO_FORMAT_BITRATE_FIELD, cachedBitrate);
+                Method cachedToLog = findNamedDeclaredMethod(
+                        formatClass,
+                        symbols.get(NetflixRuntimeSymbols.SYM_EXO_FORMAT_TO_LOG_STRING_METHOD),
+                        formatClass);
+                if (cachedToLog != null
+                        && Modifier.isStatic(cachedToLog.getModifiers())
+                        && cachedToLog.getReturnType() == String.class) {
+                    putMethod(symbols, methods,
+                            NetflixRuntimeSymbols.SYM_EXO_FORMAT_TO_LOG_STRING_METHOD, cachedToLog);
+                }
+            }
+            return;
+        }
+
+        MethodData applyCapData = null;
+        try {
+            MethodDataList intVoidMethods = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create()
+                            .declaredClass(dashChunkSource.getName())
+                            .returnType("void")
+                            .paramTypes("int")));
+            if (intVoidMethods != null && !intVoidMethods.isEmpty()) {
+                List<MethodData> nonStatic = new ArrayList<>();
+                List<MethodData> with24hConst = new ArrayList<>();
+                for (MethodData md : intVoidMethods) {
+                    if (md.isConstructor() || md.isStaticInitializer()
+                            || Modifier.isStatic(md.getModifiers())
+                            || Modifier.isAbstract(md.getModifiers())) {
+                        continue;
+                    }
+                    nonStatic.add(md);
+                    List<UsingNumberData> nums = md.getUsingNumbers();
+                    if (nums != null) {
+                        for (UsingNumberData num : nums) {
+                            if (num.longValue() == BITRATE_CAP_EXCLUSION_MS
+                                    || num.intValue() == (int) BITRATE_CAP_EXCLUSION_MS) {
+                                with24hConst.add(md);
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (with24hConst.size() == 1) {
+                    applyCapData = with24hConst.get(0);
+                } else if (with24hConst.isEmpty() && nonStatic.size() == 1) {
+                    applyCapData = nonStatic.get(0);
+                }
+            }
+        } catch (Throwable ignored) {
+            applyCapData = null;
+        }
+
+        if (applyCapData != null) {
+            try {
+                Method applyCap = applyCapData.getMethodInstance(classLoader);
+                if (applyCap != null && !applyCap.isBridge() && !applyCap.isSynthetic()
+                        && applyCap.getReturnType() == void.class) {
+                    applyCap.setAccessible(true);
+                    putMethod(symbols, methods,
+                            NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_APPLY_BITRATE_CAP_METHOD,
+                            applyCap);
+                }
+            } catch (Throwable ignored) {
+                // Fail closed for applyBitrateCap.
+            }
+
+            if (formatClass != null) {
+                try {
+                    Set<String> formatIntFields = new LinkedHashSet<>();
+                    List<UsingFieldData> usedFields = applyCapData.getUsingFields();
+                    if (usedFields != null) {
+                        for (UsingFieldData ufd : usedFields) {
+                            FieldData fd = ufd.getField();
+                            if (fd != null
+                                    && formatClass.getName().equals(fd.getDeclaredClassName())
+                                    && "int".equals(fd.getTypeName())) {
+                                formatIntFields.add(fd.getName());
+                            }
+                        }
+                    }
+                    if (formatIntFields.size() == 1) {
+                        Field bitrateField = findNamedField(
+                                formatClass, formatIntFields.iterator().next(), int.class);
+                        putField(symbols, fields,
+                                NetflixRuntimeSymbols.SYM_EXO_FORMAT_BITRATE_FIELD, bitrateField);
+                    }
+                } catch (Throwable ignored) {
+                    // Fail closed for Format.bitrate.
+                }
+            }
+        }
+
+        if (formatClass != null) {
+            try {
+                MethodDataList toLogMatches = bridge.findMethod(FindMethod.create().matcher(
+                        MethodMatcher.create()
+                                .declaredClass(formatClass.getName())
+                                .modifiers(Modifier.STATIC)
+                                .returnType(String.class.getName())
+                                .paramTypes(formatClass.getName())
+                                .usingStrings(", mimeType=", ", bitrate=", ", res=")));
+                if (toLogMatches != null && toLogMatches.size() == 1) {
+                    Method toLog = toLogMatches.get(0).getMethodInstance(classLoader);
+                    if (toLog != null && !toLog.isBridge() && !toLog.isSynthetic()
+                            && Modifier.isStatic(toLog.getModifiers())
+                            && toLog.getReturnType() == String.class) {
+                        toLog.setAccessible(true);
+                        putMethod(symbols, methods,
+                                NetflixRuntimeSymbols.SYM_EXO_FORMAT_TO_LOG_STRING_METHOD, toLog);
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Optional Format.toLogString metadata helper.
+            }
+        }
+    }
+
+    private static void discoverAbrTrackSelectionTargets(
+            DexKitBridge bridge,
+            ClassLoader classLoader,
+            Class<?> dashChunkSource,
+            Class<?> formatClass,
+            Map<String, Class<?>> classes,
+            Map<String, String> symbols,
+            Map<String, Method> methods,
+            Map<String, Field> fields
+    ) {
+        Method updateTrackSelection = null;
+        Method updateSelectedTrack = null;
+        for (Method m : safeDeclaredMethods(dashChunkSource)) {
+            if (m.isBridge() || m.isSynthetic()
+                    || Modifier.isStatic(m.getModifiers())
+                    || Modifier.isAbstract(m.getModifiers())
+                    || m.getReturnType() != void.class) {
+                continue;
+            }
+            Class<?>[] params;
+            try {
+                params = m.getParameterTypes();
+            } catch (Throwable ignored) {
+                continue;
+            }
+            if (params.length != 1 || !params[0].isInterface()) {
+                continue;
+            }
+            Method updateCandidate = findUniqueDeclaredMethod(params[0], im -> {
+                if (Modifier.isStatic(im.getModifiers()) || im.getReturnType() != void.class) {
+                    return false;
+                }
+                Class<?>[] ip = im.getParameterTypes();
+                return ip.length == 5
+                        && ip[0] == long.class
+                        && ip[1] == long.class
+                        && ip[2] == long.class
+                        && ip[3] == List.class
+                        && ip[4].isArray()
+                        && !ip[4].getComponentType().isPrimitive();
+            });
+            if (updateCandidate == null) {
+                continue;
+            }
+            if (updateTrackSelection != null) {
+                updateTrackSelection = null;
+                updateSelectedTrack = null;
+                break;
+            }
+            updateTrackSelection = m;
+            updateSelectedTrack = updateCandidate;
+        }
+        if (updateTrackSelection == null || updateSelectedTrack == null) {
+            return;
+        }
+
+        try {
+            updateTrackSelection.setAccessible(true);
+            updateSelectedTrack.setAccessible(true);
+        } catch (Throwable ignored) {
+            return;
+        }
+
+        Class<?> exoTrackSelection = updateTrackSelection.getParameterTypes()[0];
+        putClass(symbols, classes,
+                NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_CLASS, exoTrackSelection);
+        putMethod(symbols, methods,
+                NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_UPDATE_TRACK_SELECTION_METHOD,
+                updateTrackSelection);
+        putMethod(symbols, methods,
+                NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_UPDATE_METHOD,
+                updateSelectedTrack);
+
+        Field trackSelectionField = findUniqueField(dashChunkSource, f ->
+                !f.isSynthetic() && !Modifier.isStatic(f.getModifiers())
+                        && f.getType() == exoTrackSelection);
+        putField(symbols, fields,
+                NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_TRACK_SELECTION_FIELD,
+                trackSelectionField);
+
+        Class<?>[] superIfaces = safeGetInterfaces(exoTrackSelection);
+        Class<?> trackSelection = superIfaces.length == 1 ? superIfaces[0] : null;
+        if (trackSelection != null) {
+            putClass(symbols, classes,
+                    NetflixRuntimeSymbols.SYM_TRACK_SELECTION_CLASS, trackSelection);
+            Method lengthMethod = findUniqueDeclaredMethod(trackSelection, m ->
+                    !Modifier.isStatic(m.getModifiers())
+                            && m.getReturnType() == int.class
+                            && m.getParameterTypes().length == 0);
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_TRACK_SELECTION_LENGTH_METHOD, lengthMethod);
+
+            if (formatClass != null) {
+                Method getFormatMethod = findUniqueDeclaredMethod(trackSelection, m -> {
+                    Class<?>[] p = m.getParameterTypes();
+                    return !Modifier.isStatic(m.getModifiers())
+                            && m.getReturnType() == formatClass
+                            && p.length == 1 && p[0] == int.class;
+                });
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_TRACK_SELECTION_GET_FORMAT_METHOD, getFormatMethod);
+            }
+        }
+
+        Method getSelectedFormat = null;
+        if (formatClass != null) {
+            getSelectedFormat = findUniqueDeclaredMethod(exoTrackSelection, m ->
+                    !Modifier.isStatic(m.getModifiers())
+                            && m.getReturnType() == formatClass
+                            && m.getParameterTypes().length == 0);
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_GET_SELECTED_FORMAT_METHOD,
+                    getSelectedFormat);
+        }
+
+        // evaluateQueueSize: (List) -> int (R8-trimmed in Netflix 9.95/9.96) or (long, List) -> int.
+        Method evaluateQueueSize = findUniqueDeclaredMethod(exoTrackSelection, m -> {
+            Class<?>[] p = m.getParameterTypes();
+            return !Modifier.isStatic(m.getModifiers())
+                    && m.getReturnType() == int.class
+                    && p.length == 1 && p[0] == List.class;
+        });
+        if (evaluateQueueSize == null) {
+            evaluateQueueSize = findUniqueDeclaredMethod(exoTrackSelection, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return !Modifier.isStatic(m.getModifiers())
+                        && m.getReturnType() == int.class
+                        && p.length == 2 && p[0] == long.class && p[1] == List.class;
+            });
+        }
+        putMethod(symbols, methods,
+                NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_EVALUATE_QUEUE_SIZE_METHOD,
+                evaluateQueueSize);
+
+        // shouldCancelChunkLoad: (long, Chunk, List) -> boolean.
+        Method shouldCancelLoad = findUniqueDeclaredMethod(exoTrackSelection, m -> {
+            Class<?>[] p = m.getParameterTypes();
+            return !Modifier.isStatic(m.getModifiers())
+                    && m.getReturnType() == boolean.class
+                    && p.length == 3
+                    && p[0] == long.class
+                    && !p[1].isPrimitive()
+                    && p[2] == List.class;
+        });
+        putMethod(symbols, methods,
+                NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_SHOULD_CANCEL_LOAD_METHOD,
+                shouldCancelLoad);
+
+        // BaseTrackSelection (unique abstract class implementing ExoTrackSelection).
+        Class<?> baseTrackSelection = classes.get(NetflixRuntimeSymbols.SYM_BASE_TRACK_SELECTION_CLASS);
+        if (baseTrackSelection == null && bridge != null) {
+            try {
+                ClassDataList impls = bridge.findClass(FindClass.create().matcher(
+                        ClassMatcher.create().addInterface(exoTrackSelection.getName())));
+                if (impls != null && !impls.isEmpty()) {
+                    List<Class<?>> abstractImpls = new ArrayList<>();
+                    for (ClassData cd : impls) {
+                        Class<?> cls = loadClassQuiet(cd.getName(), classLoader);
+                        if (cls != null && !cls.isInterface()
+                                && Modifier.isAbstract(cls.getModifiers())
+                                && exoTrackSelection.isAssignableFrom(cls)) {
+                            abstractImpls.add(cls);
+                        }
+                    }
+                    if (abstractImpls.size() == 1) {
+                        baseTrackSelection = abstractImpls.get(0);
+                    } else if (abstractImpls.size() > 1) {
+                        List<Class<?>> rootAbstracts = new ArrayList<>();
+                        for (Class<?> candidate : abstractImpls) {
+                            if (safeGetSuperclass(candidate) == Object.class) {
+                                rootAbstracts.add(candidate);
+                            }
+                        }
+                        if (rootAbstracts.size() == 1) {
+                            baseTrackSelection = rootAbstracts.get(0);
+                        }
+                    }
+                    if (baseTrackSelection != null) {
+                        putClass(symbols, classes,
+                                NetflixRuntimeSymbols.SYM_BASE_TRACK_SELECTION_CLASS,
+                                baseTrackSelection);
+                    }
+                }
+            } catch (Throwable ignored) {
+                baseTrackSelection = null;
+            }
+        }
+
+        if (bridge == null) {
+            Method cachedGetSelectedIndex = findNamedDeclaredMethod(
+                    exoTrackSelection,
+                    symbols.get(NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_GET_SELECTED_INDEX_METHOD));
+            if (cachedGetSelectedIndex != null
+                    && cachedGetSelectedIndex.getReturnType() == int.class) {
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_GET_SELECTED_INDEX_METHOD,
+                        cachedGetSelectedIndex);
+            }
+            Method cachedGetSelectedIndexInGroup = findNamedDeclaredMethod(
+                    exoTrackSelection,
+                    symbols.get(NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_GET_SELECTED_INDEX_IN_GROUP_METHOD));
+            if (cachedGetSelectedIndexInGroup != null
+                    && cachedGetSelectedIndexInGroup.getReturnType() == int.class) {
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_GET_SELECTED_INDEX_IN_GROUP_METHOD,
+                        cachedGetSelectedIndexInGroup);
+            }
+            Method cachedIsExcluded = findNamedDeclaredMethod(
+                    exoTrackSelection,
+                    symbols.get(NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_IS_TRACK_EXCLUDED_METHOD),
+                    int.class, long.class);
+            if (cachedIsExcluded != null && cachedIsExcluded.getReturnType() == boolean.class) {
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_IS_TRACK_EXCLUDED_METHOD,
+                        cachedIsExcluded);
+            }
+            return;
+        }
+
+        if (baseTrackSelection == null) {
+            return;
+        }
+
+        ClassData baseData = null;
+        try {
+            baseData = bridge.getClassData(baseTrackSelection.getName());
+        } catch (Throwable ignored) {
+            baseData = null;
+        }
+        if (baseData == null) {
+            return;
+        }
+
+        Set<String> exoZeroArgIntNames = new HashSet<>();
+        Set<String> exoIntLongBoolNames = new HashSet<>();
+        for (Method m : safeDeclaredMethods(exoTrackSelection)) {
+            if (m.isBridge() || m.isSynthetic() || Modifier.isStatic(m.getModifiers())) continue;
+            try {
+                Class<?>[] p = m.getParameterTypes();
+                if (p.length == 0 && m.getReturnType() == int.class) {
+                    exoZeroArgIntNames.add(m.getName());
+                } else if (p.length == 2 && p[0] == int.class && p[1] == long.class
+                        && m.getReturnType() == boolean.class) {
+                    exoIntLongBoolNames.add(m.getName());
+                }
+            } catch (Throwable ignored) {
+                continue;
+            }
+        }
+
+        // getSelectedIndex: unique () -> int on ExoTrackSelection invoked by BaseTrackSelection.getSelectedFormat().
+        Method getSelectedIndex = null;
+        if (getSelectedFormat != null && formatClass != null) {
+            Set<String> invokedIdxNames = new LinkedHashSet<>();
+            for (MethodData md : baseData.getMethods()) {
+                if (md.isConstructor() || md.isStaticInitializer()
+                        || Modifier.isStatic(md.getModifiers())
+                        || !getSelectedFormat.getName().equals(md.getName())
+                        || md.getParamCount() != 0
+                        || !formatClass.getName().equals(md.getReturnTypeName())) {
+                    continue;
+                }
+                for (MethodData inv : md.getInvokes()) {
+                    String invOwner = inv.getDeclaredClassName();
+                    if ("int".equals(inv.getReturnTypeName())
+                            && inv.getParamCount() == 0
+                            && (baseTrackSelection.getName().equals(invOwner)
+                            || exoTrackSelection.getName().equals(invOwner))
+                            && exoZeroArgIntNames.contains(inv.getName())) {
+                        invokedIdxNames.add(inv.getName());
+                    }
+                }
+            }
+            if (invokedIdxNames.size() == 1) {
+                Method resolved = findNamedDeclaredMethod(
+                        exoTrackSelection, invokedIdxNames.iterator().next());
+                if (resolved != null && resolved.getReturnType() == int.class) {
+                    getSelectedIndex = resolved;
+                    putMethod(symbols, methods,
+                            NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_GET_SELECTED_INDEX_METHOD,
+                            getSelectedIndex);
+                }
+            }
+        }
+
+        // getSelectedIndexInTrackGroup: unique concrete () -> int on BaseTrackSelection invoking getSelectedIndex().
+        if (getSelectedIndex != null) {
+            String selectedIdxName = getSelectedIndex.getName();
+            Set<String> inGroupNames = new LinkedHashSet<>();
+            for (MethodData md : baseData.getMethods()) {
+                if (md.isConstructor() || md.isStaticInitializer()
+                        || Modifier.isStatic(md.getModifiers())
+                        || Modifier.isAbstract(md.getModifiers())
+                        || md.getParamCount() != 0
+                        || !"int".equals(md.getReturnTypeName())
+                        || selectedIdxName.equals(md.getName())
+                        || !exoZeroArgIntNames.contains(md.getName())) {
+                    continue;
+                }
+                for (MethodData inv : md.getInvokes()) {
+                    String invOwner = inv.getDeclaredClassName();
+                    if (selectedIdxName.equals(inv.getName())
+                            && inv.getParamCount() == 0
+                            && "int".equals(inv.getReturnTypeName())
+                            && (baseTrackSelection.getName().equals(invOwner)
+                            || exoTrackSelection.getName().equals(invOwner))) {
+                        inGroupNames.add(md.getName());
+                        break;
+                    }
+                }
+            }
+            if (inGroupNames.size() == 1) {
+                Method resolved = findNamedDeclaredMethod(
+                        exoTrackSelection, inGroupNames.iterator().next());
+                if (resolved != null && resolved.getReturnType() == int.class) {
+                    putMethod(symbols, methods,
+                            NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_GET_SELECTED_INDEX_IN_GROUP_METHOD,
+                            resolved);
+                }
+            }
+        }
+
+        // isTrackExcluded: (int, long) -> boolean on BaseTrackSelection NOT invoking SystemClock.elapsedRealtime().
+        Set<String> nonElapsedNames = new LinkedHashSet<>();
+        for (MethodData md : baseData.getMethods()) {
+            if (md.isConstructor() || md.isStaticInitializer()
+                    || Modifier.isStatic(md.getModifiers())
+                    || Modifier.isAbstract(md.getModifiers())
+                    || !"boolean".equals(md.getReturnTypeName())
+                    || md.getParamCount() != 2
+                    || !Arrays.asList("int", "long").equals(md.getParamTypeNames())
+                    || !exoIntLongBoolNames.contains(md.getName())) {
+                continue;
+            }
+            boolean invokesElapsedRealtime = false;
+            for (MethodData inv : md.getInvokes()) {
+                if ("android.os.SystemClock".equals(inv.getDeclaredClassName())
+                        && "elapsedRealtime".equals(inv.getName())) {
+                    invokesElapsedRealtime = true;
+                    break;
+                }
+            }
+            if (!invokesElapsedRealtime) {
+                nonElapsedNames.add(md.getName());
+            }
+        }
+        if (nonElapsedNames.size() == 1) {
+            Method resolved = findNamedDeclaredMethod(
+                    exoTrackSelection, nonElapsedNames.iterator().next(), int.class, long.class);
+            if (resolved != null && resolved.getReturnType() == boolean.class) {
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_EXO_TRACK_SELECTION_IS_TRACK_EXCLUDED_METHOD,
+                        resolved);
+            }
+        }
+    }
+
+    private static void discoverAbrBandwidthMeterTargets(
+            DexKitBridge bridge,
+            ClassLoader classLoader,
+            Class<?> dashChunkSource,
+            Map<String, Class<?>> classes,
+            Map<String, String> symbols,
+            Map<String, Method> methods,
+            Map<String, Field> fields
+    ) {
+        Class<?> bandwidthMeter = classes.get(NetflixRuntimeSymbols.SYM_EXO_BANDWIDTH_METER_CLASS);
+        if (bandwidthMeter == null && bridge != null) {
+            try {
+                MethodDataList sampleMatches = bridge.findMethod(FindMethod.create().matcher(
+                        MethodMatcher.create()
+                                .name("onBandwidthSample")
+                                .returnType("void")
+                                .paramTypes("int", "long", "long")));
+                if (sampleMatches != null && !sampleMatches.isEmpty()) {
+                    Set<Class<?>> outerCandidates = new LinkedHashSet<>();
+                    for (MethodData md : sampleMatches) {
+                        Class<?> listenerIface = loadClassQuiet(md.getDeclaredClassName(), classLoader);
+                        if (listenerIface == null || !listenerIface.isInterface()) {
+                            continue;
+                        }
+                        Class<?> owner = null;
+                        try {
+                            owner = listenerIface.getEnclosingClass();
+                            if (owner == null) {
+                                owner = listenerIface.getDeclaringClass();
+                            }
+                        } catch (Throwable ignored) {
+                            owner = null;
+                        }
+                        if (owner == null) {
+                            String name = listenerIface.getName();
+                            int dollar = name.lastIndexOf('$');
+                            if (dollar > 0) {
+                                owner = loadClassQuiet(name.substring(0, dollar), classLoader);
+                            }
+                        }
+                        if (owner != null && owner.isInterface()) {
+                            outerCandidates.add(owner);
+                        }
+                    }
+                    if (outerCandidates.size() == 1) {
+                        bandwidthMeter = outerCandidates.iterator().next();
+                        putClass(symbols, classes,
+                                NetflixRuntimeSymbols.SYM_EXO_BANDWIDTH_METER_CLASS, bandwidthMeter);
+                    }
+                }
+            } catch (Throwable ignored) {
+                bandwidthMeter = null;
+            }
+        }
+        if (bandwidthMeter == null) {
+            return;
+        }
+
+        Method getEstimate = findUniqueDeclaredMethod(bandwidthMeter, m ->
+                !Modifier.isStatic(m.getModifiers())
+                        && m.getReturnType() == long.class
+                        && m.getParameterTypes().length == 0);
+        putMethod(symbols, methods,
+                NetflixRuntimeSymbols.SYM_EXO_BANDWIDTH_METER_GET_ESTIMATE_METHOD, getEstimate);
+
+        final Class<?> resolvedBwMeter = bandwidthMeter;
+        Field bwField = findUniqueField(dashChunkSource, f ->
+                !f.isSynthetic() && !Modifier.isStatic(f.getModifiers())
+                        && resolvedBwMeter.isAssignableFrom(f.getType()));
+        putField(symbols, fields,
+                NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_BANDWIDTH_METER_FIELD, bwField);
+    }
+
+    private static void discoverAbrManifestDynamicTarget(
+            Class<?> dashChunkSource,
+            Map<String, String> symbols,
+            Map<String, Field> fields
+    ) {
+        // DashChunkSource.updateManifest(DashManifest, int) -> void gives the DashManifest
+        // superclass whose unique non-static boolean field is DashManifest.dynamic.
+        // Works via pure reflection in both cold discovery and warm cache rebind.
+        Field matchedManifestField = null;
+        Field matchedDynamicField = null;
+        int matchCount = 0;
+        for (Method m : safeDeclaredMethods(dashChunkSource)) {
+            if (m.isBridge() || m.isSynthetic()
+                    || Modifier.isStatic(m.getModifiers())
+                    || Modifier.isAbstract(m.getModifiers())
+                    || m.getReturnType() != void.class) {
+                continue;
+            }
+            Class<?>[] p;
+            try {
+                p = m.getParameterTypes();
+            } catch (Throwable ignored) {
+                continue;
+            }
+            if (p.length != 2 || p[1] != int.class
+                    || p[0].isPrimitive() || p[0].isInterface()
+                    || p[0] == Object.class || p[0] == String.class) {
+                continue;
+            }
+            final Class<?> manifestSuper = p[0];
+            Field dynamicCandidate = findUniqueField(manifestSuper, f ->
+                    !f.isSynthetic() && !Modifier.isStatic(f.getModifiers())
+                            && f.getType() == boolean.class);
+            if (dynamicCandidate == null) {
+                continue;
+            }
+            Field manifestFieldCandidate = findUniqueField(dashChunkSource, f ->
+                    !f.isSynthetic() && !Modifier.isStatic(f.getModifiers())
+                            && manifestSuper.isAssignableFrom(f.getType()));
+            if (manifestFieldCandidate == null) {
+                continue;
+            }
+            matchCount++;
+            matchedManifestField = manifestFieldCandidate;
+            matchedDynamicField = dynamicCandidate;
+        }
+        if (matchCount == 1 && matchedManifestField != null && matchedDynamicField != null) {
+            putField(symbols, fields,
+                    NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_MANIFEST_FIELD,
+                    matchedManifestField);
+            putField(symbols, fields,
+                    NetflixRuntimeSymbols.SYM_DASH_MANIFEST_DYNAMIC_FIELD,
+                    matchedDynamicField);
+        }
+    }
+
+    private static void discoverAbrBufferTrackerTarget(
+            DexKitBridge bridge,
+            Class<?> dashChunkSource,
+            Method getNextChunk,
+            Map<String, String> symbols,
+            Map<String, Method> methods,
+            Map<String, Field> fields
+    ) {
+        if (bridge == null) {
+            Field cachedBt = findNamedField(
+                    dashChunkSource,
+                    symbols.get(NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_BUFFER_TRACKER_FIELD));
+            if (cachedBt != null) {
+                putField(symbols, fields,
+                        NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_BUFFER_TRACKER_FIELD, cachedBt);
+                Method cachedBuffered = findNamedDeclaredMethod(
+                        cachedBt.getType(),
+                        symbols.get(NetflixRuntimeSymbols.SYM_BUFFER_TRACKER_BUFFERED_METHOD),
+                        long.class);
+                if (cachedBuffered != null
+                        && !Modifier.isStatic(cachedBuffered.getModifiers())
+                        && cachedBuffered.getReturnType() == long.class) {
+                    putMethod(symbols, methods,
+                            NetflixRuntimeSymbols.SYM_BUFFER_TRACKER_BUFFERED_METHOD,
+                            cachedBuffered);
+                }
+            }
+            return;
+        }
+
+        if (getNextChunk == null) {
+            return;
+        }
+        try {
+            MethodDataList gncMatches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create()
+                            .declaredClass(dashChunkSource.getName())
+                            .name(getNextChunk.getName())
+                            .returnType("void")
+                            .paramCount(4)));
+            if (gncMatches == null || gncMatches.size() != 1) {
+                return;
+            }
+            MethodData gnc = gncMatches.get(0);
+            Map<String, Set<String>> invokedLongToLong = new HashMap<>();
+            for (MethodData inv : gnc.getInvokes()) {
+                if ("long".equals(inv.getReturnTypeName())
+                        && inv.getParamCount() == 1
+                        && Collections.singletonList("long").equals(inv.getParamTypeNames())) {
+                    String owner = inv.getDeclaredClassName();
+                    if (!isJdkOrAndroidClass(owner)) {
+                        invokedLongToLong.computeIfAbsent(owner, k -> new LinkedHashSet<>())
+                                .add(inv.getName());
+                    }
+                }
+            }
+            if (invokedLongToLong.isEmpty()) {
+                return;
+            }
+
+            Map<String, Field> candidateFields = new LinkedHashMap<>();
+            Map<String, Method> candidateMethods = new LinkedHashMap<>();
+            List<UsingFieldData> usedFields = gnc.getUsingFields();
+            if (usedFields != null) {
+                for (UsingFieldData ufd : usedFields) {
+                    FieldData fd = ufd.getField();
+                    if (fd == null || !dashChunkSource.getName().equals(fd.getDeclaredClassName())) {
+                        continue;
+                    }
+                    String fieldTypeName = fd.getTypeName();
+                    Set<String> calledNames = invokedLongToLong.get(fieldTypeName);
+                    if (calledNames == null || calledNames.isEmpty()) {
+                        continue;
+                    }
+                    Field f = findNamedField(dashChunkSource, fd.getName());
+                    if (f == null || Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    Method uniqueLongToLong = findUniqueDeclaredMethod(f.getType(), m -> {
+                        Class<?>[] p = m.getParameterTypes();
+                        return !Modifier.isStatic(m.getModifiers())
+                                && m.getReturnType() == long.class
+                                && p.length == 1 && p[0] == long.class;
+                    });
+                    if (uniqueLongToLong != null && calledNames.contains(uniqueLongToLong.getName())) {
+                        candidateFields.put(f.getName(), f);
+                        candidateMethods.put(f.getName(), uniqueLongToLong);
+                    }
+                }
+            }
+            if (candidateFields.size() == 1) {
+                String onlyName = candidateFields.keySet().iterator().next();
+                putField(symbols, fields,
+                        NetflixRuntimeSymbols.SYM_DASH_CHUNK_SOURCE_BUFFER_TRACKER_FIELD,
+                        candidateFields.get(onlyName));
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_BUFFER_TRACKER_BUFFERED_METHOD,
+                        candidateMethods.get(onlyName));
+            }
+        } catch (Throwable ignored) {
+            // Optional BufferTracker helper; updateSelectedTrack still provides bufferedDurationUs.
+        }
+    }
+
+    private static void discoverForcedSubtitleTargets(
+            DexKitBridge bridge,
+            ClassLoader classLoader,
+            Map<String, Class<?>> classes,
+            Map<String, String> symbols,
+            Map<String, Method> methods,
+            Map<String, Field> fields
+    ) {
+        if (bridge == null) {
+            rebindForcedSubtitleTargetsFromCache(classes, symbols, methods, fields);
+            return;
+        }
+
+        // 1. TrackIdMetadata + fromFormat(Format) via unique error message string.
+        MethodData fromFormatData = null;
+        try {
+            MethodDataList matches = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().usingStrings(TRACK_ID_METADATA_ANCHOR)));
+            if (matches != null && matches.size() == 1) {
+                fromFormatData = matches.get(0);
+            }
+        } catch (Throwable ignored) {
+            fromFormatData = null;
+        }
+        if (fromFormatData == null || fromFormatData.getParamCount() != 1) {
+            return;
+        }
+
+        Method fromFormatMethod;
+        try {
+            fromFormatMethod = fromFormatData.getMethodInstance(classLoader);
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (fromFormatMethod == null || fromFormatMethod.getParameterTypes().length != 1) {
+            return;
+        }
+
+        Class<?> trackIdMetadataClass = fromFormatMethod.getDeclaringClass();
+        Class<?> paramFormatClass = fromFormatMethod.getParameterTypes()[0];
+        Class<?> existingFormatClass = classes.get(NetflixRuntimeSymbols.SYM_EXO_FORMAT_CLASS);
+        if (existingFormatClass != null && existingFormatClass != paramFormatClass) {
+            return;
+        }
+        Class<?> exoFormatClass = paramFormatClass;
+        putClass(symbols, classes, NetflixRuntimeSymbols.SYM_EXO_FORMAT_CLASS, exoFormatClass);
+        putClass(symbols, classes,
+                NetflixRuntimeSymbols.SYM_TRACK_ID_METADATA_CLASS, trackIdMetadataClass);
+
+        // 2. SubtitleMetadata: unique direct subclass of TrackIdMetadata.
+        Class<?> subtitleMetadataClass = null;
+        try {
+            ClassDataList subMatches = bridge.findClass(FindClass.create().matcher(
+                    ClassMatcher.create().superClass(trackIdMetadataClass.getName())));
+            if (subMatches != null && subMatches.size() == 1) {
+                subtitleMetadataClass = loadClassQuiet(subMatches.get(0).getName(), classLoader);
+            }
+        } catch (Throwable ignored) {
+            subtitleMetadataClass = null;
+        }
+        if (subtitleMetadataClass == null
+                || !trackIdMetadataClass.isAssignableFrom(subtitleMetadataClass)) {
+            return;
+        }
+        putClass(symbols, classes,
+                NetflixRuntimeSymbols.SYM_SUBTITLE_METADATA_CLASS, subtitleMetadataClass);
+
+        // 3. Format.metadata (unique Read field on exoFormatClass in fromFormat) & Metadata.entries.
+        Field formatMetadataField = null;
+        try {
+            Set<String> readFormatFields = new LinkedHashSet<>();
+            List<UsingFieldData> usedFields = fromFormatData.getUsingFields();
+            if (usedFields != null) {
+                for (UsingFieldData ufd : usedFields) {
+                    if (ufd.getUsingType() != FieldUsingType.Read) {
+                        continue;
+                    }
+                    FieldData fd = ufd.getField();
+                    if (fd != null && exoFormatClass.getName().equals(fd.getDeclaredClassName())) {
+                        readFormatFields.add(fd.getName());
+                    }
+                }
+            }
+            if (readFormatFields.size() == 1) {
+                Field candidate = findNamedField(
+                        exoFormatClass, readFormatFields.iterator().next());
+                if (candidate != null
+                        && !Modifier.isStatic(candidate.getModifiers())
+                        && !candidate.getType().isPrimitive()) {
+                    formatMetadataField = candidate;
+                }
+            }
+        } catch (Throwable ignored) {
+            formatMetadataField = null;
+        }
+        if (formatMetadataField == null) {
+            return;
+        }
+        Field metadataEntriesField = findMetadataEntriesField(
+                formatMetadataField.getType(), trackIdMetadataClass);
+        if (metadataEntriesField == null) {
+            return;
+        }
+        putField(symbols, fields,
+                NetflixRuntimeSymbols.SYM_EXO_FORMAT_METADATA_FIELD, formatMetadataField);
+        putField(symbols, fields,
+                NetflixRuntimeSymbols.SYM_EXO_METADATA_ENTRIES_FIELD, metadataEntriesField);
+
+        // 4. SubtitleMetadata.isForcedNarrative & SubtitleMetadata.trackType from unique <init>.
+        Field forcedNarrativeField = null;
+        Field trackTypeField = null;
+        try {
+            ClassData subClassData = bridge.getClassData(subtitleMetadataClass.getName());
+            if (subClassData != null) {
+                List<MethodData> ctors = new ArrayList<>();
+                for (MethodData md : subClassData.getMethods()) {
+                    if (md.isConstructor()) {
+                        ctors.add(md);
+                    }
+                }
+                if (ctors.size() == 1) {
+                    List<UsingFieldData> initFields = ctors.get(0).getUsingFields();
+                    if (initFields != null && initFields.size() >= 2) {
+                        Set<String> forcedNames = new LinkedHashSet<>();
+                        Set<String> trackTypeNames = new LinkedHashSet<>();
+                        String subName = subtitleMetadataClass.getName();
+                        for (int i = 0; i + 1 < initFields.size(); i++) {
+                            UsingFieldData read = initFields.get(i);
+                            UsingFieldData write = initFields.get(i + 1);
+                            if (read.getUsingType() != FieldUsingType.Read
+                                    || write.getUsingType() != FieldUsingType.Write) {
+                                continue;
+                            }
+                            FieldData rf = read.getField();
+                            FieldData wf = write.getField();
+                            if (rf == null || wf == null || !subName.equals(wf.getDeclaredClassName())) {
+                                continue;
+                            }
+                            if ("isForcedNarrative".equals(rf.getName())
+                                    && "boolean".equals(rf.getTypeName())
+                                    && "boolean".equals(wf.getTypeName())) {
+                                forcedNames.add(wf.getName());
+                            } else if ("trackType".equals(rf.getName())
+                                    && "java.lang.String".equals(rf.getTypeName())
+                                    && "java.lang.String".equals(wf.getTypeName())) {
+                                trackTypeNames.add(wf.getName());
+                            }
+                        }
+                        if (forcedNames.size() == 1) {
+                            forcedNarrativeField = findNamedField(
+                                    subtitleMetadataClass,
+                                    forcedNames.iterator().next(),
+                                    boolean.class);
+                        }
+                        if (trackTypeNames.size() == 1) {
+                            trackTypeField = findNamedField(
+                                    subtitleMetadataClass,
+                                    trackTypeNames.iterator().next(),
+                                    String.class);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            forcedNarrativeField = null;
+            trackTypeField = null;
+        }
+        if (forcedNarrativeField == null || trackTypeField == null) {
+            return;
+        }
+        putField(symbols, fields,
+                NetflixRuntimeSymbols.SYM_SUBTITLE_METADATA_FORCED_NARRATIVE_FIELD,
+                forcedNarrativeField);
+        putField(symbols, fields,
+                NetflixRuntimeSymbols.SYM_SUBTITLE_METADATA_TRACK_TYPE_FIELD,
+                trackTypeField);
+
+        // 5. NetflixTrackSelector & selectTracks: callers of TrackIdMetadata.fromFormat(Format)
+        //    with an abstract MappingTrackSelector superclass and a unique non-static Pair-returning method.
+        Class<?> selectorClass = null;
+        Method selectTracksMethod = null;
+        try {
+            MethodDataList callers = bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().addInvoke(
+                            MethodMatcher.create()
+                                    .declaredClass(trackIdMetadataClass.getName())
+                                    .name(fromFormatMethod.getName())
+                                    .paramTypes(exoFormatClass.getName()))));
+            if (callers != null && !callers.isEmpty()) {
+                Set<String> callerClassNames = new LinkedHashSet<>();
+                for (MethodData md : callers) {
+                    String owner = md.getDeclaredClassName();
+                    if (owner != null && !owner.equals(trackIdMetadataClass.getName())) {
+                        callerClassNames.add(owner);
+                    }
+                }
+                List<Class<?>> matchedClasses = new ArrayList<>();
+                List<Method> matchedMethods = new ArrayList<>();
+                for (String ownerName : callerClassNames) {
+                    Class<?> candidate = loadClassQuiet(ownerName, classLoader);
+                    if (candidate == null
+                            || candidate.isInterface()
+                            || Modifier.isAbstract(candidate.getModifiers())) {
+                        continue;
+                    }
+                    Class<?> directSuper = safeGetSuperclass(candidate);
+                    if (directSuper == null
+                            || directSuper == Object.class
+                            || !Modifier.isAbstract(directSuper.getModifiers())) {
+                        continue;
+                    }
+                    Method pairMethod = findUniqueSelectTracksMethod(candidate, null);
+                    if (pairMethod != null) {
+                        matchedClasses.add(candidate);
+                        matchedMethods.add(pairMethod);
+                    }
+                }
+                if (matchedClasses.size() == 1) {
+                    selectorClass = matchedClasses.get(0);
+                    selectTracksMethod = matchedMethods.get(0);
+                }
+            }
+        } catch (Throwable ignored) {
+            selectorClass = null;
+            selectTracksMethod = null;
+        }
+        if (selectorClass == null || selectTracksMethod == null) {
+            return;
+        }
+        putClass(symbols, classes,
+                NetflixRuntimeSymbols.SYM_NETFLIX_TRACK_SELECTOR_CLASS, selectorClass);
+        putMethod(symbols, methods,
+                NetflixRuntimeSymbols.SYM_NETFLIX_TRACK_SELECTOR_SELECT_TRACKS_METHOD,
+                selectTracksMethod);
+
+        // 6. TrackSelector.invalidate(): unique public final non-static () -> void on grandparent.
+        Class<?> mappingTrackSelector = safeGetSuperclass(selectorClass);
+        Class<?> trackSelectorBase = mappingTrackSelector != null
+                ? safeGetSuperclass(mappingTrackSelector) : null;
+        Method invalidateMethod = findTrackSelectorInvalidateMethod(trackSelectorBase);
+        putMethod(symbols, methods,
+                NetflixRuntimeSymbols.SYM_TRACK_SELECTOR_INVALIDATE_METHOD, invalidateMethod);
+    }
+
+    private static void rebindForcedSubtitleTargetsFromCache(
+            Map<String, Class<?>> classes,
+            Map<String, String> symbols,
+            Map<String, Method> methods,
+            Map<String, Field> fields
+    ) {
+        Class<?> trackIdMetadataClass = classes.get(
+                NetflixRuntimeSymbols.SYM_TRACK_ID_METADATA_CLASS);
+        Class<?> subtitleMetadataClass = classes.get(
+                NetflixRuntimeSymbols.SYM_SUBTITLE_METADATA_CLASS);
+        Class<?> exoFormatClass = classes.get(
+                NetflixRuntimeSymbols.SYM_EXO_FORMAT_CLASS);
+        Class<?> selectorClass = classes.get(
+                NetflixRuntimeSymbols.SYM_NETFLIX_TRACK_SELECTOR_CLASS);
+
+        if (exoFormatClass != null) {
+            Field formatMetadataField = findNamedField(
+                    exoFormatClass,
+                    symbols.get(NetflixRuntimeSymbols.SYM_EXO_FORMAT_METADATA_FIELD));
+            if (formatMetadataField != null
+                    && !Modifier.isStatic(formatMetadataField.getModifiers())
+                    && !formatMetadataField.getType().isPrimitive()) {
+                putField(symbols, fields,
+                        NetflixRuntimeSymbols.SYM_EXO_FORMAT_METADATA_FIELD, formatMetadataField);
+                if (trackIdMetadataClass != null) {
+                    Class<?> metadataClass = formatMetadataField.getType();
+                    Field entriesField = findNamedField(
+                            metadataClass,
+                            symbols.get(NetflixRuntimeSymbols.SYM_EXO_METADATA_ENTRIES_FIELD));
+                    if (entriesField == null
+                            || Modifier.isStatic(entriesField.getModifiers())
+                            || !entriesField.getType().isArray()
+                            || !entriesField.getType().getComponentType()
+                                    .isAssignableFrom(trackIdMetadataClass)) {
+                        entriesField = findMetadataEntriesField(metadataClass, trackIdMetadataClass);
+                    }
+                    putField(symbols, fields,
+                            NetflixRuntimeSymbols.SYM_EXO_METADATA_ENTRIES_FIELD, entriesField);
+                }
+            }
+        }
+
+        if (subtitleMetadataClass != null) {
+            Field forcedField = findNamedField(
+                    subtitleMetadataClass,
+                    symbols.get(NetflixRuntimeSymbols.SYM_SUBTITLE_METADATA_FORCED_NARRATIVE_FIELD),
+                    boolean.class);
+            Field trackTypeField = findNamedField(
+                    subtitleMetadataClass,
+                    symbols.get(NetflixRuntimeSymbols.SYM_SUBTITLE_METADATA_TRACK_TYPE_FIELD),
+                    String.class);
+            putField(symbols, fields,
+                    NetflixRuntimeSymbols.SYM_SUBTITLE_METADATA_FORCED_NARRATIVE_FIELD,
+                    forcedField);
+            putField(symbols, fields,
+                    NetflixRuntimeSymbols.SYM_SUBTITLE_METADATA_TRACK_TYPE_FIELD,
+                    trackTypeField);
+        }
+
+        if (selectorClass != null) {
+            String cachedSelectName = symbols.get(
+                    NetflixRuntimeSymbols.SYM_NETFLIX_TRACK_SELECTOR_SELECT_TRACKS_METHOD);
+            Method selectTracks = findUniqueSelectTracksMethod(selectorClass, cachedSelectName);
+            putMethod(symbols, methods,
+                    NetflixRuntimeSymbols.SYM_NETFLIX_TRACK_SELECTOR_SELECT_TRACKS_METHOD,
+                    selectTracks);
+
+            Class<?> mappingTrackSelector = safeGetSuperclass(selectorClass);
+            Class<?> trackSelectorBase = mappingTrackSelector != null
+                    ? safeGetSuperclass(mappingTrackSelector) : null;
+            if (trackSelectorBase != null) {
+                Method invalidate = findNamedDeclaredMethod(
+                        trackSelectorBase,
+                        symbols.get(NetflixRuntimeSymbols.SYM_TRACK_SELECTOR_INVALIDATE_METHOD));
+                if (invalidate == null
+                        || invalidate.getReturnType() != void.class
+                        || Modifier.isStatic(invalidate.getModifiers())
+                        || !Modifier.isPublic(invalidate.getModifiers())
+                        || !Modifier.isFinal(invalidate.getModifiers())) {
+                    invalidate = findTrackSelectorInvalidateMethod(trackSelectorBase);
+                }
+                putMethod(symbols, methods,
+                        NetflixRuntimeSymbols.SYM_TRACK_SELECTOR_INVALIDATE_METHOD, invalidate);
+            }
+        }
+    }
+
+    static Field findMetadataEntriesField(Class<?> metadataClass, Class<?> trackIdMetadataClass) {
+        if (metadataClass == null || trackIdMetadataClass == null) {
+            return null;
+        }
+        return findUniqueField(metadataClass, f ->
+                !f.isSynthetic()
+                        && !Modifier.isStatic(f.getModifiers())
+                        && f.getType().isArray()
+                        && f.getType().getComponentType().isAssignableFrom(trackIdMetadataClass));
+    }
+
+    static Method findUniqueSelectTracksMethod(Class<?> selectorClass, String expectedName) {
+        if (selectorClass == null) {
+            return null;
+        }
+        return findUniqueDeclaredMethod(selectorClass, m ->
+                !Modifier.isStatic(m.getModifiers())
+                        && !Modifier.isAbstract(m.getModifiers())
+                        && "android.util.Pair".equals(m.getReturnType().getName())
+                        && (expectedName == null || expectedName.isEmpty()
+                                || expectedName.equals(m.getName())));
+    }
+
+    static Method findTrackSelectorInvalidateMethod(Class<?> trackSelectorBase) {
+        if (trackSelectorBase == null || trackSelectorBase == Object.class) {
+            return null;
+        }
+        return findUniqueDeclaredMethod(trackSelectorBase, m -> {
+            int mod = m.getModifiers();
+            return !Modifier.isStatic(mod)
+                    && Modifier.isPublic(mod)
+                    && Modifier.isFinal(mod)
+                    && m.getReturnType() == void.class
+                    && m.getParameterTypes().length == 0;
         });
     }
 
